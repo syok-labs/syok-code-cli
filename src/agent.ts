@@ -625,6 +625,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       if (reportDue && String(msg.content || "").trim()) { blockerReport = String(msg.content); reportDue = false; log("[loop guard] the AI wrote down what is blocking it"); messages.push({ role: "user", content: REPORT_THANKS }); continue; }
       if (profile.nudgeTests && !nudged && ctx.touched.size && !ctx.ran.tests) { nudged = true; messages.push({ role: "user", content: "You changed files but have not run any tests or checks. Run them now, or call finish and say why you could not." }); continue; }
       if (runGate()) continue;
+      if (todoGate()) continue;
       if (await checkGate()) continue;
       if (jobGate()) continue;
       if (await completionGate()) continue;
