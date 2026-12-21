@@ -91,6 +91,23 @@ test("finishing with open items is sent back once with the open list; the second
   expect((await runAgent({ root: d, task: "t", base: "http://x", key: "k", mode: "plan", fetchImpl: plan.f })).summary).toBe("1. plan"); expect(plan.seen.length).toBe(2);
 });
 
+test("a plain text reply with open todo items is sent back once; a second plain reply is accepted", async () => {
+  const d = tmpProject({}); const logs: string[] = [];
+  const ai = fakeAI([call("todo", { action: "set", items: [{ id: "1", text: "first", status: "done" }, { id: "2", text: "second", status: "pending" }] }), { role: "assistant", content: "Let me start by doing things." }, { role: "assistant", content: "I will do the rest later." }, { role: "assistant", content: "never reached" }]);
+  const r = await runAgent({ root: d, task: "t", base: "http://x", key: "k", mode: "auto", fetchImpl: ai.f, log: (s) => logs.push(s) });
+  expect(ai.seen.length).toBe(3); expect(r.stopped).toBe("answered");
+  expect(r.summary).toBe("I will do the rest later.");
+  expect(logs.filter((l) => l.startsWith("[todo check]")).length).toBe(1);
+  const nudges = ai.seen[2].messages.filter((m: any) => m.role === "user" && /todo list still has open items/.test(m.content));
+  expect(nudges.length).toBe(1); expect(nudges[0].content).toContain("[ ] 2. second");
+  // a plain text reply with no open items ends the run at once
+  const ok = fakeAI([call("todo", { action: "set", items: [{ id: "1", text: "x", status: "done" }] }), { role: "assistant", content: "all done" }]);
+  const okLogs: string[] = [];
+  const r2 = await runAgent({ root: d, task: "t", base: "http://x", key: "k", mode: "auto", fetchImpl: ok.f, log: (s) => okLogs.push(s) });
+  expect(r2.stopped).toBe("answered"); expect(r2.summary).toBe("all done"); expect(ok.seen.length).toBe(2);
+  expect(okLogs.filter((l) => l.startsWith("[todo check]")).length).toBe(0);
+});
+
 test("compaction: the todo list survives word for word and comes right after the summary", async () => {
   const msgs: any[] = [{ role: "system", content: "sys" }];
   for (let i = 0; i < 10; i++) msgs.push({ role: "user", content: "q" + i }, { role: "assistant", content: "a" + i });
