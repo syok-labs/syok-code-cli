@@ -245,7 +245,7 @@ export async function runAction(d: ActionDeps): Promise<ActionResult> {
     const pr = gh(["pr", "create", "--title", title, "--body-file", bodyFile, "--head", branch, ...(warn ? ["--draft"] : [])]);
     if (pr.code) {
       const repo = env.GITHUB_REPOSITORY || "";
-      const c = say(`${out.summary}\n\nI pushed the changes to the branch \`${branch}\`, but could not open the pull request. ${/not permitted to create|createPullRequest/i.test(pr.out) ? "Allow it under Settings, Actions, General, \"Allow GitHub Actions to create and approve pull requests\"." : ""}${repo ? `\nOpen it yourself: https://github.com/${repo}/compare/${branch}?expand=1` : ""}\n\n\`\`\`\n${pr.out.slice(0, 500)}\n\`\`\``);
+      const c = say(`${out.summary}\n\nI pushed the changes to the branch \`${branch}\`, but could not open the pull request. ${/not permitted to create|createPullRequest/i.test(pr.out) ? "Allow it under Settings, Actions, General, \"Allow GitHub Actions to create and approve pull requests\"." : ""}${repo ? `\nOpen it yourself: https://github.com/${repo}/compare/${branch}?expand=1` : ""}${budgetNote}${foot ? "\n\n" + foot : ""}\n\n\`\`\`\n${pr.out.slice(0, 500)}\n\`\`\``);
       return { code: 1, did: "branch pushed, pull request failed", comment: c, ...lim };
     }
     prUrl = (pr.out.match(/https:\/\/\S+/) || [""])[0];
