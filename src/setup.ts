@@ -11,11 +11,13 @@ import { Writable } from "node:stream";
 import { MODES, type Mode, type Settings, type WorkflowEdits } from "./perm.ts";
 import { addressProblem, keyShape } from "./doctor.ts";
 import { workerLimit, DEFAULT_WORKERS, MAX_WORKERS } from "./parallel.ts";
+import type { McpCfg } from "./mcp.ts";
 
 export interface Defaults { mode?: Mode; model?: string; web?: boolean; confine?: boolean | "no-network"; checks?: boolean; parallel_workers?: number; memory?: boolean;
   /** Let the AI edit .github/workflows/*.yml (asked every time). Read only from here, never from a project's settings. */
   allow_workflow_edits?: boolean }
-export interface Config { base?: string; key?: string; defaults?: Defaults; [other: string]: unknown }
+export interface Config { base?: string; key?: string; defaults?: Defaults; /** Your own tool servers, used in every project (a project's server with the same name wins). */
+  mcpServers?: Record<string, McpCfg>; [other: string]: unknown }
 export interface SetupIO { ask(question: string, o?: { secret?: boolean }): Promise<string>; say(text: string): void; ended?: () => boolean }
 
 export const configFile = (home = homedir()) => join(home, ".syok", "config.json");
@@ -36,6 +38,23 @@ export function cleanDefaults(d: unknown): Defaults {
 }
 export function readConfig(home = homedir()): Config {
   try { const j = JSON.parse(readFileSync(configFile(home), "utf8")); return j && typeof j === "object" && !Array.isArray(j) ? j : {}; } catch { return {}; }
+}
+/** Your own tool servers from ~/.syok/config.json, laid under a project's: yours first, the project's win on the same name. Pure: no file reads, new objects, arguments untouched. */
+export function withOwnServers(project: Record<string, any> | undefined, own: unknown): { servers: Record<string, any>; notes: string[] } {
+  const servers: Record<string, any> = {}; const notes: string[] = [];
+  const isObj = (x: unknown) => !!x && typeof x === "object" && !Array.isArray(x);
+  if (own !== undefined) {
+    if (!isObj(own)) notes.push(`your own "mcpServers" in ~/.syok/config.json is not an object; ignored`);
+    else for (const [name, cfg] of Object.entries(own as Record<string, unknown>)) {
+      if (!isObj(cfg)) { notes.push(`your own tool server ${name} is not an object; ignored`); continue; }
+      servers[name] = { ...(cfg as Record<string, any>) };
+    }
+  }
+  for (const [name, cfg] of Object.entries(project ?? {})) {
+    if (name in servers) notes.push(`tool server ${name}: this project's settings replace your own`);
+    servers[name] = { ...cfg };
+  }
+  return { servers, notes };
 }
 /** Written whole and then moved into place, readable by you alone (the file holds your key). */
 export function writeConfig(home: string, cfg: Config): void {
