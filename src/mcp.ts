@@ -3,6 +3,8 @@
 // Configure in .syok/settings.json:
 //   { "mcpServers": { "local":  { "command": "node", "args": ["server.js"], "env": {} },
 //                     "hosted": { "url": "https://tools.example.com/mcp", "headers": { "Authorization": "Bearer ${MY_TOOLS_KEY}" } } } }
+// A server may also set "timeoutMs" (a whole number of milliseconds from 1000 to 3600000): the time limit for one tool call,
+// for tools that take minutes (a 3D render, a bake). Without it a tool call is limited to 60000 ms.
 // In a header value, ${NAME} is replaced by that environment variable, so the key itself need not be written in the file.
 import { spawn, type ChildProcess } from "node:child_process";
 import { cleanEnv, SECRET_ENV } from "./shell.ts";
@@ -10,7 +12,19 @@ import { passFor } from "./mcp-auth.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "./image.ts";
 export interface McpCfg { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>;
   /** Only for a sign-in service that does not accept apps it does not know: the id (and secret) of an app you registered there. ${NAME} in the secret is read from the environment. */
-  oauth?: { client_id?: string; client_secret?: string; scope?: string } }
+  oauth?: { client_id?: string; client_secret?: string; scope?: string }
+  /** The time limit for one tool call, in milliseconds (a whole number from 1000 to 3600000). Without it, 60000. */
+  timeoutMs?: number }
+
+/** The time limit for one tool call of this server, and what is wrong with its "timeoutMs" setting ("" when it is fine). */
+export function callTimeoutOf(cfg: McpCfg): { ms: number; problem: string } {
+  const v = (cfg as any)?.timeoutMs;
+  if (v === undefined) return { ms: 60000, problem: "" };
+  if (typeof v === "number" && Number.isInteger(v) && v >= 1000 && v <= 3600000) return { ms: v, problem: "" };
+  return { ms: 60000, problem: "timeoutMs must be a whole number from 1000 to 3600000 (milliseconds); using 60000" };
+}
+const callTimeoutMsg = (tool: string, name: string, ms: number) =>
+  `${tool} on tool server ${name} timed out after ${ms / 1000} s. If it needs longer, set "timeoutMs" for this server (at most 3600000).`;
 export class McpClient {
   proc!: ChildProcess; buf = ""; id = 0; pending = new Map<number, (m: any) => void>(); tools: any[] = []; dead = "";
   constructor(public name: string, public cfg: McpCfg, public cwd: string) {}
@@ -18,7 +32,7 @@ export class McpClient {
   private req(method: string, params: any, ms = 60000): Promise<any> {
     return new Promise((ok, no) => {
       if (this.dead) return no(new Error(this.dead));
-      const id = ++this.id; const t = setTimeout(() => { this.pending.delete(id); no(new Error(`${method} timed out`)); }, ms);
+      const id = ++this.id; const t = setTimeout(() => { this.pending.delete(id); no(Object.assign(new Error(`${method} timed out`), { ms })); }, ms);
       this.pending.set(id, (m) => { clearTimeout(t); m.error ? no(new Error(m.error.message || "MCP error")) : ok(m.result); });
       this.send({ jsonrpc: "2.0", id, method, params });
     });
@@ -43,7 +57,10 @@ export class McpClient {
   }
   /** The result as text. Pass `images` to also collect the pictures in it (as data: addresses) for the AI to see. */
   async call(tool: string, args: any, images?: string[]): Promise<string> {
-    const r = await this.req("tools/call", { name: tool, arguments: args || {} });
+    const ms = callTimeoutOf(this.cfg).ms;
+    let r: any;
+    try { r = await this.req("tools/call", { name: tool, arguments: args || {} }, ms); }
+    catch (e: any) { if (e?.message === "tools/call timed out" && e?.ms === ms) throw new Error(callTimeoutMsg(tool, this.name, ms)); throw e; }
     return resultText(r, images);
   }
   stop() { try { this.proc.kill("SIGKILL"); } catch {} }
@@ -120,7 +137,7 @@ export class HttpMcp {
       if (!msg || msg.id !== body.id) throw new Error("the server did not answer like a tool server");
       if (msg.error) throw new Error(String(msg.error.message || "tool server error").slice(0, 300));
       return msg.result;
-    } catch (e: any) { if (ac.signal.aborted) throw new Error(`${body.method} timed out`); throw e; }
+    } catch (e: any) { if (ac.signal.aborted) throw Object.assign(new Error(`${body.method} timed out`), { ms }); throw e; }
     finally { clearTimeout(timer); }
   }
   private req(method: string, params: any, ms = 60000) { return this.post({ jsonrpc: "2.0", id: ++this.id, method, params }, ms); }
@@ -138,8 +155,13 @@ export class HttpMcp {
   }
   defs() { return toolDefsOf(this.name, this.tools); }
   async call(tool: string, args: any, images?: string[]): Promise<string> {
-    const once = () => this.req("tools/call", { name: tool, arguments: args || {} });
-    let r: any; try { r = await once(); } catch (e: any) { if (!e?.expired) throw e; await this.start(); r = await once(); } // a forgotten session is started again, once
+    const ms = callTimeoutOf(this.cfg).ms;
+    const once = () => this.req("tools/call", { name: tool, arguments: args || {} }, ms);
+    let r: any; try { r = await once(); } catch (e: any) {
+      if (e?.expired) { await this.start(); r = await once(); } // a forgotten session is started again, once
+      else if (e?.message === "tools/call timed out" && e?.ms === ms) throw new Error(callTimeoutMsg(tool, this.shown, ms));
+      else throw e;
+    }
     return resultText(r, images);
   }
   stop() { if (this.session) { const s = this.session; this.session = ""; this.fetchImpl(this.cfg.url!, { method: "DELETE", headers: { ...this.headers, ...(this.pass ? { authorization: "Bearer " + this.pass } : {}), "mcp-session-id": s } }).catch(() => {}); } }
@@ -160,6 +182,7 @@ export async function startMcp(servers: Record<string, McpCfg> | undefined, cwd:
   for (const [name, cfg] of Object.entries(servers || {})) {
     const safe = name.replace(/[^\w-]/g, "_");
     if (!cfg || (!cfg.url && !cfg.command)) { log(`(tool server ${name} could not start: it needs a "command" or a "url")`); continue; }
+    const to = callTimeoutOf(cfg); if (to.problem) log(`(tool server ${name}: ${to.problem})`);
     const c: ToolServer = cfg.url ? new HttpMcp(safe, cfg, fetchImpl) : new McpClient(safe, cfg, cwd);
     if (c instanceof HttpMcp) { c.shown = name; c.home = home; }
     try { await c.start(); out.push(c); log(`(tool server ${name}: ${c.tools.length} tools${cfg.url ? ", hosted at " + new URL(cfg.url).host : ""})`); } catch (e: any) { c.stop(); log(`(tool server ${name} could not start: ${e.message})`); }
