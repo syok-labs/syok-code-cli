@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Syok Code: the AI engineer that runs on your own keys</title>
+<meta name="description" content="Syok Code plans code changes with a three-model vote, checks every file it mentions against the files it actually read, runs a security gate before each commit, and ships pull requests - on your own AI keys." />
+<link rel="canonical" href="https://syok-ai.com/syok-code" />
+<meta name="robots" content="index,follow" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Syok AI" />
+<meta property="og:title" content="Syok Code: the AI engineer that runs on your own keys" />
+<meta property="og:description" content="A three-model vote before every commit, answers checked against real files, a security gate, a repo health score and one-click undo. Works in Codex, Claude Code and Cursor too." />
+<meta property="og:url" content="https://syok-ai.com/syok-code" />
+<meta name="twitter:card" content="summary" />
+<meta name="theme-color" content="#0b0b10" />
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Syok Code","url":"https://syok-ai.com/syok-code","applicationCategory":"DeveloperApplication","operatingSystem":"Web","description":"AI coding workspace on your own AI provider keys: three-model council vote, file-reference check, security ship gate, repository health score, pull requests with CI and one-click revert, MCP server for Codex, Claude Code and Cursor.","isPartOf":{"@type":"SoftwareApplication","name":"Syok AI","url":"https://syok-ai.com/"}}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c3aed'/%3E%3Cpath d='M12 9l-5 7 5 7M20 9l5 7-5 7' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/syok-code/site.css" />
+<script src="/syok-code/site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top" aria-label="Syok Code, back to top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
+    <nav aria-label="Main">
+      <ul class="links">
+        <li><a href="#showcase">How it works</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#downloads">Install</a></li>
+        <li><a href="#faq">FAQ</a></li>
+        <li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li>
+      </ul>
+    </nav>
+    <div class="nav-r">
+      <a class="btn ghost signin" href="/app/?code=build">Sign in</a>
+      <a class="btn primary" href="#downloads">Download</a>
+      <button class="icon-btn" id="theme" type="button" aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="currentColor"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<section id="top" class="hero">
+  <div class="wrap hero-in">
+    <p class="eyebrow">Syok Code</p>
+    <h1>The AI engineer that runs on your own keys</h1>
+    <p class="lede">Three models write each change, a fourth picks the winner, and a security gate checks it before anything is committed. Every file and version it tells you about is one it actually read. You approve, it opens the pull request, your tests decide.</p>
+    <div class="cta-row">
+      <a class="btn primary big" href="/app/?code=build">Open Syok Code</a>
+      <a class="btn ghost big" href="#downloads">See all downloads</a>
+    </div>
+    <div class="cmd" role="group" aria-label="Install the command-line version on Mac and Linux">
+      <span class="cmd-l">Mac and Linux</span>
+      <code>curl -fsSL https://syok-ai.com/syok-code/install.sh | sh</code>
+      <button class="cp" type="button" data-copy="curl -fsSL https://syok-ai.com/syok-code/install.sh | sh">Copy</button>
+    </div>
+    <div class="cmd small" role="group" aria-label="Install the command-line version on Windows">
+      <span class="cmd-l">Windows (PowerShell)</span>
+      <code>irm https://syok-ai.com/syok-code/install.ps1 | iex</code>
+      <button class="cp" type="button" data-copy="irm https://syok-ai.com/syok-code/install.ps1 | iex">Copy</button>
+    </div>
+  </div>
+</section>
+
+<section id="showcase" class="sec">
+  <div class="wrap">
+    <p class="eyebrow">One engineer, five places</p>
+    <h2>Use it where you already work</h2>
+    <p class="sub">The same Syok Code runs in your terminal, inside your editor, on the web and as a tool server for other coding assistants. The windows below are drawings of what each one does.</p>
+    <div class="tabs">
+      <div class="tablist" role="tablist" aria-label="Where to use Syok Code" hidden>
+        <button role="tab" type="button" id="tab-cli" aria-controls="panel-cli" aria-selected="true">CLI</button>
+        <button role="tab" type="button" id="tab-vscode" aria-controls="panel-vscode" aria-selected="false" tabindex="-1">VS Code</button>
+        <button role="tab" type="button" id="tab-jb" aria-controls="panel-jb" aria-selected="false" tabindex="-1">JetBrains</button>
+        <button role="tab" type="button" id="tab-web" aria-controls="panel-web" aria-selected="false" tabindex="-1">Web</button>
+        <button role="tab" type="button" id="tab-mcp" aria-controls="panel-mcp" aria-selected="false" tabindex="-1">MCP server</button>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-cli" aria-labelledby="tab-cli" tabindex="0">
+        <div class="panel-txt">
+          <h3>In your terminal</h3>
+          <p>Type <code>syok</code> in a project folder and say what you want. It reads your project, edits files, runs your tests and fixes what it broke. In the default mode it asks before every edit and every command except safe ones.</p>
+        </div>
+        <div class="win" role="img" aria-label="Drawing of a terminal: syok is started, a task is typed, the edit is shown as a diff, and the project check passes.">
+          <div class="win-bar"><i></i><i></i><i></i><span>Terminal</span></div>
+          <pre class="term"><span class="m">$ </span>syok
+<span class="m">&gt; </span>fix the failing test
+<span class="d"># it shows each edit as a diff and asks first</span>
+<span class="del">- if (qty) total += qty * price</span>
+<span class="add">+ if (qty &gt; 0) total += qty * price</span>
+<span class="d"># then a quick syntax check of that file</span>
+&gt; project check: npm run typecheck
+<span class="ok">(project check passed)</span></pre>
+        </div>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-vscode" aria-labelledby="tab-vscode" tabindex="0">
+        <div class="panel-txt">
+          <h3>Inside VS Code</h3>
+          <p>A small extension adds Syok Code commands and a Syok button in the status bar. Each one starts the same <code>syok</code> program in the editor's own terminal. It also works in Cursor and Windsurf.</p>
+        </div>
+        <div class="win" role="img" aria-label="Drawing of VS Code with four Syok Code commands in the command list and a Syok button in the status bar.">
+          <div class="win-bar"><i></i><i></i><i></i><span>VS Code</span></div>
+          <div class="ed">
+            <ul class="pal">
+              <li>Syok Code: Open chat</li>
+              <li>Syok Code: Give it a task...</li>
+              <li>Syok Code: Ask about the selected code...</li>
+              <li>Syok Code: Fix the problems in this file</li>
+            </ul>
+            <div class="term mini"><span class="d"># editor terminal</span>
+<span class="m">$ </span>syok</div>
+            <div class="status"><span>main</span><b>Syok</b></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-jb" aria-labelledby="tab-jb" tabindex="0">
+        <div class="panel-txt">
+          <h3>Inside JetBrains editors</h3>
+          <p>For IntelliJ IDEA, PyCharm, WebStorm, GoLand and the others (2024.3 and newer). Under Tools, Syok Code, you can open a chat or give it a task. Selected code has a right-click entry too. It starts <code>syok</code> in the editor's terminal.</p>
+        </div>
+        <div class="win" role="img" aria-label="Drawing of the JetBrains Tools menu with a Syok Code submenu: Open Chat, Give It a Task, and Ask Syok Code About the Selected Code.">
+          <div class="win-bar"><i></i><i></i><i></i><span>JetBrains</span></div>
+          <div class="ed">
+            <ul class="menu"><li>Tools</li><li class="on">Syok Code</li></ul>
+            <ul class="pal">
+              <li>Open Chat</li>
+              <li>Give It a Task...</li>
+              <li>Ask Syok Code About the Selected Code...</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-web" aria-labelledby="tab-web" tabindex="0">
+        <div class="panel-txt">
+          <h3>On the web</h3>
+          <p>Three panes side by side: Code, Preview and Advisor. The three models write the change, the security gate reports what it found, and the advisor answers with references it has checked.</p>
+        </div>
+        <div class="win" role="img" aria-label="Drawing of three panes. Code: three members propose, one is picked, security gate shows 0 critical and 0 high. Preview: a cart page. Advisor: a question and a checked answer.">
+          <div class="win-bar"><i></i><i></i><i></i><span>acme/shop, main</span></div>
+          <div class="panes">
+            <div class="pane"><b>Code</b>
+              <div class="vote"><span>Council</span><span>proposed</span><span>Debate</span><span>proposed</span><span class="win-r">Red team</span><span class="win-r">picked</span></div>
+              <pre class="term mini"><span class="del">- if (qty) total += qty * price</span>
+<span class="add">+ if (Number.isFinite(qty) &amp;&amp; qty &gt; 0)</span></pre>
+              <span class="d">Security gate: 0 critical, 0 high</span></div>
+            <div class="pane"><b>Preview</b><div class="prev">Cart</div></div>
+            <div class="pane"><b>Advisor</b><div class="bub me">Why is the total red?</div><div class="bub"><code>cart.ts</code> line 18 adds negative quantities.<br /><span class="badge">references checked</span></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" tabindex="0">
+        <div class="panel-txt">
+          <h3>An MCP server for your other tools</h3>
+          <p>Syok Code is also an MCP server. Codex, Claude Code and Cursor get checked answers, the council vote, the security gate and the health score as tools. The exact lines, with your own address, are in Syok Code, Connect.</p>
+        </div>
+        <div class="win" role="img" aria-label="Drawing of a terminal with the claude mcp add command for the syok-code server.">
+          <div class="win-bar"><i></i><i></i><i></i><span>Terminal</span></div>
+          <pre class="term"><span class="d"># key: Work, API Keys, Create key</span>
+<span class="m">$ </span>export SYOK_API_KEY=...
+<span class="m">$ </span>claude mcp add --transport http syok-code \
+    &lt;your Syok address&gt;/v1/code/mcp \
+    --header "Authorization: Bearer $SYOK_API_KEY"</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="features" class="sec alt">
+  <div class="wrap">
+    <p class="eyebrow">Features</p>
+    <h2>Built so a wrong guess does not reach your code</h2>
+    <p class="sub">Most coding assistants ship one model's first guess. Syok Code ships the winner of a vote, and only after every reference in it has been checked against your real files.</p>
+
+    <article class="row">
+      <div class="row-t">
+        <h3>Three models vote before a commit</h3>
+        <ul>
+          <li>Council, Debate and Red team each write the change at the same time.</li>
+          <li>A separate lead model compares them and picks one, with its reason.</li>
+          <li>Quick, Careful or Max decide how cheap or strong each member is.</li>
+        </ul>
+        <a class="more" href="/app/?code=build">Try it in the app</a>
+      </div>
+      <div class="row-v" aria-hidden="true"><div class="chip">Council</div><div class="chip">Debate</div><div class="chip win-c">Red team: picked</div></div>
+    </article>
+
+    <article class="row flip">
+      <div class="row-t">
+        <h3>Answers checked against real files</h3>
+        <ul>
+          <li>Every file path and version number is compared with the files it read in that same turn.</li>
+          <li>If one was not read, the answer is held back, the real file is fetched and the model answers again, up to twice.</li>
+          <li>Anything still unconfirmed is marked with a warning sign instead of being stated as fact.</li>
+        </ul>
+        <a class="more" href="/app/?code=build">Try it in the app</a>
+      </div>
+      <div class="row-v" aria-hidden="true"><div class="chip">cart.ts line 18</div><div class="chip ok-c">references checked</div></div>
+    </article>
+
+    <article class="row">
+      <div class="row-t">
+        <h3>A security gate before each commit</h3>
+        <ul>
+          <li>25 checks run on the changed lines: leaked keys and tokens, <code>.env</code> files, <code>eval</code>, SQL built from strings, unsafe HTML, switched-off TLS and more.</li>
+          <li>A critical finding gets one automatic fix attempt.</li>
+          <li>If it is still there, nothing is committed.</li>
+        </ul>
+        <a class="more" href="/app/?code=build">Try it in the app</a>
+      </div>
+      <div class="row-v" aria-hidden="true"><div class="chip">0 critical</div><div class="chip">0 high</div><div class="chip ok-c">safe to commit</div></div>
+    </article>
+
+    <article class="row flip">
+      <div class="row-t">
+        <h3>A repository health score</h3>
+        <ul>
+          <li>A free check from 0 to 100 of 17 things healthy projects have.</li>
+          <li>Tests, CI, no committed secrets, a lockfile, a licence and risky patterns are all looked at.</li>
+          <li>Every problem has a Fix button that hands the job to the council.</li>
+        </ul>
+        <a class="more" href="/app/?code=build">Try it in the app</a>
+      </div>
+      <div class="row-v" aria-hidden="true"><div class="chip big-n">0 to 100</div><div class="chip">17 checks</div></div>
+    </article>
+
+    <article class="row">
+      <div class="row-t">
+        <h3>Pull requests with CI and one-click revert</h3>
+        <ul>
+          <li>You approve, then it makes one commit and opens the pull request. Your own CI, such as GitHub Actions, runs the tests.</li>
+          <li>If the tests fail, it reads the failure and tries a fix.</li>
+          <li>Undo opens a revert pull request, so your history is never rewritten.</li>
+        </ul>
+        <a class="more" href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md#syok-code-on-github-write-syok--in-an-issue-or-pull-request">Read about @syok on GitHub</a>
+      </div>
+      <div class="row-v" aria-hidden="true"><div class="chip">Pull request</div><div class="chip ok-c">Your CI</div><div class="chip">Revert</div></div>
+    </article>
+
+    <article class="row flip">
+      <div class="row-t">
+        <h3>Your own keys, no lock-in</h3>
+        <ul>
+          <li>It uses the provider keys you connected to Syok AI and moves to the next key when one is rate-limited or out of credit.</li>
+          <li>You pay your AI providers directly, at their prices.</li>
+          <li>The code is open source under the MIT licence.</li>
+        </ul>
+        <a class="more" href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md#quick-start">Read the quick start</a>
+      </div>
+      <div class="row-v" aria-hidden="true"><div class="chip">Key A: limit</div><div class="chip">Key B: next</div></div>
+    </article>
+
+    <article class="row">
+      <div class="row-t">
+        <h3>An MCP server for Codex, Claude Code and Cursor</h3>
+        <ul>
+          <li>Your editor gets checked answers, the council vote, the security gate and the health score as tools.</li>
+          <li>Make a key in Syok, keep it in <code>SYOK_API_KEY</code>, then add the server.</li>
+          <li>It speaks plain MCP, so anything that speaks MCP can use it.</li>
+        </ul>
+        <a class="more" href="#downloads">See the steps</a>
+      </div>
+      <div class="row-v" aria-hidden="true"><div class="chip">Codex</div><div class="chip">Claude Code</div><div class="chip">Cursor</div></div>
+    </article>
+  </div>
+</section>
+
+<section id="pipeline" class="sec">
+  <div class="wrap">
+    <p class="eyebrow">What happens to one task</p>
+    <h2>From a sentence to a pull request</h2>
+    <p class="sub">This is the command-line version, step by step. You stay in charge of what changes.</p>
+    <ol class="flow">
+      <li><span class="n">1</span><h3>Describe</h3><p>You type what you want, for example <code>fix the failing test</code>.</p></li>
+      <li><span class="n">2</span><h3>Plan</h3><p>With <code>/plan</code> it explores read-only and writes a numbered plan. It asks before anything changes.</p></li>
+      <li><span class="n">3</span><h3>Approve</h3><p>In the default mode it shows a diff and asks before every edit.</p></li>
+      <li><span class="n">4</span><h3>Edit and check</h3><p>After every edit, a fast syntax check of that file.</p></li>
+      <li><span class="n">5</span><h3>Project check</h3><p>Before finishing, your project's own <code>typecheck</code>, <code>check</code> or <code>lint</code> runs once.</p></li>
+      <li><span class="n">6</span><h3>Pull request</h3><p><code>syok pr "title"</code> commits to a branch, pushes it and opens a pull request, after you approve.</p></li>
+    </ol>
+    <p class="loop"><span aria-hidden="true">&#8630;</span> If the check fails, the output goes back to the AI to fix, twice at most. <code>/undo</code> restores every file changed in the session.</p>
+  </div>
+</section>
+
+<section id="open-source" class="sec alt">
+  <div class="wrap">
+    <p class="eyebrow">Open source</p>
+    <h2>Open code you can read, change and run</h2>
+    <div class="cards3">
+      <div class="card"><h3>MIT licence</h3><p>You may use, copy, change and share it, including commercially, as long as the copyright and licence notice stay with it.</p><a class="more" href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Read the licence</a></div>
+      <div class="card"><h3>Code and tests in one place</h3><p>The code and its tests live in the public repository syok-labs/syok-code-cli. The tests run on every change.</p><a class="more" href="https://github.com/syok-labs/syok-code-cli/blob/main/.github/workflows/ci.yml">See the test workflow</a></div>
+      <div class="card"><h3>Read it on GitHub</h3><p>Browse the source, follow the releases and report problems in the issue list.</p><a class="more" href="https://github.com/syok-labs/syok-code-cli">Open the repository</a></div>
+    </div>
+  </div>
+</section>
+
+<section id="downloads" class="sec">
+  <div class="wrap">
+    <p class="eyebrow">Downloads</p>
+    <h2>Pick how you want to use it</h2>
+    <p class="sub">Nothing else needs to be installed first. Everything goes into one <code>.syok</code> folder in your home folder, and both downloads are checked before they are used.</p>
+    <div class="cards">
+      <div class="card dl">
+        <h3>CLI</h3>
+        <p>Mac and Linux (Terminal):</p>
+        <div class="cmd" role="group" aria-label="Mac and Linux install command"><code>curl -fsSL https://syok-ai.com/syok-code/install.sh | sh</code><button class="cp" type="button" data-copy="curl -fsSL https://syok-ai.com/syok-code/install.sh | sh">Copy</button></div>
+        <p>Windows (PowerShell):</p>
+        <div class="cmd" role="group" aria-label="Windows install command"><code>irm https://syok-ai.com/syok-code/install.ps1 | iex</code><button class="cp" type="button" data-copy="irm https://syok-ai.com/syok-code/install.ps1 | iex">Copy</button></div>
+        <p>Then run <code>syok login</code>. It shows a link and a code: open the link where you are signed in to Syok, check the code and press Allow. After that, type <code>syok</code> in a project folder. <code>syok update</code> gets the newest version.</p>
+        <p class="note">sha256 is published at <a href="/syok-code/syok.js.sha256">/syok-code/syok.js.sha256</a>. Already have Bun? <a href="/syok-code/syok.js">Download syok.js</a> and run <code>bun syok.js</code>.</p>
+      </div>
+      <div class="card dl">
+        <h3>VS Code extension</h3>
+        <p>Also works in Cursor and Windsurf.</p>
+        <a class="btn primary" href="/syok-code/syok-code.vsix" download>Download syok-code.vsix</a>
+        <ol><li>In the editor, open Extensions.</li><li>Open the "..." menu.</li><li>Choose "Install from VSIX...".</li></ol>
+        <p class="note">Needs Syok Code 0.13 or newer (<code>syok update</code>).</p>
+      </div>
+      <div class="card dl">
+        <h3>JetBrains add-on</h3>
+        <p>IntelliJ IDEA, PyCharm, WebStorm and the others, 2024.3 and newer.</p>
+        <a class="btn primary" href="/syok-code/syok-code-jetbrains.zip" download>Download syok-code-jetbrains.zip</a>
+        <ol><li>In the editor, open Settings, then Plugins.</li><li>Click the gear icon.</li><li>Choose "Install Plugin from Disk...".</li></ol>
+        <p class="note">It needs the <code>syok</code> program. If it is missing, the add-on shows the one line that installs it.</p>
+      </div>
+      <div class="card dl">
+        <h3>Web</h3>
+        <p>Nothing to install. Open Syok Code in your browser and connect a GitHub repository.</p>
+        <a class="btn primary" href="/app/?code=build">Open Syok Code</a>
+        <p class="note">It needs a GitHub repository and a fine-grained GitHub token that you paste in yourself, limited to the repositories you choose. Part of the Syok AI plan, with a 14-day free trial and no card.</p>
+      </div>
+      <div class="card dl">
+        <h3>MCP server</h3>
+        <p>For Codex, Claude Code, Cursor or anything that speaks MCP.</p>
+        <ol><li>In Syok, open Work, then API Keys, then Create key.</li><li>Keep the key in the <code>SYOK_API_KEY</code> environment variable.</li><li>Add the server. The exact lines, with your own address, are in Syok Code, Connect.</li></ol>
+        <a class="btn ghost" href="/app/?code=build">Open Syok Code</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="faq" class="sec alt">
+  <div class="wrap narrow">
+    <p class="eyebrow">FAQ</p>
+    <h2>Good questions</h2>
+    <details><summary>Which AI does it use?</summary><p>Yours. Syok Code uses the provider keys you connected to Syok AI, and Syok's automatic switching moves to the next key when one is rate-limited or out of credit. Quick, Careful and Max decide how cheap or strong each member is.</p></details>
+    <details><summary>Does it really never make things up?</summary><p>It can't present a file or version it didn't read as fact: those answers are held back and redone with the real file, and anything still unconfirmed is marked with a warning sign. The models can still be wrong about what the code <i>does</i>. That is why there is a vote, a security gate, your approval and your tests.</p></details>
+    <details><summary>What does it need?</summary><p>A GitHub repository and a fine-grained GitHub token that you paste in yourself (limited to the repositories you choose). The token is encrypted in your own Syok storage. Tests run in your own CI, such as GitHub Actions.</p></details>
+    <details><summary>Where does my code go?</summary><p>Files are read through your personal Syok worker and sent only to the AI providers whose keys you connected. Plans and traces are kept in your own storage for a few days.</p></details>
+    <details><summary>Can the command-line version run dangerous commands?</summary><p>No. Some things are always blocked: <code>sudo</code>, <code>rm -rf /</code>, <code>curl ... | sh</code>, forced git push, and editing <code>.git</code>, <code>.env</code> or keys. It can only touch files inside the folder you started it in, and <code>/undo</code> restores every file changed in the session.</p></details>
+    <details><summary>What are the limits?</summary><p>GitHub only for now. One plan changes up to six files. The live preview shows HTML (with its own CSS and JavaScript), Markdown and SVG from the repository, or any web address that allows being shown inside another page. It doesn't run your server.</p></details>
+    <details><summary>Is it open source?</summary><p>Yes. Syok Code is open source under the MIT licence. The Syok name and logo are not covered by the licence.</p></details>
+  </div>
+</section>
+
+<section id="start" class="sec cta">
+  <div class="wrap center">
+    <h2>Let the AI engineer ship it, and let your tests decide</h2>
+    <div class="cta-row">
+      <a class="btn primary big" href="/app/?code=build">Open Syok Code</a>
+      <a class="btn ghost big" href="#downloads">Install the CLI</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div class="foot-b"><a class="brand" href="#top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a><p>The AI engineer that runs on your own keys.</p></div>
+    <div><h3>Product</h3><ul><li><a href="#showcase">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#downloads">Downloads</a></li><li><a href="#faq">FAQ</a></li><li><a href="/app/?code=build">Open Syok Code</a></li></ul></div>
+    <div><h3>Open source</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md">README</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></div>
+    <div><h3>Legal</h3><ul><li><a href="/terms-of-service">Terms</a></li><li><a href="/privacy-policy">Privacy</a></li><li><a href="/acceptable-use">Acceptable use</a></li><li><a href="/">Syok AI home</a></li></ul></div>
+  </div>
+  <div class="wrap foot-end"><p>Syok Code is MIT licensed. Part of Syok AI.</p></div>
+</footer>
+</body>
+</html>
