@@ -273,6 +273,27 @@ It needs Node.js (for `npx`). Its tools appear as `mcp__playwright__browser_navi
 
 **The one limit: the model must be able to see images.** Pictures are sent in the standard image format of `/v1/chat/completions`. A model that only reads text (or a provider that refuses images) cannot use them: it either ignores the picture or the request fails. Pick a model that accepts images when you want the AI to look at pictures.
 
+## 3D with Blender (Baku)
+
+[Baku](https://github.com/anomalyco/baku) runs Blender without a screen, for AI agents. It is a separate open-source project (GPL-3.0) that you install on your own computer; Syok Code only talks to it. It runs on Linux (x64), macOS (Apple silicon) and Windows (x64).
+
+1. Install Baku. Mac or Linux: `curl -fsSL https://anoma.ly/release/baku/cli/stable/install | sh`. Windows (PowerShell): `irm https://anoma.ly/release/baku/cli/stable/install-ps1 | iex`. This gives you the `ba` command.
+2. Tell Syok Code about it once, for every project, in your own `~/.syok/config.json` (or only for one project, in its `.syok/settings.json`):
+
+```json
+{
+  "mcpServers": {
+    "baku": { "command": "ba", "args": ["mcp", "--session", "myscene"], "timeoutMs": 600000 }
+  }
+}
+```
+
+`myscene` is the name of your Blender scene. `"timeoutMs": 600000` lets one Blender step (a render, a bake, an import) take up to 10 minutes; without it a tool call stops after 60 seconds.
+
+3. Start `syok` and ask, for example: "make a red cube on a wooden table, light it and render a preview". Its tools appear as `mcp__baku__...`. The AI sees the preview renders as pictures, so it can check its own work (use a model that accepts images). Outside `--mode auto` you are asked before each Blender step, unless you add `"allow": ["mcp__baku"]`.
+
+Your own `~/.syok/config.json` servers are used in every project; a project's server with the same name replaces yours. GitHub jobs (``) use only the project's settings.
+
 ## Licence
 
 Syok Code is open source under the [MIT License](LICENSE), Copyright (c) 2026 Syok AI. You may use, copy, change and share it, including commercially, as long as the copyright and licence notice stay with it. The Syok name and logo are not covered by the licence.
