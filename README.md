@@ -292,7 +292,7 @@ It needs Node.js (for `npx`). Its tools appear as `mcp__playwright__browser_navi
 
 3. Start `syok` and ask, for example: "make a red cube on a wooden table, light it and render a preview". Its tools appear as `mcp__baku__...`. The AI sees the preview renders as pictures, so it can check its own work (use a model that accepts images). Outside `--mode auto` you are asked before each Blender step, unless you add `"allow": ["mcp__baku"]`.
 
-Your own `~/.syok/config.json` servers are used in every project; a project's server with the same name replaces yours. GitHub jobs (``) use only the project's settings.
+Your own `~/.syok/config.json` servers are used in every project; a project's server with the same name replaces yours. GitHub jobs use only the project's settings.
 
 ## Licence
 
