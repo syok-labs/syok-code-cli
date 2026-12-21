@@ -51,6 +51,8 @@ export const emptyUsage = (): Usage => ({ input: 0, output: 0, total: 0, steps: 
 /** How a run ended when it used its budget of AI calls (action.maxAiCalls). */
 export const BUDGET_END = "budget";
 export const budgetSummary = (limit: number) => `Stopped: this job used its budget of ${limit} AI calls (action.maxAiCalls in .syok/settings.json) without finishing. The work so far is kept.`;
+/** How a run ended when its AI calls reached the spend cap (action.maxCostUsd). */
+export const costSummary = (limit: number) => `Stopped: this job's AI calls reached the cap of about $${limit} (action.maxCostUsd in .syok/settings.json) without finishing. The work so far is kept.`;
 export function addUsage(u: Usage, usage: any, route?: Route): void {
   const input = Number(usage?.prompt_tokens) || 0, output = Number(usage?.completion_tokens) || 0, total = Number(usage?.total_tokens) || input + output;
   // Anthropic reports prompt caching as its own fields; OpenAI-style providers as prompt_tokens_details.cached_tokens. Both are already inside prompt_tokens.
@@ -490,7 +492,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     let queue: Promise<unknown> = Promise.resolve(); // the workers' questions to the user, one at a time
     const r = await runParallel({ ctx, tasks, limit, log, runWorker: async (root, t) => {
       const askOne: Asker = (what, detail) => { const p = queue.then(() => ctx.ask(`[worker ${t.name}] ${what}`, detail)); queue = p.catch(() => {}); return p; };
-      const child = makeCtx(root, ctx.mode, askOne, ctx.settings, profile); child.depth = ctx.depth + 1; child.workflowEdits = ctx.workflowEdits; child.mcp = ctx.mcp; child.web = ctx.web; child.webOk = ctx.webOk; child.aiBudget = ctx.aiBudget;
+      const child = makeCtx(root, ctx.mode, askOne, ctx.settings, profile); child.depth = ctx.depth + 1; child.workflowEdits = ctx.workflowEdits; child.mcp = ctx.mcp; child.web = ctx.web; child.webOk = ctx.webOk; child.aiBudget = ctx.aiBudget; child.costCap = ctx.costCap;
       try {
         const w = await runAgent({ root, task: t.task, base: o.base, key: o.key, model, mode: ctx.mode, ask: askOne, settings: ctx.settings, profile: { ...profile, maxSteps: Math.min(profile.maxSteps, 30) }, fetchImpl: f, log: (s) => log(`  [${t.name}] ` + s), ctx: child, system: WORKER + PARALLEL_WORKER, signal: o.signal, deadline: o.deadline, now: o.now });
         tokens += w.tokens; mergeUsage(usage, w.usage); ctx.ran.commands += w.commands;
@@ -586,6 +588,11 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     if (paused > 0) paused--;
     if (o.deadline && clock() >= o.deadline) { stopped = "time_limit"; summary = `Stopped: the time limit for this job is near (after ${steps} steps). The work so far is kept so the next job can continue it.`; break; }
     if (ctx.aiBudget && ctx.aiBudget.used >= ctx.aiBudget.limit) { stopped = BUDGET_END; summary = budgetSummary(ctx.aiBudget.limit); break; }
+    if (ctx.costCap) {
+      const cost = estimateCost(usage, ctx.costCap.prices);
+      if (cost === null) { if (!ctx.costCap.warned) { ctx.costCap.warned = true; log(`maxCostUsd cannot be checked: no price listed for ${model}`); } }
+      else if (cost >= ctx.costCap.limit) { stopped = BUDGET_END; summary = costSummary(ctx.costCap.limit); break; }
+    }
     steps++;
     if (compact(messages, profile)) { st.compactions++; log("(older tool output shortened to save room)"); }
     if (!o.noSummary && !summaryFailed && ctx.depth === 0 && messages.length > 12 && size(messages) > profile.compactAtChars * 2) {

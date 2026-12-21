@@ -291,8 +291,9 @@ if (process.argv[2] === "action") {
   const { actionOptions } = await import("./action.ts");
   const aopt = actionOptions({ settings: readJson(join(aroot, ".syok", "settings.json")), flagModel: arg("--model", ""), flagMaxSteps: arg("--max-steps", ""), log: (x) => console.log(x) });
   const m = aopt.model;
+  const followUpM = aopt.followUpModel; // a follow-up job in a chain (2nd or later) uses this model when set
   const stopBy = stopByOf(arg("--stop-by", "") || process.env.SYOK_STOP_BY || "");
-  console.log(`(Model: ${m}; step limit: ${aopt.maxSteps ?? "default"}${aopt.testWorkflow ? "; test workflow: " + aopt.testWorkflow : ""}${aopt.autoContinue ? "; follow-up jobs: up to " + aopt.autoContinue : ""}${stopBy ? "; stops by " + new Date(stopBy).toISOString() : ""})`);
+  console.log(`(Model: ${m}${followUpM ? " (follow-up jobs: " + followUpM + ")" : ""}; step limit: ${aopt.maxSteps ?? "default"}${aopt.testWorkflow ? "; test workflow: " + aopt.testWorkflow : ""}${aopt.autoContinue ? "; follow-up jobs: up to " + aopt.autoContinue : ""}${aopt.maxCostUsd ? "; cost cap: about $" + aopt.maxCostUsd : ""}${stopBy ? "; stops by " + new Date(stopBy).toISOString() : ""})`);
   // In GitHub's cloud the keys of the job sit in the environment of this program and of the shell that started it. Removing
   // them from the AI's commands is not enough: a command could read them from the list of running programs. So the commands
   // are confined whenever this machine allows it (the workflow file installs what that needs).
@@ -302,9 +303,11 @@ if (process.argv[2] === "action") {
     if (problem) console.log("(Commands are NOT confined on this machine: " + problem.split("\n")[0].slice(0, 200) + " Keys are still removed from the commands' own environment.)");
     else { setConfine(plan as any); console.log(process.platform === "linux" ? "(Commands run confined: they cannot write outside the project or see other programs and their keys.)" : "(Commands run confined: they cannot write outside the project or read folders that hold keys.)"); }
   }
+  const st0 = pluginSettings(aroot, readJson(join(aroot, ".syok", "settings.json"))); // read once for the job's shared cost cap
   const aiBudget = aopt.maxAiCalls ? { limit: aopt.maxAiCalls, used: 0 } : undefined; // one shared counter for the whole job, helpers included
+  const costCap = aopt.maxCostUsd ? { limit: aopt.maxCostUsd, prices: st0.prices, warned: false } : undefined; // one shared money estimate for the whole job, helpers included
   const r = await runAction({
-    options: { testWorkflow: aopt.testWorkflow, autoContinue: aopt.autoContinue, approveTests: aopt.approveTests, maxAiCalls: aopt.maxAiCalls }, run: realRun, log: (x) => console.log(x), env: { ...process.env, SYOK_BASE_URL: base, SYOK_API_KEY: key }, root: aroot,
+    options: { testWorkflow: aopt.testWorkflow, autoContinue: aopt.autoContinue, approveTests: aopt.approveTests, maxAiCalls: aopt.maxAiCalls, maxCostUsd: aopt.maxCostUsd }, run: realRun, log: (x) => console.log(x), env: { ...process.env, SYOK_BASE_URL: base, SYOK_API_KEY: key }, root: aroot,
     agent: async (task, o) => {
       const st = pluginSettings(aroot, readJson(join(aroot, ".syok", "settings.json"))); const pf = pickProfile(m, undefined, {}); if (aopt.maxSteps) pf.maxSteps = aopt.maxSteps;
       const c = makeCtx(aroot, "auto", async () => false, st, pf);
@@ -312,7 +315,8 @@ if (process.argv[2] === "action") {
       c.web = { base, key, exaKey: process.env.EXA_API_KEY || undefined, state: {} };
       if (o.readOnly) c.allowed = READONLY;
       if (aiBudget) c.aiBudget = aiBudget;
-      const res = await runAgent({ root: aroot, task, base, key, model: m, mode: "auto", settings: st, profile: pf, ctx: c, log: (x) => console.log(x), deadline: stopBy || undefined, jobCheck: !o.readOnly, completion: o.completion });
+      if (costCap) c.costCap = costCap;
+      const res = await runAgent({ root: aroot, task, base, key, model: o.followUp && followUpM ? followUpM : m, mode: "auto", settings: st, profile: pf, ctx: c, log: (x) => console.log(x), deadline: stopBy || undefined, jobCheck: !o.readOnly, completion: o.completion });
       c.bg.stopAll(); c.pty?.stopAll();
       const open = (res.todos || []).filter((x: any) => x.status !== "done").map((x: any) => x.id + ". " + x.text).join("; ");
       if (res.stats) console.log("Run log: " + JSON.stringify(res.stats));
