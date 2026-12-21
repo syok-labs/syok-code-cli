@@ -6,7 +6,7 @@
 // A server may also set "timeoutMs" (a whole number of milliseconds from 1000 to 3600000): the time limit for one tool call,
 // for tools that take minutes (a 3D render, a bake). Without it a tool call is limited to 60000 ms.
 // In a header value, ${NAME} is replaced by that environment variable, so the key itself need not be written in the file.
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { cleanEnv, SECRET_ENV } from "./shell.ts";
 import { passFor } from "./mcp-auth.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "./image.ts";
@@ -25,6 +25,35 @@ export function callTimeoutOf(cfg: McpCfg): { ms: number; problem: string } {
 }
 const callTimeoutMsg = (tool: string, name: string, ms: number) =>
   `${tool} on tool server ${name} timed out after ${ms / 1000} s. If it needs longer, set "timeoutMs" for this server (at most 3600000).`;
+
+/** How to start a local tool server's program on Windows. A `.cmd` or `.bat` wrapper (npm's `npx.cmd`, `ba.cmd`) is not run by a
+ * plain spawn, so it is started through the Command Prompt; anything else is spawned as it is. `where` gives the full paths
+ * `where.exe` prints for a bare name, in order. */
+export function winLaunch(command: string, args: string[], env: Record<string, string | undefined>, where: (name: string, env: Record<string, string | undefined>) => string[]): { exe: string; args: string[]; verbatim: boolean } | { error: string } {
+  const ext = (p: string) => { const i = p.lastIndexOf("."); return i < 0 ? "" : p.slice(i + 1).toLowerCase(); };
+  let path = command;
+  if (!command.includes("\\") && !command.includes("/")) {
+    const hits = where(command, env).filter((p) => ["exe", "com", "cmd", "bat"].includes(ext(p)));
+    if (!hits.length) return { error: `its program ${command} was not found on PATH` };
+    path = hits[0];
+  }
+  const e = ext(path);
+  if (e === "exe" || e === "com") return { exe: path, args, verbatim: false };
+  if (e === "cmd" || e === "bat") {
+    for (const x of [path, ...args]) {
+      const i = x.search(/["%!\r\n]/);
+      if (i >= 0) {
+        const c = x[i];
+        const shown = c === "\r" ? "CR" : c === "\n" ? "LF" : c;
+        return { error: `on Windows a .cmd or .bat program cannot safely be given the character ${shown} (in ${x.slice(0, 60)}); point "command" at the program's .exe instead` };
+      }
+    }
+    const q = (x: string) => `"${x}"`;
+    const exe = env.ComSpec || env.COMSPEC || (env.SystemRoot || "C:\\Windows") + "\\System32\\cmd.exe";
+    return { exe, args: ["/d", "/s", "/c", `"${[path, ...args].map(q).join(" ")}"`], verbatim: true };
+  }
+  return { exe: command, args, verbatim: false };
+}
 export class McpClient {
   proc!: ChildProcess; buf = ""; id = 0; pending = new Map<number, (m: any) => void>(); tools: any[] = []; dead = "";
   constructor(public name: string, public cfg: McpCfg, public cwd: string) {}
@@ -39,7 +68,14 @@ export class McpClient {
   }
   async start() {
     const env = { ...cleanEnv(), ...(this.cfg.env || {}) }; // a server gets only the keys its own settings name
-    this.proc = spawn(this.cfg.command!, this.cfg.args || [], { cwd: this.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    if (process.platform === "win32") {
+      // A bare name may be a .cmd or .bat wrapper on PATH (npx.cmd, ba.cmd), which a plain spawn does not run: look it up.
+      const where = (name: string, e: Record<string, string | undefined>) => { const r = spawnSync("where.exe", [name], { env: e, windowsHide: true, encoding: "utf8" }); return r.status === 0 ? String(r.stdout).split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : []; };
+      const w = winLaunch(this.cfg.command!, this.cfg.args || [], env, where);
+      if ("error" in w) { this.dead = w.error; throw new Error(w.error); }
+      this.proc = spawn(w.exe, w.args, { cwd: this.cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: w.verbatim });
+    } else
+      this.proc = spawn(this.cfg.command!, this.cfg.args || [], { cwd: this.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     this.proc.stdout!.on("data", (d) => {
       this.buf += d; let i: number;
       while ((i = this.buf.indexOf("\n")) >= 0) { const line = this.buf.slice(0, i).trim(); this.buf = this.buf.slice(i + 1); if (!line) continue; try { const m = JSON.parse(line); const f = m.id != null && this.pending.get(m.id); if (f) { this.pending.delete(m.id); f(m); } } catch {} }
