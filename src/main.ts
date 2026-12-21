@@ -156,6 +156,7 @@ Extras (in <project>/.syok/settings.json):
       your command gets the event as JSON on its input; exit code 2 blocks the action (or sends the message back to the AI for Stop)
   "mcpServers": { "name": { "command": "node", "args": ["server.js"] } }   local tool servers (MCP over stdio)
   "mcpServers": { "name": { "url": "https://tools.example.com/mcp", "headers": { "Authorization": "Bearer \${MY_KEY}" } } }   hosted tool servers (MCP over HTTP); \${MY_KEY} is read from your environment
+  "mcpServers" can also go in ~/.syok/config.json: your own tool servers, in every project (a project's server with the same name wins)
   "allow": ["npm run"], "deny": ["curl"]    command prefixes to always allow / block
 The AI can also delegate to helper agents (read-only explorers run in parallel) and run background jobs (dev servers).`;
 if (["--version", "-V", "version"].includes(process.argv[2] ?? "")) { console.log("Syok Code " + VERSION); process.exit(0); }
@@ -333,10 +334,11 @@ if (process.argv[2] === "usage") {
 if (process.argv[2] === "mcp") {
   // Signing in to hosted tool servers through the browser. Needs no Syok key.
   const A = await import("./mcp-auth.ts"); const mroot = resolve(arg("--cwd", process.cwd()));
-  const servers = (readJson(join(mroot, ".syok", "settings.json")).mcpServers || {}) as Record<string, any>;
+  const { withOwnServers } = await import("./setup.ts");
+  const servers = withOwnServers(readJson(join(mroot, ".syok", "settings.json")).mcpServers, cfg.mcpServers).servers as Record<string, any>;
   const sub = process.argv[3], name = process.argv[4];
   if (sub !== "login" && sub !== "logout") { console.log(A.describeLogins(servers)); process.exit(0); }
-  if (!name || name.startsWith("--") || !servers[name]) { console.error(name && !name.startsWith("--") ? `There is no tool server named ${name} in this project's .syok/settings.json.` : `Say which server: syok mcp ${sub} <name>`); console.error(A.describeLogins(servers)); process.exit(2); }
+  if (!name || name.startsWith("--") || !servers[name]) { console.error(name && !name.startsWith("--") ? `There is no tool server named ${name} in this project's .syok/settings.json or your ~/.syok/config.json.` : `Say which server: syok mcp ${sub} <name>`); console.error(A.describeLogins(servers)); process.exit(2); }
   if (sub === "logout") { console.log(A.logout(name, servers[name])); process.exit(0); }
   const { secretOf } = await import("./mcp.ts");
   const r = await A.login(name, { url: servers[name].url, oauth: servers[name].oauth ? { ...servers[name].oauth, client_secret: secretOf(servers[name]) } : undefined }, { log: (t) => console.log(t), openUrl: has("--no-browser") ? () => {} : undefined });
@@ -380,6 +382,10 @@ let model = arg("--model", mine.model || "syok-coder"), mode = arg("--mode", min
 if (!MODES.includes(mode)) { console.error("Unknown mode. Use one of: " + MODES.join(", ")); process.exit(2); }
 const table = existsSync(join(root, "profiles.json")) ? readJson(join(root, "profiles.json")) : {};
 const settings = applyDefaults(pluginSettings(root, readJson(join(root, ".syok", "settings.json"))), mine);
+{ // your own tool servers from ~/.syok/config.json, in every project (a project's server with the same name wins)
+  const own = (await import("./setup.ts")).withOwnServers(settings.mcpServers, cfg.mcpServers);
+  if (Object.keys(own.servers).length > 0) { settings.mcpServers = own.servers; for (const n of own.notes) console.error(`(${n})`); }
+}
 if (has("--general")) settings.general = true;
 if (arg("--timeout")) settings.timeout_sec = +arg("--timeout");
 if (arg("--max-timeout")) settings.max_timeout_sec = +arg("--max-timeout");
