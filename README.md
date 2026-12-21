@@ -48,9 +48,11 @@ What happens:
 
 Choosing the model, the step limit and a test workflow, in `.syok/settings.json` of the repository:
 ```json
-{ "action": { "model": "syok-coder", "maxSteps": 80, "testWorkflow": "test.yml", "autoContinue": 0 } }
+{ "action": { "model": "syok-coder", "followUpModel": "syok-glm", "maxSteps": 80, "testWorkflow": "test.yml", "autoContinue": 0, "maxCostUsd": 20 } }
 ```
 - `model`: the Syok model the job uses (default `syok-coder`).
+ - `followUpModel`: the model a follow-up job in a chain uses (the 2nd job and later); the first job always uses `model`. Left out, every job uses `model`.
+ - `maxCostUsd`: the most the job's AI calls may cost, in US dollars at the prices listed under `prices` (0.5 to 500; no cap if left out). A job that reaches it stops, keeps its work on a draft pull request and starts no follow-up job, just like at `maxAiCalls`. If no price matches the model that answered, the job logs one warning and runs on.
 - `maxSteps`: how many steps before it stops, 10 to 100000 (default 40; 100000 is in effect no limit). Values outside are clamped; invalid values are ignored with a line in the log.
 - `autoContinue`: how many follow-up jobs an unfinished job may start (0 to 20, default 0). A job that ends unfinished (its time is nearly up, or it is stuck) pushes its work to a draft pull request and starts the workflow again with `workflow_dispatch` (inputs `pr`, `chain`, `note`); the follow-up job reads the pull request, its issue and the branch's changes again and continues instead of starting over. The job stops on its own at `SYOK_STOP_BY` (seconds since 1970, set by the workflow's first step; or `--stop-by`) so it can hand over before GitHub's time limit.
 - Every job adds a machine-readable run log to its comment and to the job summary (marked `<!-- syok-stats -->`): tool calls by type, refused re-reads, repeated calls, compactions, failed edits, test runs, provider switches, steps, tokens and why it ended. `syok -p ... --stats-file <path>` writes the same log as JSON.
