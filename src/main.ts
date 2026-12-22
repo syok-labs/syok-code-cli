@@ -27,6 +27,8 @@ import { selfUpdate, sha256 } from "./update.ts";
 import { cleanupParallel } from "./parallel.ts";
 import { renderTodos } from "./todo.ts";
 
+const SPEC_DIR = ".syok/specs";
+
 // A failure that reaches the top (a refused AI call, a dropped connection) ends in one plain line and exit code 1: never a page of
 // minified source, a stack trace or Bun's crash notes (seen live on a Syok Bot computer, 4 Dec 2026). SYOK_DEBUG=1 keeps the stack.
 const plainFail = (e: any) => { if (process.env.SYOK_DEBUG === "1") console.error(e); else console.error("error: " + String(e?.message ?? e).split("\n")[0]); process.exit(1); };
@@ -85,6 +87,13 @@ Checking your setup:
   syok memory | memory forget p2 | memory clear   the notes kept between chats: show them, remove one, remove all (in chat: /memory). --no-memory switches it off for one run
   syok lang                                    language helpers for this project: which are found, and the one line that installs a missing one
   syok doctor                                  check the address, the key, a real AI answer and the programs Syok Code uses
+Spec-driven development (spec mode):
+  syok spec "idea" [--name slug] [--design-first] [--quick] [--force]   create a feature spec (requirements, design, tasks)
+  syok spec bug "description" [--name slug] [--quick]                  create a bugfix spec (bugfix, design, tasks)
+  syok spec list                                                list all specs with progress
+  syok spec show <slug>                                          show paths and task progress for a spec
+  syok spec run <slug> [--task 1.2 | --all]                        run a task through the AI
+  syok spec analyze <slug> [--ai]                                 analyze spec for problems
 Updating:
   syok --version                               show which version this is (also: syok version, syok -V)
   syok update                                  get the newest Syok Code (checked before it replaces anything)
@@ -379,6 +388,62 @@ if (process.argv[2] === "doctor") {
   const { doctor, describeDoctor } = await import("./doctor.ts");
   const r = await doctor({ base, key: String(process.env.SYOK_API_KEY || cfg.key || ""), root: resolve(arg("--cwd", process.cwd())), model: arg("--model", mine.model || "syok-coder"), self: process.argv[1] || "" });
   console.log(JSON_OUT ? JSON.stringify(r) : describeDoctor(r)); process.exit(r.ok ? 0 : 1);
+}
+if (process.argv[2] === "spec") {
+  const { runSpecIdea, runSpecBug, runSpecRun, runSpecAnalyze, listSpecs, showSpec } = await import("./spec.ts");
+  const sub = process.argv[3];
+  const args = process.argv.slice(4);
+
+  // Accept both "--name slug" and "--name=slug"
+  const normalizedArgs = args.map(a => a.startsWith("--name=") ? "--name " + a.slice(7) : a);
+
+    try {
+      if (sub === "bug") {
+        await runSpecBug(args[0] || "", normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else if (sub === "list") {
+        const specs = listSpecs(join(resolve(arg("--cwd", process.cwd())), SPEC_DIR));
+        for (const spec of specs) {
+          console.log(`${spec.slug} (${spec.type}) ${spec.tasksDone}/${spec.tasksTotal} tasks`);
+        }
+      } else if (sub === "show") {
+        const slug = args[0];
+        if (!slug) {
+          console.error("Usage: syok spec show <slug>");
+          process.exit(1);
+        }
+        const info = showSpec(slug, join(resolve(arg("--cwd", process.cwd())), SPEC_DIR));
+        console.log(`Spec: ${slug}`);
+        console.log(`Type: ${info.config.type}`);
+        console.log(`Workflow: ${info.config.workflow}`);
+        console.log(`Tasks: ${info.tasksDone}/${info.tasksTotal}`);
+        console.log(`Requirements: ${info.requirementsPath}`);
+        console.log(`Design: ${info.designPath}`);
+        console.log(`Tasks: ${info.tasksPath}`);
+      } else if (sub === "run") {
+        const slug = args[0];
+        if (!slug) {
+          console.error("Usage: syok spec run <slug> [--task 1.2 | --all]");
+          process.exit(1);
+        }
+        await runSpecRun(slug, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else if (sub === "analyze") {
+        const slug = args[0];
+        if (!slug) {
+          console.error("Usage: syok spec analyze <slug> [--ai]");
+          process.exit(1);
+        }
+        await runSpecAnalyze(slug, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else if (sub) {
+        await runSpecIdea(sub, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else {
+        console.error("Usage: syok spec <idea|bug|list|show|run|analyze> ...");
+        process.exit(1);
+      }
+      process.exit(0);
+    } catch (e: any) {
+      console.error("error: " + String(e?.message ?? e).split("\n")[0]);
+      process.exit(1);
+    }
 }
 if (!base || !key) { console.error("Syok Code has no address or key yet. Run: syok login   (signs in through your browser), or syok setup   (a few questions, asked once). To see what is missing: syok doctor"); process.exit(2); }
 const root = resolve(arg("--cwd", process.cwd()));
