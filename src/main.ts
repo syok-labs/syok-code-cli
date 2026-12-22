@@ -80,6 +80,7 @@ Checking your setup:
   syok login                                   sign in through your browser (works on remote computers too); syok logout removes the sign-in here
   syok setup                                   a few questions, asked once: address, key, how much it asks, model, web, confinement, checks, parallel workers, memory, workflow edits
   syok setup --show | --reset                  see your saved choices | forget them (address and key stay)
+  syok guidance [--save]                       the Syok Bot guidance file (names, limits, always-ask rules); --save writes syok-bot-guidance.md here
   syok codegraph add | remove | status         optional local code index (CodeGraph): add it, remove it with its indexes, or see if it is on
   syok mcp                                     list the hosted tool servers of this project and whether you are signed in
   syok mcp login <name> | logout <name>        sign in to a hosted tool server through your browser | forget the pass (--no-browser: only print the address)
@@ -253,6 +254,11 @@ if (process.argv[2] === "logout") {
   delete c.key; delete c.base; S.writeConfig(homedir(), c);
   console.log("Signed out: the address and the key are removed from this computer. To switch the key off everywhere, revoke it in Syok, Work, API Keys.");
   process.exit(0);
+}
+if (process.argv[2] === "guidance") { // Y16: the Syok Bot guidance file (same text as the Download in Syok Bot settings)
+  const r = await (await import("./guidance.ts")).getGuidance({ saveDir: has("--save") ? resolve(arg("--cwd", process.cwd())) : undefined });
+  if (!r.ok) { console.error(r.message); process.exit(1); }
+  if (r.file) console.log(r.message); else process.stdout.write(r.text); process.exit(0);
 }
 if (process.argv[2] === "codegraph") { // Phase 20a: syok codegraph add | remove | status
   const CG = await import("./codegraph.ts"); const S = await import("./setup.ts"); const d = CG.realDeps(homedir()); const cfg = S.readConfig();
