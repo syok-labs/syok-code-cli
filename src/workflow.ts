@@ -261,7 +261,7 @@ export async function runWorkflowStep(
             mode: "ask",
             ask,
             settings,
-            profile,
+            profile: { ...profile, maxSteps: Math.min(profile.maxSteps ?? 100, 100) },
             ctx,
             log,
             history,
@@ -285,24 +285,22 @@ export async function runWorkflowStep(
       if (approved) {
         // Approved, set status and break out of the loop
         record.status = "completed";
-        record.steps[step.id] = { prompt: step.loop.body.agent.prompt, output: outputs[step.id], status: "completed" };
         writeFileSync(join(stepDir, "output.txt"), outputs[step.id]);
         writeFileSync(join(stepDir, "notes.txt"), "");
         return { output: outputs[step.id], status: "completed" };
       }
-          
+            
       // Not approved yet, save notes for next pass
       const findings = reviewResults.map((r) => `${r.name}: ${r.output}`).join("\n");
       writeFileSync(join(stepDir, "notes.txt"), findings);
-            
+              
       // If this was the last pass and no APPROVED, end with "not approved"
       if (loopPass >= step.loop.max) {
         record.status = "not approved";
-        record.output = findings;
         writeFileSync(join(stepDir, "output.txt"), findings);
         return { output: findings, status: "not approved" };
       }
-        
+          
       // Otherwise, continue to next pass
       return { output: findings, status: "failed" };
   }
@@ -396,14 +394,12 @@ export async function runWorkflow(opts: {
         // If the step completed (approved), break out of the loop
         if (result.status === "completed") {
           record.status = "completed";
-          record.steps[step.id] = { prompt: step.loop.body.agent.prompt, output: result.output, status: "completed" };
           writeFileSync(join(runDir, "summary.json"), JSON.stringify(record, null, 2));
           return { status: "completed" };
         }
         // If this was the last pass and no APPROVED, end with "not approved"
         if (loopPass >= step.loop.max) {
           record.status = "not approved";
-          record.steps[step.id] = { prompt: step.loop.body.agent.prompt, output: result.output, status: "failed" };
           writeFileSync(join(runDir, "summary.json"), JSON.stringify(record, null, 2));
           return { status: "not approved" };
         }
