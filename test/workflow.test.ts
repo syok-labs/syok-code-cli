@@ -1,0 +1,355 @@
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { tmpDir, tmpProject, fakeAI, call } from "./helpers.ts";
+import { loadWorkflows, validateWorkflow, outlineWorkflow, fillTemplates, initWorkflow } from "../src/workflow.ts";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+describe("workflow", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = tmpDir();
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  describe("loadWorkflows", () => {
+    it("returns empty map when no workflows exist", () => {
+      const map = loadWorkflows(root);
+      expect(map.size).toBe(0);
+    });
+
+    it("loads a workflow from the project folder", () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          { id: "step1", agent: { name: "worker", prompt: "do something" } },
+        ],
+      };
+      writeFileSync(join(dir, "test.json"), JSON.stringify(w));
+      const map = loadWorkflows(root);
+      expect(map.has("test")).toBe(true);
+      expect(map.get("test")?.name).toBe("test");
+    });
+
+    it("loads a workflow from the home folder when project has none", () => {
+      const home = tmpDir();
+      const dir = join(home, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const w = {
+        name: "home-test",
+        description: "a home workflow",
+        steps: [
+          { id: "step1", agent: { name: "worker", prompt: "do something" } },
+        ],
+      };
+      writeFileSync(join(dir, "home-test.json"), JSON.stringify(w));
+      const map = loadWorkflows(root, home);
+      expect(map.has("home-test")).toBe(true);
+      rmSync(home, { recursive: true, force: true });
+    });
+
+    it("project workflow wins over home workflow with same name", () => {
+      const home = tmpDir();
+      const dir = join(root, ".syok/workflows");
+      const homeDir = join(home, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      mkdirSync(homeDir, { recursive: true });
+      const w1 = {
+        name: "same",
+        description: "home",
+        steps: [
+          { id: "step1", agent: { name: "worker", prompt: "home" } },
+        ],
+      };
+      const w2 = {
+        name: "same",
+        description: "project",
+        steps: [
+          { id: "step1", agent: { name: "worker", prompt: "project" } },
+        ],
+      };
+      writeFileSync(join(dir, "same.json"), JSON.stringify(w2));
+      writeFileSync(join(homeDir, "same.json"), JSON.stringify(w1));
+      const map = loadWorkflows(root, home);
+      expect(map.get("same")?.description).toBe("project");
+      rmSync(home, { recursive: true, force: true });
+    });
+  });
+
+  describe("validateWorkflow", () => {
+    it("validates a good workflow", () => {
+      const w = {
+        name: "good",
+        description: "a good workflow",
+        steps: [
+          { id: "step1", agent: { name: "worker", prompt: "do something" } },
+          { id: "step2", loop: { max: 2, body: { agent: { name: "worker", prompt: "do it" }, reviewers: [{ agent: { name: "reviewer", prompt: "check it" } }] } } },
+          { id: "step3", gate: { command: "npm test" } },
+        ],
+      };
+      const errors = validateWorkflow("good", w);
+      expect(errors).toEqual([]);
+    });
+
+    it("rejects missing name", () => {
+      const w = { description: "no name", steps: [] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("workflow name is missing");
+    });
+
+    it("rejects missing description", () => {
+      const w = { name: "test", steps: [] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("workflow description is missing");
+    });
+
+    it("rejects missing steps", () => {
+      const w = { name: "test", description: "test" };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("steps must be an array");
+    });
+
+    it("rejects empty steps", () => {
+      const w = { name: "test", description: "test", steps: [] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("at least one step is required");
+    });
+
+    it("rejects missing step id", () => {
+      const w = { name: "test", description: "test", steps: [{ agent: { name: "worker", prompt: "do" } }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step 1 has no id");
+    });
+
+    it("rejects duplicate step id", () => {
+      const w = {
+        name: "test",
+        description: "test",
+        steps: [
+          { id: "same", agent: { name: "worker", prompt: "do" } },
+          { id: "same", agent: { name: "worker", prompt: "do" } },
+        ],
+      };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("duplicate step id: same");
+    });
+
+    it("rejects agent without name", () => {
+      const w = { name: "test", description: "test", steps: [{ id: "step1", agent: { prompt: "do" } }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 agent has no name");
+    });
+
+    it("rejects agent without prompt", () => {
+      const w = { name: "test", description: "test", steps: [{ id: "step1", agent: { name: "worker" } }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 agent has no prompt");
+    });
+
+    it("rejects loop without body agent", () => {
+      const w = { name: "test", description: "test", steps: [{ id: "step1", loop: { max: 2, reviewers: [] } }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 loop has no body agent");
+    });
+
+    it("rejects loop body agent without name", () => {
+      const w = { name: "test", description: "test", steps: [{ id: "step1", loop: { max: 2, body: { agent: { prompt: "do" }, reviewers: [] } } }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 loop body agent has no name");
+    });
+
+    it("rejects loop body agent without prompt", () => {
+      const w = { name: "test", description: "test", steps: [{ id: "step1", loop: { max: 2, body: { agent: { name: "worker" }, reviewers: [] } } }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 loop body agent has no prompt");
+    });
+
+    it("rejects loop reviewers that are not an array", () => {
+      const w = { name: "test", description: "test", steps: [{ id: "step1", loop: { max: 2, body: { agent: { name: "worker", prompt: "do" }, reviewers: "not an array" } } }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 loop reviewers must be an array");
+    });
+
+    it("rejects loop with no reviewers", () => {
+      const w = { name: "test", description: "test", steps: [{ id: "step1", loop: { max: 2, body: { agent: { name: "worker", prompt: "do" }, reviewers: [] } } }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 loop must have at least one reviewer");
+    });
+
+    it("rejects loop with more than 4 reviewers", () => {
+      const w = {
+        name: "test",
+        description: "test",
+        steps: [{
+          id: "step1",
+          loop: {
+            max: 2,
+            body: {
+              agent: { name: "worker", prompt: "do" },
+              reviewers: [
+                { agent: { name: "r1", prompt: "check" } },
+                { agent: { name: "r2", prompt: "check" } },
+                { agent: { name: "r3", prompt: "check" } },
+                { agent: { name: "r4", prompt: "check" } },
+                { agent: { name: "r5", prompt: "check" } },
+              ],
+            },
+          },
+        }],
+      };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 loop has more than 4 reviewers (max 4)");
+    });
+
+    it("rejects loop reviewer without agent name", () => {
+      const w = {
+        name: "test",
+        description: "test",
+        steps: [{
+          id: "step1",
+          loop: {
+            max: 2,
+            body: {
+              agent: { name: "worker", prompt: "do" },
+              reviewers: [{ agent: { prompt: "check" } }],
+            },
+          },
+        }],
+      };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 loop reviewer 0 has no agent name");
+    });
+
+    it("rejects loop reviewer without prompt", () => {
+      const w = {
+        name: "test",
+        description: "test",
+        steps: [{
+          id: "step1",
+          loop: {
+            max: 2,
+            body: {
+              agent: { name: "worker", prompt: "do" },
+              reviewers: [{ agent: { name: "reviewer" } }],
+            },
+          },
+        }],
+      };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 loop reviewer 0 has no prompt");
+    });
+
+    it("rejects loop max outside 1-5", () => {
+      const w = { name: "test", description: "test", steps: [{ id: "step1", loop: { max: 0, body: { agent: { name: "worker", prompt: "do" }, reviewers: [{ agent: { name: "reviewer", prompt: "check" } }] } } }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 loop max must be between 1 and 5");
+    });
+
+    it("rejects gate without command", () => {
+      const w = { name: "test", description: "test", steps: [{ id: "step1", gate: {} }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 gate has no command");
+    });
+
+    it("rejects step without agent, loop, or gate", () => {
+      const w = { name: "test", description: "test", steps: [{ id: "step1" }] };
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 must have agent, loop, or gate");
+    });
+  });
+
+  describe("outlineWorkflow", () => {
+    it("prints a numbered outline", () => {
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          { id: "plan", agent: { name: "worker", prompt: "plan" } },
+          { id: "build", loop: { max: 2, body: { agent: { name: "worker", prompt: "build" }, reviewers: [{ agent: { name: "reviewer", prompt: "review" } }] } } },
+          { id: "check", gate: { command: "npm test" } },
+        ],
+      };
+      const out = outlineWorkflow(w);
+      expect(out).toContain("Workflow: test");
+      expect(out).toContain("a test workflow");
+      expect(out).toContain("1. plan");
+      expect(out).toContain("2. build");
+      expect(out).toContain("3. check");
+      expect(out).toContain("agent: worker");
+      expect(out).toContain("loop: max 2 passes");
+      expect(out).toContain("gate: npm test");
+    });
+  });
+
+  describe("fillTemplates", () => {
+    it("replaces {{task}}", () => {
+      const step = { agent: { prompt: "Do {{task}}" } };
+      const outputs: Record<string, string> = {};
+      const filled = fillTemplates(step, "my task", outputs);
+      expect(filled).toBe("Do my task");
+    });
+
+    it("replaces {{steps.<id>.output}}", () => {
+      const step = { agent: { prompt: "Use {{steps.plan.output}}" } };
+      const outputs: Record<string, string> = { plan: "the plan" };
+      const filled = fillTemplates(step, "my task", outputs);
+      expect(filled).toBe("Use the plan");
+    });
+
+    it("truncates output to 8000 characters", () => {
+      const long = "x".repeat(10000);
+      const step = { agent: { prompt: "Use {{steps.plan.output}}" } };
+      const outputs: Record<string, string> = { plan: long };
+      const filled = fillTemplates(step, "my task", outputs);
+      // The prompt "Use " + the output, so we expect at most 8000 characters for the output part
+      const outputPart = filled.slice(5); // after "Use "
+      expect(outputPart.length).toBeLessThanOrEqual(8000);
+      expect(outputPart).toContain("x");
+    });
+
+    it("replaces {{loop.notes}}", () => {
+      const step = { loop: { body: { agent: { prompt: "Notes: {{loop.notes}}" } } } };
+      const outputs: Record<string, string> = {};
+      const filled = fillTemplates(step, "my task", outputs);
+      expect(filled).toBe("Notes: ");
+    });
+
+    it("handles missing template names as errors (validate catches them)", () => {
+      const step = { agent: { prompt: "Use {{missing}}" } };
+      const outputs: Record<string, string> = {};
+      const filled = fillTemplates(step, "my task", outputs);
+      expect(filled).toBe("Use {{missing}}");
+    });
+  });
+
+  describe("initWorkflow", () => {
+    it("creates a starter workflow file", () => {
+      initWorkflow(root, "feature-pipeline", "a feature pipeline");
+      const file = join(root, ".syok/workflows/feature-pipeline.json");
+      expect(existsSync(file)).toBe(true);
+      const w = JSON.parse(readFileSync(file, "utf8"));
+      expect(w.name).toBe("feature-pipeline");
+      expect(w.description).toBe("a feature pipeline");
+      expect(w.steps.length).toBe(3);
+      expect(w.steps[0].id).toBe("plan");
+      expect(w.steps[1].id).toBe("build");
+      expect(w.steps[2].id).toBe("check");
+    });
+
+    it("does not overwrite existing workflow", () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, "feature-pipeline.json");
+      writeFileSync(file, JSON.stringify({ name: "old", description: "old", steps: [] }));
+      initWorkflow(root, "feature-pipeline", "a feature pipeline");
+      const w = JSON.parse(readFileSync(file, "utf8"));
+      expect(w.name).toBe("old");
+    });
+  });
+});
