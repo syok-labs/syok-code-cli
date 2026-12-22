@@ -76,6 +76,10 @@ Usage: after each task you see tokens in and out and which provider answered; /u
   "prices": { "gpt-5": { "in": 1.25, "out": 10 } }   in .syok/settings.json: US dollars per million tokens, for a cost estimate
 GitHub: let people write "@syok <what to do>" in issues and pull requests (runs in GitHub Actions, on your Syok key):
   syok github-action [--force]                 write .github/workflows/syok.yml into this project and show the two secrets to add
+    syok schedule add <name> --prompt "text" (--cron "0 9 * * 1" | --hourly | --daily 09:00 | --weekly mon 09:00)   add a scheduled task
+    syok schedule list                                            list all scheduled tasks
+    syok schedule remove <name> [--yes]                          remove a scheduled task
+    syok schedule run <name>                                     run a scheduled task now
 Checking your setup:
   syok login                                   sign in through your browser (works on remote computers too); syok logout removes the sign-in here
   syok setup                                   a few questions, asked once: address, key, how much it asks, model, web, confinement, checks, parallel workers, memory, workflow edits
@@ -284,6 +288,41 @@ if (process.argv[2] === "github-action") {
   // Writes the workflow file that lets people write "@syok ..." in issues and pull requests. Needs no key.
   const { writeWorkflow } = await import("./action.ts"); const aroot = resolve(arg("--cwd", process.cwd()));
   const r = writeWorkflow(aroot, has("--force")); (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 2);
+}
+if (process.argv[2] === "schedule") {
+  const { addSchedule, listSchedules, removeSchedule, runSchedule } = await import("./schedule.ts");
+  const sub = process.argv[3];
+  if (!sub) { console.log("Usage: syok schedule add|list|remove|run <args>"); process.exit(1); }
+  if (sub === "add") {
+    const name = arg("--name", process.argv[4]);
+    const prompt = arg("--prompt", process.argv[5]);
+    const cron: string[] = [];
+    if (has("--hourly")) cron.push(...require("./schedule.ts").parseShortcut("--hourly"));
+    if (has("--daily ")) cron.push(...require("./schedule.ts").parseShortcut(arg("--daily ")));
+    if (has("--weekly ")) cron.push(...require("./schedule.ts").parseShortcut(arg("--weekly ")));
+    if (has("--cron ")) cron.push(arg("--cron "));
+    if (!name) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"...\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); process.exit(1); }
+    if (!prompt) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"...\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); process.exit(1); }
+    if (cron.length === 0) { console.log("At least one timetable flag is required: --cron, --hourly, --daily, or --weekly."); process.exit(1); }
+    const r = addSchedule(name, prompt, cron, has("--force"));
+    (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1);
+  }
+  if (sub === "list") {
+    const r = listSchedules(); (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1);
+  }
+  if (sub === "remove") {
+    const name = process.argv[4];
+    if (!name) { console.log("Usage: syok schedule remove <name> [--yes]"); process.exit(1); }
+    const r = removeSchedule(name, has("--yes"));
+    (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1);
+  }
+  if (sub === "run") {
+    const name = process.argv[4];
+    if (!name) { console.log("Usage: syok schedule run <name>"); process.exit(1); }
+    const r = runSchedule(name);
+    (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1);
+  }
+  console.log("Usage: syok schedule add|list|remove|run <args>"); process.exit(1);
 }
 if (process.argv[2] === "action") {
   // Runs inside GitHub Actions (see: syok github-action). A missing key is answered with a comment, so it is handled in there.
