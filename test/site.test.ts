@@ -118,3 +118,12 @@ test("no browser tool in this repo: behaviour (390 px, copy, tab clicks) is chec
   expect(c).toMatch(/overflow-x\s*:\s*(hidden|auto)|max-width\s*:\s*100%|min-width\s*:\s*0/);
   expect(html()).toMatch(/<meta name="viewport" content="[^"]*width=device-width/);
 });
+
+test("installers say 'syok login' first, and index.html says 'follow the changes'", () => {
+  const sh = readFileSync(join(ROOT, "install/install.sh"), "utf8");
+  const ps = readFileSync(join(ROOT, "install/install.ps1"), "utf8");
+  const h = html();
+  expect(sh).toMatch(/Next: run 'syok login' first/);
+  expect(ps).toMatch(/Next: run 'syok login' first/);
+  expect(h).not.toMatch(/follow the releases/);
+});

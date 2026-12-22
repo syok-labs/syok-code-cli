@@ -93,4 +93,4 @@ esac
 say ""
 say "Syok Code is installed: $BIN/syok"
 if [ -n "$added" ]; then say "Open a new terminal window (or run: export PATH=\"$BIN:\$PATH\") so the 'syok' command is found."; fi
-say "Next: run 'syok setup' (a few questions, asked once), then 'syok' in a project folder. See: syok --help"
+say "Next: run 'syok login' first (signs in through the browser), then 'syok' in a project folder. 'syok setup' is optional."
