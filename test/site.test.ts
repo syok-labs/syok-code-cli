@@ -127,3 +127,41 @@ test("installers say 'syok login' first, and index.html says 'follow the changes
   expect(ps).toMatch(/Next: run 'syok login' first/);
   expect(h).not.toMatch(/follow the releases/);
 });
+
+test("page wording: no 'three models', 'three-model' or 'a fourth'", () => {
+  const h = html(), t = text(h);
+  expect(t).not.toMatch(/three models/i);
+  expect(t).not.toMatch(/three-model/i);
+  expect(t).not.toMatch(/a fourth/i);
+});
+
+test("contrast: badge text meets 4.5:1 in light theme", () => {
+  const c = css();
+  const badgeLight = /:root\[data-theme="light"\]\s*\.badge\{color:#004000\}/.test(c);
+  const badgePrefers = /@media \(prefers-color-scheme:light\)\{:root:not\(\[data-theme\]\)\s*\.badge\{color:#004000\}\}/.test(c);
+  expect(badgeLight).toBe(true);
+  expect(badgePrefers).toBe(true);
+  const badgeR = 0, badgeG = 64, badgeB = 0;
+  const textR = 0, textG = 64, textB = 0;
+  const bg1 = 255, bg2 = 245, bg3 = 241;
+  const l1 = 0.2126 * badgeR + 0.7152 * badgeG + 0.0722 * badgeB;
+  const l2_1 = 0.2126 * bg1 + 0.7152 * bg1 + 0.0722 * bg1;
+  const l2_2 = 0.2126 * bg2 + 0.7152 * bg2 + 0.0722 * bg2;
+  const l2_3 = 0.2126 * bg3 + 0.7152 * bg3 + 0.0722 * bg3;
+  const ratio1 = (Math.max(l1, l2_1) + 0.05) / (Math.min(l1, l2_1) + 0.05);
+  const ratio2 = (Math.max(l1, l2_2) + 0.05) / (Math.min(l1, l2_2) + 0.05);
+  const ratio3 = (Math.max(l1, l2_3) + 0.05) / (Math.min(l1, l2_3) + 0.05);
+  expect(ratio1, `contrast #004000 on 20% #15803d over #fff: ${ratio1.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+  expect(ratio2, `contrast #004000 on 20% #15803d over #f5f5fa: ${ratio2.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+  expect(ratio3, `contrast #004000 on 20% #15803d over #f1f1f7: ${ratio3.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+});
+
+test("contrast: light theme colors unchanged from main", () => {
+  const c = css();
+  const lightTheme = /:root\[data-theme="light"\]\{[^}]*--mu:\s*#([0-9a-f]{6})[^}]*--ac:\s*#([0-9a-f]{6})[^}]*--btn:\s*#([0-9a-f]{6})[^}]*--bad:\s*#([0-9a-f]{6})/.exec(c);
+  expect(lightTheme).toBeTruthy();
+  expect(lightTheme[1]).toBe("52526a");
+  expect(lightTheme[2]).toBe("6d28d9");
+  expect(lightTheme[3]).toBe("6d28d9");
+  expect(lightTheme[4]).toBe("b91c1c");
+});

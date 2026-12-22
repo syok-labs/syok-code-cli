@@ -84,6 +84,8 @@ h3{font-size:19px}
 .bub{border-radius:10px;padding:6px 10px;background:var(--bg2)}
 .bub.me{background:var(--btn);color:#fff;align-self:flex-end}
 .badge{display:inline-block;margin-top:4px;padding:1px 8px;border-radius:99px;font-size:12px;background:color-mix(in srgb,var(--ok) 20%,transparent);color:var(--ok)}
+:root[data-theme="light"] .badge{color:#004000}
+@media (prefers-color-scheme:light){:root:not([data-theme]) .badge{color:#004000}}
 .d{color:var(--mu)}
 /* no-JS: panels stack with a gap */
 html:not(.js) .panel{border-top:1px solid var(--bd);margin-top:20px}
