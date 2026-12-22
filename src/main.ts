@@ -413,7 +413,7 @@ const ctx = makeCtx(root, mode, ask, settings, profile);
 // Workflow-file edits: only from your own config or this run's flag (never the project's settings, never in GitHub Actions).
 ctx.workflowEdits = (await import("./setup.ts")).workflowEdits(mine, { flag: has("--allow-workflow-edits"), env: process.env });
 if (ctx.workflowEdits.flag && ctx.workflowEdits.cloud) console.error("(--allow-workflow-edits is ignored inside GitHub Actions: workflow files stay protected there.)");
-
+  
 // Top-level workflow commands (run before the interactive loop)
 if (process.argv[2] === "workflow") {
   const cmd = process.argv[3];
@@ -445,6 +445,7 @@ if (process.argv[2] === "workflow") {
       } else {
         console.error("Workflow validation errors:");
         errors.forEach((e) => console.error(`  ${e}`));
+        process.exit(1);
       }
     }
     process.exit(0);
@@ -466,17 +467,26 @@ if (process.argv[2] === "workflow") {
       errors.forEach((e) => console.error(`  ${e}`));
       process.exit(1);
     }
-    const result = await runWorkflow({
-      root,
-      base: settings.base,
-      key: settings.key,
-      model: settings.model,
-      mode,
-      settings,
-      profile,
-      ask,
-      log,
-    });
+    let result;
+    try {
+      result = await runWorkflow({
+        root,
+        name: args[0],
+        task,
+        base: base,
+        key: key,
+        model: mine.model || "syok-coder",
+        mode,
+        settings,
+        profile,
+        ask,
+        log,
+        fetchImpl: fetch,
+      });
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
     if (result.status === "completed") {
       console.log("Workflow completed successfully.");
     } else if (result.status === "not approved") {
@@ -745,6 +755,7 @@ for (;;) {
       const w = workflows.get(args[1]);
       if (!w) {
         console.error(`Workflow "${args[1]}" not found.`);
+        process.exit(1);
       } else {
         const errors = validateWorkflow(args[1], w);
         if (errors.length === 0) {
@@ -752,6 +763,7 @@ for (;;) {
         } else {
           console.error("Workflow validation errors:");
           errors.forEach((e) => console.error(`  ${e}`));
+          process.exit(1);
         }
       }
     } else if (cmd === "run" && args[1]) {
@@ -770,25 +782,32 @@ for (;;) {
       if (errors.length > 0) {
         console.error("Workflow validation errors:");
         errors.forEach((e) => console.error(`  ${e}`));
-        continue;
+        process.exit(1);
       }
-      const result = await runWorkflow({
-        root,
-        base: settings.base,
-        key: settings.key,
-        model: settings.model,
-        mode,
-        settings,
-        profile,
-        ask,
-        log,
-      });
-      if (result.status === "completed") {
-        console.log("Workflow completed successfully.");
-      } else if (result.status === "not approved") {
-        console.log("Workflow did not get approval after max passes.");
-      } else {
-        console.log("Workflow failed at a gate.");
+      try {
+        const result = await runWorkflow({
+          root,
+          name: args[1],
+          task,
+          base,
+          key,
+          model,
+          mode,
+          settings,
+          profile,
+          ask,
+          log,
+        });
+        if (result.status === "completed") {
+          console.log("Workflow completed successfully.");
+        } else if (result.status === "not approved") {
+          console.log("Workflow did not get approval after max passes.");
+        } else {
+          console.log("Workflow failed at a gate.");
+        }
+      } catch (e: any) {
+        console.error("error: " + String(e?.message ?? e).split("\n")[0]);
+        process.exit(1);
       }
     } else if (cmd === "init" && args[1] && args[2]) {
       initWorkflow(root, args[1], args.slice(2).join(" "));

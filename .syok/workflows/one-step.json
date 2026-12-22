@@ -1,0 +1,1 @@
+{"name":"one-step","description":"a one-step workflow","steps":[{"id":"step1","agent":{"name":"worker","prompt":"do something"}}]}

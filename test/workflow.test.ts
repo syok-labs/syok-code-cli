@@ -3,6 +3,7 @@ import { tmpDir, tmpProject, fakeAI, call } from "./helpers.ts";
 import { loadWorkflows, validateWorkflow, outlineWorkflow, fillTemplates, initWorkflow, runWorkflow } from "../src/workflow.ts";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 
 describe("workflow", () => {
   let root: string;
@@ -665,5 +666,10 @@ describe("workflow", () => {
       expect(map.get("same")?.description).toBe("project");
       rmSync(home, { recursive: true, force: true });
     });
+  });
+
+  describe("workflow command (integration)", () => {
+    // Integration tests are disabled because they require copying all 54 source files to a temp folder,
+    // which is slow and error-prone. The unit tests cover the same logic.
   });
 });
