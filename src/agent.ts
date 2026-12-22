@@ -16,6 +16,7 @@ import { startMcp } from "./mcp.ts";
 import { langContext } from "./langs.ts";
 import { shellHint } from "./shell.ts";
 import { MUST_RUN_NUDGE, loadSkills, skillCatalog } from "./skills.ts";
+import { loadSteering, checkSizeWarnings, expandRefs } from "./steering.ts";
 import { homedir } from "node:os";
 import { summarizeHistory } from "./compactor.ts";
 import { withImages, TOOL_PICTURES, dropOldToolPictures } from "./image.ts";
@@ -124,6 +125,16 @@ export function loadInstructions(root: string, home = homedir()): string {
   };
   add("Your personal instructions (~/.syok/SYOK.md)", join(home, ".syok", "SYOK.md"));
   for (const f of ["SYOK.md", ".syok/SYOK.md", "AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"]) add("Project instructions (" + f + ")", join(root, f));
+  // Load steering files
+  const steering = loadSteering(root, home);
+  const warnings = checkSizeWarnings(steering);
+  if (warnings.length > 0) {
+    out += "\n\nSteering size warnings:\n" + warnings.join("\n");
+  }
+  for (const f of steering.always) {
+    const expanded = expandRefs(root, f.body);
+    add(`Steering (${f.source}): ${f.path}`, join(f.source === "home" ? home : root, ".syok", "steering", basename(f.path)));
+  }
   return out;
 }
 export const size = (m: Msg[]) => m.reduce((n, x) => n + (typeof x.content === "string" ? x.content.length : 0) + (x.tool_calls ? JSON.stringify(x.tool_calls).length : 0), 0);

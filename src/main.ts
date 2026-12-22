@@ -26,6 +26,7 @@ import { runJobRunner, describeJobs, jobLog, stopJob } from "./jobs.ts";
 import { selfUpdate, sha256 } from "./update.ts";
 import { cleanupParallel } from "./parallel.ts";
 import { renderTodos } from "./todo.ts";
+import { loadSteering, initSteering, listSteering } from "./steering.ts";
 
 // A failure that reaches the top (a refused AI call, a dropped connection) ends in one plain line and exit code 1: never a page of
 // minified source, a stack trace or Bun's crash notes (seen live on a Syok Bot computer, 4 Dec 2026). SYOK_DEBUG=1 keeps the stack.
@@ -53,6 +54,9 @@ Skills (instruction files the AI follows, including commands it runs itself):
   syok skills                                  list your skills (.syok/skills, .claude/skills and ~/.syok/skills)
   syok skill add <github-link|owner/repo/path|file>   save a skill into this project
   syok skill <name> "what you want"            run a skill: it shows its commands first, and you still approve each one (or use --mode auto)
+Steering files (markdown files that give the AI lasting knowledge about a project):
+  syok steering                                list all steering files (scope, inclusion mode, size)
+  syok steering init                           ask the AI to write three short files from what it sees in the project: product.md, tech.md, structure.md in .syok/steering (never overwrite an existing file; improve it instead)
 Web (the AI can look things up; in ask mode you approve the first search and each new site):
   --no-web                                     switch web_search and web_fetch off   (or "web": false in .syok/settings.json)
   "allow_hosts": ["python.org"]                in .syok/settings.json: sites that may be read without asking
@@ -636,7 +640,7 @@ for (;;) {
   }
   const cm = /^\/([\w:-]+)(?=\s|$)\s*(.*)$/.exec(line);
   const custom = cm ? loadCommands(root).get(cm[1].toLowerCase()) : undefined;
-  if (cm && (cm[1] === "init" || cm[1] === "image" || custom)) { await turn(cm[1] === "init" ? INIT_TASK : cm[1] === "image" ? cm[2] : renderCommand(custom!, cm[2])); continue; }
+  if (cm && (cm[1] === "init" || cm[1] === "image" || cm[1] === "steering" || custom)) { await turn(cm[1] === "init" ? INIT_TASK : cm[1] === "image" ? cm[2] : cm[1] === "steering" ? "Ask the AI to write three short steering files from what it sees in the project: product.md, tech.md, structure.md in .syok/steering (never overwrite an existing file; improve it instead)" : renderCommand(custom!, cm[2])); continue; }
   if (line === "/usage" || line === "/cost") { console.log("This session so far: " + describeUsage(sessionUsage, settings.prices) + (settings.prices ? "" : "\n(No money amount: Syok cannot know each provider's price. Add \"prices\" to .syok/settings.json to get an estimate.)")); continue; }
   if (line === "/undo") { const d = undoAll(ctx); console.log(d.length ? "Restored: " + d.join(", ") : "Nothing to undo."); if (d.length && ctx.sandboxPut) console.log([...new Set(await syncSandbox(ctx, d))].join("\n")); continue; }
   if (line === "/mode" || line.startsWith("/mode ")) { const w = line.slice(5).trim() as Mode; const nm = w || MODES[(MODES.indexOf(mode) + 1) % MODES.length]; if (!MODES.includes(nm)) { console.log("Modes: " + MODES.join(", ")); continue; } mode = nm; ctx.mode = nm; console.log("Mode: " + nm); continue; }
@@ -645,6 +649,11 @@ for (;;) {
   const toks = sm ? words(sm[1]) : [];
   if (sm && (!toks.length || toks[0] === "list")) { console.log(listSkills()); continue; }
   if (sm && toks[0] === "add") { console.log((await addSkill(root, toks[1] || "")).message); continue; }
+  if (sm && toks[0] === "steering") {
+    if (toks[0] === "init") { console.log((await initSteering(root)).message); continue; }
+    console.log(listSteering(loadSteering(root)));
+    continue;
+  }
   const skName = sm ? toks[0] : sx ? sx[1] : "", skRest = sm ? toks.slice(1).join(" ") : sx ? sx[2] : "";
   const found = skName ? loadSkills(root).get(skName.toLowerCase()) : undefined;
   if (sm && !found) { console.log(`No skill named "${skName}". Your skills:\n` + listSkills()); continue; }
