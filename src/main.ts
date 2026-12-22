@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 import { createInterface } from "node:readline/promises";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

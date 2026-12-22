@@ -652,7 +652,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       if (args === null) { messages.push({ role: "tool", tool_call_id: tc.id, name, content: "Error: the tool arguments were not valid JSON. Send the call again with valid JSON." }); continue; }
       // Call onToolCall hook for ACP
       if (o.onToolCall) {
-        o.onToolCall(tc.id, name, args, "pending", undefined);
+        o.onToolCall(tc.id, name, args, "in_progress", undefined);
       }
       if (name === "finish") {
         messages.push({ role: "tool", tool_call_id: tc.id, name, content: "ok" });
@@ -682,6 +682,10 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if (idle % ESCALATE_EVERY === 0) { if (ctx.depth === 0) paused = READ_PAUSE_MAX + 1; st.escalations++; out += "\n" + (again && ledger.last ? "What you read there:\n" + ledger.last + "\n" : "") + ACT_NOW; log(`[loop guard] ${idle} actions in a row without progress; told the AI to act`); }
         // a helper has only 20-30 steps in all, so it is stopped sooner
         if (idle >= (ctx.depth > 0 ? 6 : NO_PROGRESS_STOP)) { stopped = "stuck"; finished = true; summary = again ? `Stopped: the AI kept re-reading what it had already read (${idle} actions in a row without progress; ${ledger.refused} refused re-reads in all).` : `Stopped: the AI kept repeating the same step (${idle} actions in a row without progress).`; }
+        // Call onToolCall hook for ACP with "failed" status
+        if (o.onToolCall) {
+          o.onToolCall(tc.id, name, args, "failed", out);
+        }
       }
       else if (name === "delegate") {
         if (ctx.depth > 0) out = "Error: helpers cannot delegate further.";
@@ -697,7 +701,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         else {
           // Call onToolCall hook for ACP
           if (o.onToolCall) {
-            o.onToolCall(tc.id, name, args, "pending", undefined);
+            o.onToolCall(tc.id, name, args, "in_progress", undefined);
           }
           out = await runTool(ctx, name, args); fresh = true;
           if (ctx.todoChanged) { ctx.todoChanged = false; log(renderTodos(ctx.todos || [])); }

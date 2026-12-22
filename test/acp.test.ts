@@ -1,35 +1,31 @@
 // ACP (Agent Client Protocol) server tests.
-import { test, expect, beforeAll } from "bun:test";
+import { test, expect } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tmpProject, tmpDir } from "./helpers.ts";
 
-const bundle = join(tmpDir("syok-acp-"), "syok.js");
 const bun = "/home/runner/.syok/bin/bun";
-
-beforeAll(() => {
-  const r = spawnSync("bun", ["build", join(import.meta.dir, "..", "src", "main.ts"), "--target=bun", "--minify", "--outfile", bundle], { encoding: "utf8" });
-  if (r.status !== 0) throw new Error(r.stderr);
-}, 120000);
+const bundle = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "main.ts");
 
 async function sendRequest(p: any): Promise<string> {
       const line = JSON.stringify(p) + "\n";
       if (p.stdin) {
                   p.stdin.write(line);
-                    p.stdin.end();
+                  p.stdin.end();
       }
-    const out = await new Response(p.stdout).text();
-    const err = await new Response(p.stderr).text();
+      const out = await new Response(p.stdout).text();
+      const err = await new Response(p.stderr).text();
     if (err) throw new Error(err);
       p.kill();
       await p.exited;
     return out.trim();
 }
-    
-  async function sendRequests(p: any, requests: any[]): Promise<string> {
-    const lines = requests.map((r) => JSON.stringify(r) + "\n").join("");
+        
+    async function sendRequests(p: any, requests: any[]): Promise<string> {
+      const lines = requests.map((r) => JSON.stringify(r) + "\n").join("");
         if (p.stdin) {
                   p.stdin.write(lines);
                     p.stdin.end();
@@ -37,14 +33,14 @@ async function sendRequest(p: any): Promise<string> {
       const out = await new Response(p.stdout).text();
       const err = await new Response(p.stderr).text();
       if (err) throw new Error(err);
-        p.kill();
+      p.kill();
       await p.exited;
       return out.trim();
   }
 
 test("initialize: reply exact", async () => {
   const d = tmpProject({});
-    const p = Bun.spawn([bun, bundle, "acp"], { cwd: d, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const p = Bun.spawn([bun, join(import.meta.dir, "src", "main.ts"), "acp"], { cwd: d, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   const response = await sendRequest(p, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "test", version: "1.0" } } });
   const result = JSON.parse(response);
   expect(result.jsonrpc).toBe("2.0");
@@ -65,7 +61,7 @@ test("initialize: reply exact", async () => {
 
 test("session/new with relative cwd refused", async () => {
   const d = tmpProject({});
-    const p = Bun.spawn([bun, bundle, "acp"], { cwd: d, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const p = Bun.spawn([bun, join(import.meta.dir, "src", "main.ts"), "acp"], { cwd: d, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     const response = await sendRequest(p, { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "relative", mcpServers: [] } });
   const result = JSON.parse(response);
   expect(result.jsonrpc).toBe("2.0");
@@ -78,7 +74,7 @@ test("session/new with relative cwd refused", async () => {
 
 test("prompt with plain text gives agent_message_chunk updates then stopReason end_turn", async () => {
   const d = tmpProject({ "a.js": "module.exports = 1;\n" });
-  const p = Bun.spawn([bun, bundle, "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
+  const p = Bun.spawn([bun, join(import.meta.dir, "src", "main.ts"), "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
   const response = await sendRequests(p, [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "test", version: "1.0" } } },
     { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: d, mcpServers: [] } },
@@ -105,7 +101,7 @@ test("prompt with plain text gives agent_message_chunk updates then stopReason e
 
 test("prompt that makes a tool call gives tool_call, tool_call_update(s) with a valid kind", async () => {
   const d = tmpProject({ "a.js": "module.exports = 1;\n" });
-  const p = Bun.spawn([bun, bundle, "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
+  const p = Bun.spawn([bun, join(import.meta.dir, "src", "main.ts"), "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
   const script = [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "test", version: "1.0" } } },
     { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: d, mcpServers: [] } },
@@ -137,7 +133,7 @@ test("prompt that makes a tool call gives tool_call, tool_call_update(s) with a 
 
 test("edit in ask mode triggers session/request_permission and the file is written only after allow-once and not after reject-once", async () => {
   const d = tmpProject({ "a.js": "module.exports = 1;\n" });
-  const p = Bun.spawn([bun, bundle, "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
+  const p = Bun.spawn([bun, join(import.meta.dir, "src", "main.ts"), "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
   const script = [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "test", version: "1.0" } } },
     { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: d, mcpServers: [] } },
@@ -169,7 +165,7 @@ test("edit in ask mode triggers session/request_permission and the file is writt
 
 test("session/cancel gives stopReason cancelled", async () => {
   const d = tmpProject({ "a.js": "module.exports = 1;\n" });
-  const p = Bun.spawn([bun, bundle, "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
+  const p = Bun.spawn([bun, join(import.meta.dir, "src", "main.ts"), "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
   const script = [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "test", version: "1.0" } } },
     { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: d, mcpServers: [] } },
@@ -188,7 +184,7 @@ test("session/cancel gives stopReason cancelled", async () => {
 
 test("blocked command is refused without a permission request", async () => {
   const d = tmpProject({ "a.js": "module.exports = 1;\n" });
-  const p = Bun.spawn([bun, bundle, "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
+  const p = Bun.spawn([bun, join(import.meta.dir, "src", "main.ts"), "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
   const script = [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "test", version: "1.0" } } },
     { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: d, mcpServers: [] } },
@@ -209,8 +205,8 @@ test("blocked command is refused without a permission request", async () => {
 
 test("stdout never contains a line that is not valid JSON", async () => {
   const d = tmpProject({});
-  const p = Bun.spawn([bun, bundle, "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
-  const response = await sendRequest({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "test", version: "1.0" } } });
+  const p = Bun.spawn([bun, join(import.meta.dir, "src", "main.ts"), "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
+  const response = await sendRequest(p, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "test", version: "1.0" } } });
   const lines = response.split("\n").filter((l) => l.trim());
   for (const line of lines) {
     try {
@@ -224,13 +220,33 @@ test("stdout never contains a line that is not valid JSON", async () => {
 
 test("unknown method gives -32601", async () => {
   const d = tmpProject({});
-  const p = Bun.spawn([bun, bundle, "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
-  const response = await sendRequest({ jsonrpc: "2.0", id: 1, method: "unknownMethod", params: {} });
+  const p = Bun.spawn([bun, join(import.meta.dir, "src", "main.ts"), "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
+  const response = await sendRequest(p, { jsonrpc: "2.0", id: 1, method: "unknownMethod", params: {} });
   const result = JSON.parse(response);
   expect(result.jsonrpc).toBe("2.0");
   expect(result.id).toBe(1);
   expect(result.error).toBeDefined();
   expect(result.error.code).toBe(-32601);
   expect(result.error.message).toContain("Method not found");
+  p.kill();
+});
+
+test("unknown JSON-RPC method gets an error reply and the process keeps running", async () => {
+  const d = tmpProject({});
+  const p = Bun.spawn([bun, join(import.meta.dir, "src", "main.ts"), "acp"], { cwd: d, stdio: ["pipe", "pipe", "pipe"] });
+  // Send an unknown method request
+  const response = await sendRequest(p, { jsonrpc: "2.0", id: 1, method: "unknownMethod", params: {} });
+  const result = JSON.parse(response);
+  expect(result.jsonrpc).toBe("2.0");
+  expect(result.id).toBe(1);
+  expect(result.error).toBeDefined();
+  expect(result.error.code).toBe(-32601);
+  expect(result.error.message).toContain("Method not found");
+  // Send another request to verify the process is still running
+  const response2 = await sendRequest(p, { jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "test", version: "1.0" } } });
+  const result2 = JSON.parse(response2);
+  expect(result2.jsonrpc).toBe("2.0");
+  expect(result2.id).toBe(2);
+  expect(result2.result.protocolVersion).toBe(1);
   p.kill();
 });

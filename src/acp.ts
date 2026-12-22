@@ -325,12 +325,15 @@ async function handleSessionPrompt(id: number | string | null, params: PromptPar
     });
   };
 
-  const toolCallUpdate = (id: string, status: "in_progress" | "completed" | "failed") => {
+  const toolCallUpdate = (id: string, status: "in_progress" | "completed" | "failed", result?: string) => {
     const tc = session.toolCalls.find((t) => t.id === id);
-    if (tc) tc.status = status;
+    if (tc) {
+      tc.status = status;
+      if (result !== undefined) tc.result = result;
+    }
     sendSessionUpdate(params.sessionId, {
       sessionUpdate: {
-        tool_call_update: { toolCallId: id, status },
+        tool_call_update: { toolCallId: id, status, result },
       },
     });
   };
@@ -347,7 +350,9 @@ async function handleSessionPrompt(id: number | string | null, params: PromptPar
         } else if (status === "in_progress") {
           toolCallUpdate(toolCallId, "in_progress");
         } else if (status === "completed") {
-          toolCallUpdate(toolCallId, "completed");
+          toolCallUpdate(toolCallId, "completed", result);
+        } else if (status === "failed") {
+          toolCallUpdate(toolCallId, "failed", result);
         }
       },
     });
