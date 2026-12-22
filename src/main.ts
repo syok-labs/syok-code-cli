@@ -397,48 +397,53 @@ if (process.argv[2] === "spec") {
   // Accept both "--name slug" and "--name=slug"
   const normalizedArgs = args.map(a => a.startsWith("--name=") ? "--name " + a.slice(7) : a);
 
-  if (sub === "bug") {
-    runSpecBug(args[0] || "", args, process.cwd());
-  } else if (sub === "list") {
-    const specs = listSpecs(SPEC_DIR);
-    for (const spec of specs) {
-      console.log(`${spec.slug} (${spec.type}) ${spec.tasksDone}/${spec.tasksTotal} tasks`);
-    }
-  } else if (sub === "show") {
-    const slug = args[0];
-    if (!slug) {
-      console.error("Usage: syok spec show <slug>");
+    try {
+      if (sub === "bug") {
+        await runSpecBug(args[0] || "", normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else if (sub === "list") {
+        const specs = listSpecs(join(resolve(arg("--cwd", process.cwd())), SPEC_DIR));
+        for (const spec of specs) {
+          console.log(`${spec.slug} (${spec.type}) ${spec.tasksDone}/${spec.tasksTotal} tasks`);
+        }
+      } else if (sub === "show") {
+        const slug = args[0];
+        if (!slug) {
+          console.error("Usage: syok spec show <slug>");
+          process.exit(1);
+        }
+        const info = showSpec(slug, join(resolve(arg("--cwd", process.cwd())), SPEC_DIR));
+        console.log(`Spec: ${slug}`);
+        console.log(`Type: ${info.config.type}`);
+        console.log(`Workflow: ${info.config.workflow}`);
+        console.log(`Tasks: ${info.tasksDone}/${info.tasksTotal}`);
+        console.log(`Requirements: ${info.requirementsPath}`);
+        console.log(`Design: ${info.designPath}`);
+        console.log(`Tasks: ${info.tasksPath}`);
+      } else if (sub === "run") {
+        const slug = args[0];
+        if (!slug) {
+          console.error("Usage: syok spec run <slug> [--task 1.2 | --all]");
+          process.exit(1);
+        }
+        await runSpecRun(slug, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else if (sub === "analyze") {
+        const slug = args[0];
+        if (!slug) {
+          console.error("Usage: syok spec analyze <slug> [--ai]");
+          process.exit(1);
+        }
+        await runSpecAnalyze(slug, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else if (sub) {
+        await runSpecIdea(sub, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else {
+        console.error("Usage: syok spec <idea|bug|list|show|run|analyze> ...");
+        process.exit(1);
+      }
+      process.exit(0);
+    } catch (e: any) {
+      console.error("error: " + String(e?.message ?? e).split("\n")[0]);
       process.exit(1);
     }
-    const info = showSpec(slug, SPEC_DIR);
-    console.log(`Spec: ${slug}`);
-    console.log(`Type: ${info.config.type}`);
-    console.log(`Workflow: ${info.config.workflow}`);
-    console.log(`Tasks: ${info.tasksDone}/${info.tasksTotal}`);
-    console.log(`Requirements: ${info.requirementsPath}`);
-    console.log(`Design: ${info.designPath}`);
-    console.log(`Tasks: ${info.tasksPath}`);
-  } else if (sub === "run") {
-    const slug = args[0];
-    if (!slug) {
-      console.error("Usage: syok spec run <slug> [--task 1.2 | --all]");
-      process.exit(1);
-    }
-    runSpecRun(slug, args, process.cwd());
-  } else if (sub === "analyze") {
-    const slug = args[0];
-    if (!slug) {
-      console.error("Usage: syok spec analyze <slug> [--ai]");
-      process.exit(1);
-    }
-    runSpecAnalyze(slug, args, process.cwd());
-  } else if (sub) {
-    runSpecIdea(sub, args, process.cwd());
-  } else {
-    console.error("Usage: syok spec <idea|bug|list|show|run|analyze> ...");
-    process.exit(1);
-  }
-  process.exit(0);
 }
 if (!base || !key) { console.error("Syok Code has no address or key yet. Run: syok login   (signs in through your browser), or syok setup   (a few questions, asked once). To see what is missing: syok doctor"); process.exit(2); }
 const root = resolve(arg("--cwd", process.cwd()));

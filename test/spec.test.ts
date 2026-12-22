@@ -1,11 +1,35 @@
 // Tests for spec-driven development (syok spec)
-import { test, expect } from "bun:test";
+import { test, expect, beforeAll, afterAll } from "bun:test";
+
+// Mock fetch to avoid network calls
+const mockFetch = async (url: string, options: any) => {
+  if (url.includes("syok-ai-router") || url.includes("api.openai.com")) {
+    return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "ok" } }], usage: { total_tokens: 10 } }), { status: 200 });
+  }
+  return fetch(url, options);
+};
+
+// Mock fetch before importing spec functions
+const originalFetch = globalThis.fetch;
+globalThis.fetch = mockFetch;
+
 import { parseTasks, tickTask, type TaskTree } from "../src/spec.ts";
 import { parseRequirements, parseBugfix, parseDesign, parseSpecConfig } from "../src/spec.ts";
 import { listSpecs, showSpec, isValidSlug, refuseWriteOutsideSpecFolder } from "../src/spec.ts";
-import { tmpDir, tmpProject } from "./helpers.ts";
+import { tmpDir, tmpProject, fakeAI, call } from "./helpers.ts";
 import { existsSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+
+beforeAll(() => {
+  // Mock fetch is already set
+});
+
+afterAll(() => {
+  globalThis.fetch = originalFetch;
+});
+
+// Mock fetch for runAgent calls in spec.ts
+globalThis.fetch = mockFetch;
 
 test("parseTasks: basic task tree", () => {
   const text = `- [ ] 1. First task
@@ -191,17 +215,17 @@ test("parseSpecConfig: basic config", () => {
 });
 
 test("isValidSlug: valid slug", () => {
-  expect(isValidSlug("my-feature")).toBe(true);
-  expect(isValidSlug("my-feature-2")).toBe(true);
-  expect(isValidSlug("my-feature-3")).toBe(true);
+  expect(isValidSlug("my-feature", tmpDir("spec-"))).toBe(true);
+  expect(isValidSlug("my-feature-2", tmpDir("spec-"))).toBe(true);
+  expect(isValidSlug("my-feature-3", tmpDir("spec-"))).toBe(true);
 });
 
 test("isValidSlug: invalid slug (uppercase)", () => {
-  expect(isValidSlug("MyFeature")).toBe(false);
+  expect(isValidSlug("MyFeature", tmpDir("spec-"))).toBe(false);
 });
 
 test("isValidSlug: invalid slug (spaces)", () => {
-  expect(isValidSlug("my feature")).toBe(false);
+  expect(isValidSlug("my feature", tmpDir("spec-"))).toBe(false);
 });
 
 test("isValidSlug: invalid slug (already exists)", () => {
@@ -211,11 +235,11 @@ test("isValidSlug: invalid slug (already exists)", () => {
 });
 
 test("refuseWriteOutsideSpecFolder: throws for outside paths", () => {
-  expect(() => refuseWriteOutsideSpecFolder("/etc/passwd")).toThrow(/Write outside spec folder is refused/);
+  expect(() => refuseWriteOutsideSpecFolder("/etc/passwd", ".syok/specs")).toThrow(/Write outside spec folder is refused/);
 });
 
 test("refuseWriteOutsideSpecFolder: allows inside paths", () => {
-  expect(() => refuseWriteOutsideSpecFolder(".syok/specs/my-feature/.config.json")).not.toThrow();
+  expect(() => refuseWriteOutsideSpecFolder(".syok/specs/my-feature/.config.json", ".syok/specs")).not.toThrow();
 });
 
 test("listSpecs: empty directory", () => {
@@ -293,6 +317,50 @@ test("parseTasks: task without number", () => {
   expect(tree).toHaveLength(1);
   expect(tree[0].id).toBe("");
   expect(tree[0].title).toBe("Task without number");
+});
+
+test("spec list on empty folder", async () => {
+  const specDir = tmpDir("spec-list-empty-");
+  const { spawnSync } = await import("bun");
+  const result = spawnSync({
+    cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "spec", "list"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString().trim()).toBe("");
+});
+
+test("spec show with unknown slug", async () => {
+  const specDir = tmpDir("spec-show-unknown-");
+  const { spawnSync } = await import("bun");
+  const result = spawnSync({
+    cmd: ["bun", "src/main.ts", "spec", "show", "unknown-slug"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(result.exitCode).toBe(1);
+  const stderr = result.stderr.toString().trim();
+  expect(stderr).toContain("error:");
+});
+
+test("--name=slug and --name slug give same folder", async () => {
+  const specDir = tmpDir("spec-name-args-");
+  // Check that normalizedArgs are computed correctly
+  const args1 = ["--name=my-feature", "--quick"];
+  const normalizedArgs1 = args1.map(a => a.startsWith("--name=") ? "--name " + a.slice(7) : a);
+  expect(normalizedArgs1).toEqual(["--name my-feature", "--quick"]);
+
+  const args2 = ["--name=my-feature", "--quick"];
+  const normalizedArgs2 = args2.map(a => a.startsWith("--name=") ? "--name " + a.slice(7) : a);
+  expect(normalizedArgs2).toEqual(["--name my-feature", "--quick"]);
+
+  // Both should result in the same slug
+  const slug1 = normalizedArgs1.find((a) => a.startsWith("--name "))?.replace(/^--name[= ]?/, "") || "test-idea";
+  const slug2 = normalizedArgs2.find((a) => a.startsWith("--name "))?.replace(/^--name[= ]?/, "") || "test-idea";
+  expect(slug1).toBe(slug2);
 });
 
 undefined

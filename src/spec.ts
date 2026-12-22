@@ -33,8 +33,8 @@ export interface Task {
 
 export type TaskTree = Task[];
 
-export function isValidSlug(slug: string): boolean {
-  return SLUG_REGEX.test(slug) && !existsSync(join(SPEC_DIR, slug));
+export function isValidSlug(slug: string, root: string): boolean {
+  return SLUG_REGEX.test(slug) && !existsSync(join(root, SPEC_DIR, slug));
 }
 
 export function parseSpecConfig(text: string): SpecConfig {
@@ -337,8 +337,8 @@ export function tickTaskInFile(tasksPath: string, id: string): string {
   return newText;
 }
 
-export function refuseWriteOutsideSpecFolder(filePath: string): void {
-  if (!filePath.startsWith(SPEC_DIR)) {
+export function refuseWriteOutsideSpecFolder(filePath: string, specDir: string): void {
+    if (!filePath.startsWith(specDir)) {
     throw new Error(`Write outside spec folder is refused: ${filePath}`);
   }
 }
@@ -427,57 +427,57 @@ function slugify(text: string): string {
 
 // --- New commands ---
 
-export async function runSpecIdea(idea: string, args: string[], root: string): Promise<void> {
+export async function runSpecIdea(idea: string, args: string[], root: string, base: string, key: string): Promise<void> {
   const quick = args.includes("--quick");
   const designFirst = args.includes("--design-first");
   const force = args.includes("--force");
   const nameArg = args.find((a) => a.startsWith("--name=")) || args.find((a) => a.startsWith("--name "));
   const slug = nameArg ? nameArg.replace(/^--name[= ]?/, "") : slugify(idea);
 
-  if (!isValidSlug(slug)) {
+  if (!isValidSlug(slug, root)) {
     console.error(`Invalid slug "${slug}". Use lowercase letters, numbers and hyphens.`);
     process.exit(1);
   }
 
-  if (existsSync(join(SPEC_DIR, slug)) && !force) {
+  if (existsSync(join(root, SPEC_DIR, slug)) && !force) {
     console.error(`Spec "${slug}" already exists. Use --force to overwrite.`);
     process.exit(1);
   }
 
-  const specDir = join(SPEC_DIR, slug);
+  const specDir = join(root, SPEC_DIR, slug);
   mkdirSync(specDir, { recursive: true });
 
   const config: SpecConfig = { type: "feature", workflow: designFirst ? "design-first" : "requirements-first", created: new Date().toISOString() };
   writeFileSync(join(specDir, ".config.json"), renderSpecConfig(config));
 
   if (quick) {
-    await runAgentStage1(specDir, idea, root);
-    await runAgentStage2(specDir, root);
-    await runAgentStage3(specDir, root);
+      await runAgentStage1(specDir, idea, root, base, key);
+      await runAgentStage2(specDir, root, base, key);
+      await runAgentStage3(specDir, root, base, key);
     return;
   }
 
-  await runAgentStage1(specDir, idea, root);
+    await runAgentStage1(specDir, idea, root, base, key);
   if (!isTTY() || quick) {
-    await runAgentStage2(specDir, root);
-    await runAgentStage3(specDir, root);
+      await runAgentStage2(specDir, root, base, key);
+      await runAgentStage3(specDir, root, base, key);
   } else {
     console.log("Continue to design? [y/N]");
     if (await ask("Continue to design? [y/N]")) {
-      await runAgentStage2(specDir, root);
+        await runAgentStage2(specDir, root, base, key);
       if (!isTTY() || quick) {
-        await runAgentStage3(specDir, root);
+          await runAgentStage3(specDir, root, base, key);
       } else {
         console.log("Continue to tasks? [y/N]");
         if (await ask("Continue to tasks? [y/N]")) {
-          await runAgentStage3(specDir, root);
+            await runAgentStage3(specDir, root, base, key);
         }
       }
     }
   }
 }
 
-export async function runAgentStage1(specDir: string, idea: string, root: string): Promise<void> {
+export async function runAgentStage1(specDir: string, idea: string, root: string, base: string, key: string): Promise<void> {
   const config = parseSpecConfig(readFileSync(join(specDir, ".config.json"), "utf8"));
   const taskText = `You are writing a requirements document for a feature spec.
 
@@ -494,11 +494,11 @@ Please write .syok/specs/${basename(specDir)}/requirements.md with:
 You may write ONLY inside .syok/specs/${basename(specDir)}/: do not touch any other files.
 
 After writing, run the check to ensure no other files were changed.`;
-  const result = await runAgent({ root, task: taskText, mode: "ask" });
+  const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
   checkWritesOnlyInsideSpec(specDir, result.touched);
 }
 
-export async function runAgentStage2(specDir: string, root: string): Promise<void> {
+  export async function runAgentStage2(specDir: string, root: string, base: string, key: string): Promise<void> {
   const config = parseSpecConfig(readFileSync(join(specDir, ".config.json"), "utf8"));
   const taskText = `You are writing a design document for a feature spec.
 
@@ -514,11 +514,11 @@ Please write .syok/specs/${basename(specDir)}/design.md with:
 You may write ONLY inside .syok/specs/${basename(specDir)}/: do not touch any other files.
 
 After writing, run the check to ensure no other files were changed.`;
-  const result = await runAgent({ root, task: taskText, mode: "ask" });
+  const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
   checkWritesOnlyInsideSpec(specDir, result.touched);
 }
 
-export async function runAgentStage3(specDir: string, root: string): Promise<void> {
+  export async function runAgentStage3(specDir: string, root: string, base: string, key: string): Promise<void> {
   const config = parseSpecConfig(readFileSync(join(specDir, ".config.json"), "utf8"));
   const taskText = `You are writing a tasks document for a feature spec.
 
@@ -533,11 +533,11 @@ Each task line should end with "_Requirements: <numbers>_" naming the requiremen
 You may write ONLY inside .syok/specs/${basename(specDir)}/: do not touch any other files.
 
 After writing, run the check to ensure no other files were changed.`;
-  const result = await runAgent({ root, task: taskText, mode: "ask" });
+  const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
   checkWritesOnlyInsideSpec(specDir, result.touched);
 }
 
-export async function runSpecBug(description: string, args: string[], root: string): Promise<void> {
+export async function runSpecBug(description: string, args: string[], root: string, base: string, key: string): Promise<void> {
   const quick = args.includes("--quick");
   const force = args.includes("--force");
   const nameArg = args.find((a) => a.startsWith("--name=")) || args.find((a) => a.startsWith("--name "));
@@ -548,45 +548,45 @@ export async function runSpecBug(description: string, args: string[], root: stri
     process.exit(1);
   }
 
-  if (existsSync(join(SPEC_DIR, slug)) && !force) {
+  if (existsSync(join(root, SPEC_DIR, slug)) && !force) {
     console.error(`Spec "${slug}" already exists. Use --force to overwrite.`);
     process.exit(1);
   }
 
-  const specDir = join(SPEC_DIR, slug);
+  const specDir = join(root, SPEC_DIR, slug);
   mkdirSync(specDir, { recursive: true });
 
   const config: SpecConfig = { type: "bugfix", workflow: "requirements-first", created: new Date().toISOString() };
   writeFileSync(join(specDir, ".config.json"), renderSpecConfig(config));
 
   if (quick) {
-    await runAgentBugfixStage1(specDir, description, root);
-    await runAgentBugfixStage2(specDir, root);
-    await runAgentBugfixStage3(specDir, root);
+      await runAgentBugfixStage1(specDir, description, root, base, key);
+      await runAgentBugfixStage2(specDir, root, base, key);
+      await runAgentBugfixStage3(specDir, root, base, key);
     return;
   }
 
-  await runAgentBugfixStage1(specDir, description, root);
+    await runAgentBugfixStage1(specDir, description, root, base, key);
   if (!isTTY() || quick) {
-    await runAgentBugfixStage2(specDir, root);
-    await runAgentBugfixStage3(specDir, root);
+      await runAgentBugfixStage2(specDir, root, base, key);
+      await runAgentBugfixStage3(specDir, root, base, key);
   } else {
     console.log("Continue to design? [y/N]");
     if (await ask("Continue to design? [y/N]")) {
-      await runAgentBugfixStage2(specDir, root);
+        await runAgentBugfixStage2(specDir, root, base, key);
       if (!isTTY() || quick) {
-        await runAgentBugfixStage3(specDir, root);
+          await runAgentBugfixStage3(specDir, root, base, key);
       } else {
         console.log("Continue to tasks? [y/N]");
         if (await ask("Continue to tasks? [y/N]")) {
-          await runAgentBugfixStage3(specDir, root);
+            await runAgentBugfixStage3(specDir, root, base, key);
         }
       }
     }
   }
 }
 
-export async function runAgentBugfixStage1(specDir: string, description: string, root: string): Promise<void> {
+export async function runAgentBugfixStage1(specDir: string, description: string, root: string, base: string, key: string): Promise<void> {
   const taskText = `You are writing a bugfix document for a bug spec.
 
 Description: ${description}
@@ -599,11 +599,11 @@ Please write .syok/specs/${basename(specDir)}/bugfix.md with:
 You may write ONLY inside .syok/specs/${basename(specDir)}/: do not touch any other files.
 
 After writing, run the check to ensure no other files were changed.`;
-  const result = await runAgent({ root, task: taskText, mode: "ask" });
+  const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
   checkWritesOnlyInsideSpec(specDir, result.touched);
 }
 
-export async function runAgentBugfixStage2(specDir: string, root: string): Promise<void> {
+  export async function runAgentBugfixStage2(specDir: string, root: string, base: string, key: string): Promise<void> {
   const taskText = `You are writing a design document for a bugfix spec.
 
 Please write .syok/specs/${basename(specDir)}/design.md with:
@@ -615,11 +615,11 @@ Please write .syok/specs/${basename(specDir)}/design.md with:
 You may write ONLY inside .syok/specs/${basename(specDir)}/: do not touch any other files.
 
 After writing, run the check to ensure no other files were changed.`;
-  const result = await runAgent({ root, task: taskText, mode: "ask" });
+  const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
   checkWritesOnlyInsideSpec(specDir, result.touched);
 }
 
-export async function runAgentBugfixStage3(specDir: string, root: string): Promise<void> {
+  export async function runAgentBugfixStage3(specDir: string, root: string, base: string, key: string): Promise<void> {
   const taskText = `You are writing a tasks document for a bugfix spec.
 
 Please write .syok/specs/${basename(specDir)}/tasks.md as a checkbox list:
@@ -633,15 +633,15 @@ Each task line should end with "_Requirements: <numbers>_" naming the requiremen
 You may write ONLY inside .syok/specs/${basename(specDir)}/: do not touch any other files.
 
 After writing, run the check to ensure no other files were changed.`;
-  const result = await runAgent({ root, task: taskText, mode: "ask" });
+  const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
   checkWritesOnlyInsideSpec(specDir, result.touched);
 }
 
-export async function runSpecRun(slug: string, args: string[], root: string): Promise<void> {
+export async function runSpecRun(slug: string, args: string[], root: string, base: string, key: string): Promise<void> {
   const taskArg = args.find((a) => a.startsWith("--task=")) || args.find((a) => a.startsWith("--task "));
   const all = args.includes("--all");
 
-  const specDir = join(SPEC_DIR, slug);
+    const specDir = join(root, SPEC_DIR, slug);
   if (!existsSync(specDir)) {
     console.error(`Spec "${slug}" does not exist.`);
     process.exit(1);
@@ -653,7 +653,7 @@ export async function runSpecRun(slug: string, args: string[], root: string): Pr
   if (all) {
     for (const task of tasks) {
       if (task.done) continue;
-      await runOneTask(task, slug, root);
+        await runOneTask(task, slug, root, base, key);
     }
   } else {
     const taskId = taskArg ? taskArg.replace(/^--task[= ]?/, "") : tasks[0]?.id;
@@ -666,12 +666,12 @@ export async function runSpecRun(slug: string, args: string[], root: string): Pr
       console.error(`Task "${taskId}" not found.`);
       process.exit(1);
     }
-    await runOneTask(task, slug, root);
+      await runOneTask(task, slug, root, base, key);
   }
 }
 
-export async function runOneTask(task: Task, slug: string, root: string): Promise<void> {
-  const specDir = join(SPEC_DIR, slug);
+export async function runOneTask(task: Task, slug: string, root: string, base: string, key: string): Promise<void> {
+    const specDir = join(root, SPEC_DIR, slug);
   const requirementsPath = join(specDir, "requirements.md");
   const designPath = join(specDir, "design.md");
   const tasksPath = join(specDir, "tasks.md");
@@ -695,7 +695,7 @@ Tasks document:
 ${tasksText}
 
 Please implement this task. You may write files anywhere in the project, but make sure to update the tasks.md file to mark this task as complete when done.`;
-  const result = await runAgent({ root, task: taskText, mode: "ask" });
+  const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
 
   if (result.stopped !== "error") {
     tickTask(tasksText, task.id);
@@ -709,7 +709,7 @@ Please implement this task. You may write files anywhere in the project, but mak
 export async function runSpecAnalyze(slug: string, args: string[], root: string): Promise<void> {
   const ai = args.includes("--ai");
 
-  const specDir = join(SPEC_DIR, slug);
+    const specDir = join(root, SPEC_DIR, slug);
   if (!existsSync(specDir)) {
     console.error(`Spec "${slug}" does not exist.`);
     process.exit(1);
@@ -788,7 +788,7 @@ Tasks document:
 ${tasksText}
 
 Please review the spec and identify any additional problems not caught by the automated checks. Report any issues you find.`;
-    const result = await runAgent({ root, task: taskText, mode: "ask" });
+    const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
     console.log("\nAI analysis:");
     console.log(result.summary);
   }
