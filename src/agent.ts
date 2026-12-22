@@ -96,6 +96,8 @@ export interface Opts {
   root: string; task: string; base: string; key: string; model?: string; mode?: Mode; ask?: Asker; settings?: Settings;
   profile?: Profile; fetchImpl?: typeof fetch; log?: (s: string) => void; ctx?: Ctx; history?: Msg[]; signal?: AbortSignal;
   onToken?: (s: string) => void; system?: string;
+    /** Called when a tool is called: { toolCallId, name, args, status, result } */
+    onToolCall?: (toolCallId: string, name: string, args: any, status: "pending" | "in_progress" | "completed" | "failed", result?: string) => void;
   /** Wall-clock time (milliseconds since 1970) at which the run stops on its own as "time_limit", so a job in GitHub
    * Actions can push its work and hand over before the runner is killed (decision 24). Checked before every step. */
   deadline?: number;
@@ -648,6 +650,10 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       const tc = calls[i]; const name = tc.function?.name; const args = parsed[i];
       if (name) st.toolCalls[name] = (st.toolCalls[name] || 0) + 1;
       if (args === null) { messages.push({ role: "tool", tool_call_id: tc.id, name, content: "Error: the tool arguments were not valid JSON. Send the call again with valid JSON." }); continue; }
+      // Call onToolCall hook for ACP
+      if (o.onToolCall) {
+        o.onToolCall(tc.id, name, args, "pending", undefined);
+      }
       if (name === "finish") {
         messages.push({ role: "tool", tool_call_id: tc.id, name, content: "ok" });
         if (runGate() || todoGate() || await checkGate() || jobGate() || await completionGate() || await stopGate()) { for (let j = i + 1; j < calls.length; j++) messages.push({ role: "tool", tool_call_id: calls[j].id, name: calls[j].function?.name, content: "skipped" }); break; }
@@ -689,6 +695,10 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if (pre.notice) log("[hook] " + pre.notice);
         if (pre.block) out = "Blocked by a hook: " + (pre.message || "no reason given") + (pre.context ? "\n[hook] " + pre.context : "");
         else {
+          // Call onToolCall hook for ACP
+          if (o.onToolCall) {
+            o.onToolCall(tc.id, name, args, "pending", undefined);
+          }
           out = await runTool(ctx, name, args); fresh = true;
           if (ctx.todoChanged) { ctx.todoChanged = false; log(renderTodos(ctx.todos || [])); }
           const post = await runHooks(hooks.PostToolUse, "PostToolUse", { tool: name, args, result: out.slice(0, 2000), cwd: ctx.root }, ctx.root, name, { result: out });
@@ -696,11 +706,19 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
           if (post.message) out += "\n[hook] " + post.message;
           if (pre.context) out += "\n[hook] " + pre.context;
           if (post.context) out += "\n[hook] " + post.context;
+          // Call onToolCall hook for ACP
+          if (o.onToolCall) {
+            o.onToolCall(tc.id, name, args, "in_progress", undefined);
+          }
         }
         if (name === "run_command" && near >= NEAR_REPEAT_NOTE) out += "\n" + NEAR_REPEAT_TEXT;
       }
       const reply: Msg = { role: "tool", tool_call_id: tc.id, name, content: out };
       messages.push(reply);
+      // Call onToolCall hook for ACP
+      if (o.onToolCall) {
+        o.onToolCall(tc.id, name, args, "completed", out);
+      }
       if (fresh) {
         idle = 0;
         if (!READ_PAUSE.has(name) && name !== "todo") paused = 0; // an edit or a command ends a read pause
