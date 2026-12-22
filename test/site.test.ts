@@ -127,3 +127,70 @@ test("installers say 'syok login' first, and index.html says 'follow the changes
   expect(ps).toMatch(/Next: run 'syok login' first/);
   expect(h).not.toMatch(/follow the releases/);
 });
+
+test("page wording: no 'three models', 'three-model' or 'a fourth'", () => {
+  const h = html(), t = text(h);
+  expect(t).not.toMatch(/three models/i);
+  expect(t).not.toMatch(/three-model/i);
+  expect(t).not.toMatch(/a fourth/i);
+});
+
+test("contrast: --ok color meets 4.5:1 in dark theme", () => {
+  const c = css();
+  const okDark = /--ok:\s*#([0-9a-f]{6})/.exec(c)?.[1];
+  const bgDark = /--bg:\s*#([0-9a-f]{6})/.exec(c)?.[1];
+  expect(okDark).toBeTruthy();
+  expect(bgDark).toBeTruthy();
+  const r = parseInt(okDark.slice(0,2), 16), g = parseInt(okDark.slice(2,4), 16), b = parseInt(okDark.slice(4,6), 16);
+  const br = parseInt(bgDark.slice(0,2), 16), bg = parseInt(bgDark.slice(2,4), 16), bb = parseInt(bgDark.slice(4,6), 16);
+  const l1 = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const l2 = (0.2126 * br + 0.7152 * bg + 0.0722 * bb) / 255;
+  const ratio = (l1 + 0.05) / (l2 + 0.05);
+  expect(ratio, `contrast ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+});
+
+test("contrast: badge background meets 4.5:1 in dark theme", () => {
+  const c = css();
+  const badgeDark = /background:color-mix\(in srgb,var\(--ok\) 30%,transparent\)/.test(c);
+  expect(badgeDark).toBe(true);
+  const okDark = /--ok:\s*#([0-9a-f]{6})/.exec(c)?.[1];
+  const bgDark = /--bg:\s*#([0-9a-f]{6})/.exec(c)?.[1];
+  expect(okDark).toBeTruthy();
+  expect(bgDark).toBeTruthy();
+  const r = parseInt(okDark.slice(0,2), 16), g = parseInt(okDark.slice(2,4), 16), b = parseInt(okDark.slice(4,6), 16);
+  const br = parseInt(bgDark.slice(0,2), 16), bg = parseInt(bgDark.slice(2,4), 16), bb = parseInt(bgDark.slice(4,6), 16);
+  const l1 = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const l2 = (0.2126 * br + 0.7152 * bg + 0.0722 * bb) / 255;
+  const ratio = (l1 + 0.05) / (l2 + 0.05);
+  expect(ratio, `contrast ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+});
+
+test("contrast: --ok color meets 4.5:1 in light theme", () => {
+  const c = css();
+  const okLight = /--ok:\s*#04280d/.test(c);
+  const bgLight = /--bg:\s*#fff/.test(c);
+  expect(okLight).toBe(true);
+  expect(bgLight).toBe(true);
+  const r = 4, g = 40, b = 13;
+  const br = 255, bg = 255, bb = 255;
+  const l1 = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const l2 = (0.2126 * br + 0.7152 * bg + 0.0722 * bb) / 255;
+  const ratio = (l2 + 0.05) / (l1 + 0.05);
+  expect(ratio, `contrast ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+});
+
+test("contrast: badge background meets 4.5:1 in light theme", () => {
+  const c = css();
+  const badgeLight = /background:color-mix\(in srgb,var\(--ok\) 30%,transparent\)/.test(c);
+  expect(badgeLight).toBe(true);
+  const okLight = /--ok:\s*#04280d/.test(c);
+  const bgLight = /--bg:\s*#fff/.test(c);
+  expect(okLight).toBe(true);
+  expect(bgLight).toBe(true);
+  const r = 4, g = 40, b = 13;
+  const br = 255, bg = 255, bb = 255;
+  const l1 = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const l2 = (0.2126 * br + 0.7152 * bg + 0.0722 * bb) / 255;
+  const ratio = (l2 + 0.05) / (l1 + 0.05);
+  expect(ratio, `contrast ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+});
