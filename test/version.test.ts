@@ -38,6 +38,5 @@ test("the one-file program (as installed) prints the same version, and help list
 
 test("the JetBrains add-on and the README carry the same version", () => {
   expect(readFileSync(join(root, "jetbrains", "build.gradle.kts"), "utf8")).toContain(`\nversion = "${pkg.version}"`);
-  const [maj, min] = pkg.version.split(".");
-  expect(readFileSync(join(root, "README.md"), "utf8")).toContain(`Status: early (v${maj}.${min})`);
+  expect(readFileSync(join(root, "README.md"), "utf8")).toContain(`Status: early (v${pkg.version})`);
 });
