@@ -26,7 +26,7 @@ import { runJobRunner, describeJobs, jobLog, stopJob } from "./jobs.ts";
 import { selfUpdate, sha256 } from "./update.ts";
 import { cleanupParallel } from "./parallel.ts";
 import { renderTodos } from "./todo.ts";
-import { addSchedule, listSchedules, removeSchedule, runSchedule, validateScheduleName } from "./schedule.ts";
+import { addSchedule, listSchedules, removeSchedule, runSchedule, validateScheduleName, parseShortcut } from "./schedule.ts";
 
 // A failure that reaches the top (a refused AI call, a dropped connection) ends in one plain line and exit code 1: never a page of
 // minified source, a stack trace or Bun's crash notes (seen live on a Syok Bot computer, 4 Dec 2026). SYOK_DEBUG=1 keeps the stack.
@@ -298,10 +298,26 @@ if (process.argv[2] === "schedule") {
     const name = arg("--name", process.argv[4]);
     const prompt = arg("--prompt", process.argv[5]);
     const cron: string[] = [];
-    if (has("--hourly")) cron.push(...require("./schedule.ts").parseShortcut("--hourly"));
-    if (has("--daily ")) cron.push(...require("./schedule.ts").parseShortcut(arg("--daily ")));
-    if (has("--weekly ")) cron.push(...require("./schedule.ts").parseShortcut(arg("--weekly ")));
-    if (has("--cron ")) cron.push(arg("--cron "));
+    if (has("--hourly")) cron.push(...parseShortcut("--hourly"));
+    if (has("--daily")) {
+      const daily = arg("--daily");
+      if (daily) cron.push(...parseShortcut(`--daily ${daily}`));
+    }
+    if (has("--weekly")) {
+      const i = process.argv.indexOf("--weekly");
+      if (i >= 0 && i + 2 < process.argv.length) {
+        const day = process.argv[i + 1];
+        const time = process.argv[i + 2];
+        cron.push(...parseShortcut(`--weekly ${day} ${time}`));
+      }
+    }
+    if (has("--cron")) {
+      const i = process.argv.indexOf("--cron");
+      if (i >= 0 && i + 1 < process.argv.length) {
+        const cronArg = process.argv.slice(i + 1).join(" ");
+        cron.push(...parseShortcut(`--cron ${cronArg}`));
+      }
+    }
     if (!name) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"...\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); process.exit(1); }
     if (!prompt) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"...\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); process.exit(1); }
     if (cron.length === 0) { console.log("At least one timetable flag is required: --cron, --hourly, --daily, or --weekly."); process.exit(1); }
@@ -700,10 +716,42 @@ for (;;) {
     if (sub === "add") {
       if (sToks.length < 3) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
       const name = sToks[1];
-      const prompt = sToks.slice(2).join(" ");
-      const cron = parseShortcut(prompt);
-      const r = addSchedule(name, prompt, cron);
-      console.log(r.message);
+      let prompt = "";
+      const cron: string[] = [];
+      let i = 2;
+      while (i < sToks.length) {
+        const tok = sToks[i];
+        if (tok === "--prompt") {
+          if (i + 1 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
+          prompt = sToks[i + 1];
+          i += 2;
+        } else if (tok === "--hourly") {
+          cron.push(...parseShortcut("--hourly"));
+          i++;
+        } else if (tok === "--daily") {
+          if (i + 1 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
+          cron.push(...parseShortcut(`--daily ${sToks[i + 1]}`));
+          i += 2;
+        } else if (tok === "--weekly") {
+          if (i + 2 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
+          cron.push(...parseShortcut(`--weekly ${sToks[i + 1]} ${sToks[i + 2]}`));
+          i += 3;
+        } else if (tok === "--cron") {
+          if (i + 1 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
+          cron.push(parseShortcut(`--cron ${sToks.slice(i + 1).join(" ")}`));
+          i = sToks.length;
+        } else {
+          console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue;
+        }
+      }
+      if (!prompt) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
+      if (cron.length === 0) { console.log("At least one timetable flag is required: --cron, --hourly, --daily, or --weekly."); continue; }
+      try {
+        const r = addSchedule(name, prompt, cron);
+        console.log(r.message);
+      } catch (e: any) {
+        console.error("error: " + String(e?.message ?? e).split("\n")[0]);
+      }
       continue;
     }
     if (sub === "list") {

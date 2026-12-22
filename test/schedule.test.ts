@@ -417,3 +417,111 @@ test("schedule run: CLI command", () => {
     process.chdir(oldCwd);
   }
 });
+
+  test("schedule add: CLI command with --cron", () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { exitCode, stdout, stderr } = Bun.spawnSync({
+        cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "schedule", "add", "cron-test", "--prompt", "test prompt", "--cron", "0 9 * * 1"],
+        cwd: testDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(exitCode).toBe(0);
+      expect(stdout.toString()).toContain("Added schedule \"cron-test\"");
+      expect(stderr.toString()).toBe("");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+
+  test("schedule add: CLI command with --hourly", () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { exitCode, stdout, stderr } = Bun.spawnSync({
+        cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "schedule", "add", "hourly-test", "--prompt", "test prompt", "--hourly"],
+        cwd: testDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(exitCode).toBe(0);
+      expect(stdout.toString()).toContain("Added schedule \"hourly-test\"");
+      expect(stderr.toString()).toBe("");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+
+  test("schedule add: CLI command with --daily 09:00", () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { exitCode, stdout, stderr } = Bun.spawnSync({
+        cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "schedule", "add", "daily-test", "--prompt", "test prompt", "--daily", "09:00"],
+        cwd: testDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(exitCode).toBe(0);
+      expect(stdout.toString()).toContain("Added schedule \"daily-test\"");
+      expect(stderr.toString()).toBe("");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+
+  test("schedule add: CLI command with --weekly mon 09:00", () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { exitCode, stdout, stderr } = Bun.spawnSync({
+        cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "schedule", "add", "weekly-test", "--prompt", "test prompt", "--weekly", "mon 09:00"],
+        cwd: testDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(exitCode).toBe(0);
+      expect(stdout.toString()).toContain("Added schedule \"weekly-test\"");
+      expect(stderr.toString()).toBe("");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+
+  test("schedule add: CLI command with bad time --daily 25:00", () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { exitCode, stdout, stderr } = Bun.spawnSync({
+        cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "schedule", "add", "bad-daily-test", "--prompt", "test prompt", "--daily", "25:00"],
+        cwd: testDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(exitCode).toBe(1);
+      const stderrStr = stderr.toString();
+      expect(stderrStr).toContain("error:");
+      expect(stderrStr).toContain("25:00");
+      expect(stderrStr).not.toContain("stack");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+  

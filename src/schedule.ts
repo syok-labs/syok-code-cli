@@ -30,6 +30,12 @@ export function parseShortcut(shortcut: string): string[] {
     if (hour < 0 || hour > 23 || minute < 0 || minute > 59) throw new Error(`--weekly time must be HH:MM with 0-23 hours and 0-59 minutes, got "${time}".`);
     return [String(minute), String(hour), "*", "*", String(dayOfWeek)];
   }
+  if (s.startsWith("--cron ")) {
+    const cron = s.slice(7).trim();
+    const parts = cron.trim().split(/\s+/);
+    if (parts.length !== 5) throw new Error(`--cron must have 5 fields, got ${parts.length}.`);
+    return parts;
+  }
   throw new Error(`Unknown shortcut "${shortcut}". Use --hourly, --daily HH:MM, or --weekly day HH:MM.`);
 }
 
@@ -101,33 +107,6 @@ export function validateCron(cron: string): { ok: boolean; message: string } {
     return { ok: false, message: `Hourly cron must have minute 0, got ${minute}.` };
   }
   return { ok: true, message: "" };
-}
-
-// Shortcut parsing: --hourly, --daily HH:MM, --weekly mon HH:MM.
-export function parseShortcut(shortcut: string): string[] {
-  const s = shortcut.trim().toLowerCase();
-  if (s === "--hourly") return ["0", "*", "*", "*", "*"];
-  if (s.startsWith("--daily ")) {
-    const time = s.slice(8).trim();
-    if (!/^\d{2}:\d{2}$/.test(time)) throw new Error(`--daily must be followed by HH:MM (with leading zeros), got "${time}".`);
-    const [hour, minute] = time.split(":").map(Number);
-    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) throw new Error(`--daily time must be HH:MM with 0-23 hours and 0-59 minutes, got "${time}".`);
-    return [String(minute), String(hour), "*", "*", "*"];
-  }
-  if (s.startsWith("--weekly ")) {
-    const rest = s.slice(9).trim();
-    const parts = rest.split(/\s+/);
-    if (parts.length !== 2) throw new Error(`--weekly must be followed by "day HH:MM", got "${rest}".`);
-    const day = parts[0].toLowerCase();
-    const time = parts[1];
-    const dayOfWeek = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(day);
-    if (dayOfWeek === -1) throw new Error(`--weekly day must be one of sun, mon, tue, wed, thu, fri, sat, got "${day}".`);
-    if (!/^\d{2}:\d{2}$/.test(time)) throw new Error(`--weekly time must be HH:MM (with leading zeros), got "${time}".`);
-    const [hour, minute] = time.split(":").map(Number);
-    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) throw new Error(`--weekly time must be HH:MM with 0-23 hours and 0-59 minutes, got "${time}".`);
-    return [String(minute), String(hour), "*", "*", String(dayOfWeek)];
-  }
-  throw new Error(`Unknown shortcut "${shortcut}". Use --hourly, --daily HH:MM, or --weekly day HH:MM.`);
 }
 
 // Generate the next 3 run times in UTC from a cron expression.
@@ -235,12 +214,10 @@ export function addSchedule(name: string, prompt: string, cron: string[], force 
   if (prompt.length > 10000) return { ok: false, message: `Prompt must be at most 10000 characters, got ${prompt.length}.` };
   if (SECRET_LIKE.test(prompt)) return { ok: false, message: "Prompt must not look like it holds a key or token." };
   // Validate cron entries.
-  const cronEntries: string[] = [];
-  for (const c of cron) {
-    const v = validateCron(c);
-    if (!v.ok) return { ok: false, message: v.message };
-    cronEntries.push(c);
-  }
+  const cronStr = cron.join(" ");
+  const v = validateCron(cronStr);
+  if (!v.ok) return { ok: false, message: v.message };
+  const cronEntries = [cronStr];
   if (cronEntries.length > 5) return { ok: false, message: "At most 5 cron entries are allowed." };
   // Check if schedule file already exists.
   const scheduleFile = SCHEDULE_FILE(name);
@@ -252,7 +229,6 @@ export function addSchedule(name: string, prompt: string, cron: string[], force 
   const workflowFile = WORKFLOW_FILE(name);
   mkdirSync(dirname(workflowFile), { recursive: true });
   writeFileSync(workflowFile, workflowYaml(name, cronEntries));
-  const cronStr = cronEntries.join(" ");
   const nextTimes = nextRunTimes(cronStr);
   return {
     ok: true,
