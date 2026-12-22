@@ -3,8 +3,10 @@
 // A project file and a home file clash: project text wins.
 import { existsSync, readdirSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, relative } from "node:path";
 import { splitFront } from "./skills.ts";
+
+export { splitFront };
 
 export interface SteeringFile {
   path: string;
@@ -30,10 +32,10 @@ export function loadSteering(root: string, home = homedir()): SteeringCatalog {
   const projectDir = join(root, ".syok", "steering");
   const homeFiles = loadSteeringDir(homeDir, "home");
   const projectFiles = loadSteeringDir(projectDir, "project");
-  // Project files override home files with the same name
+  // Project files override home files with the same name (relative to steering folder)
   const merged = new Map<string, SteeringFile>();
-  for (const f of homeFiles) merged.set(f.path, f);
-  for (const f of projectFiles) merged.set(f.path, f);
+  for (const f of homeFiles) merged.set(relative(homeDir, f.path), f);
+  for (const f of projectFiles) merged.set(relative(projectDir, f.path), f);
   const all = Array.from(merged.values());
 
   const always: SteeringFile[] = [];
@@ -52,18 +54,25 @@ export function loadSteering(root: string, home = homedir()): SteeringCatalog {
   return { always, fileMatch, manual, auto };
 }
 
-/** Load all .md files from a steering directory. */
-function loadSteeringDir(dir: string, source: "project" | "home"): SteeringFile[] {
+/** Load all .md files from a steering directory, recursively up to maxDepth. */
+function loadSteeringDir(dir: string, source: "project" | "home", maxDepth = 4): SteeringFile[] {
   if (!existsSync(dir)) return [];
   const files: SteeringFile[] = [];
   try {
     for (const name of readdirSync(dir)) {
-      if (!name.endsWith(".md")) continue;
+      if (name.startsWith(".")) continue;
       const path = join(dir, name);
       try {
-        const text = readFileSync(path, "utf8");
-        const { meta, body } = splitFront(text);
-        files.push({ path, source, meta, body, size: text.length });
+        const stat = statSync(path);
+        if (stat.isDirectory()) {
+          if (maxDepth > 0) {
+            files.push(...loadSteeringDir(path, source, maxDepth - 1));
+          }
+        } else if (name.endsWith(".md")) {
+          const text = readFileSync(path, "utf8");
+          const { meta, body } = splitFront(text);
+          files.push({ path, source, meta, body, size: text.length });
+        }
       } catch {
         // Skip unreadable files
       }
@@ -80,7 +89,8 @@ export function resolveFileRef(root: string, ref: string, maxChars = 20_000): st
   // Refuse absolute paths outside the project folder
   const projectRoot = resolve(root);
   const resolvedPath = resolve(path);
-  if (resolvedPath.startsWith(projectRoot)) {
+  const sep = path.includes("\\") ? "\\" : "/";
+  if (resolvedPath === projectRoot || resolvedPath.startsWith(projectRoot + sep)) {
     // Path is inside the project folder
   } else {
     return `[unresolved reference: ${ref} (outside project)]`;
@@ -88,6 +98,10 @@ export function resolveFileRef(root: string, ref: string, maxChars = 20_000): st
   // Refuse .env files, key files, and anything under .git
   if (path.includes("/.env") || path.includes("\\.env") || path.includes("/.git") || path.includes("\\.git")) {
     return `[unresolved reference: ${ref} (refused: .env or .git)]`;
+  }
+  const base = basename(path);
+  if (base.endsWith(".pem") || base.endsWith(".key")) {
+    return `[unresolved reference: ${ref} (refused: .pem or .key file)]`;
   }
   if (!existsSync(path) || !statSync(path).isFile()) {
     return `[unresolved reference: ${ref} (not a file)]`;
@@ -115,14 +129,17 @@ export function expandRefs(root: string, text: string): string {
   let expanded = text;
   const fileRef = /\[\[\s*file\s*:\s*([^\]]+)\s*\]\]/gi;
   let m: RegExpExecArray | null;
-  while ((m = fileRef.exec(expanded)) !== null) {
+  let count = 0;
+  while ((m = fileRef.exec(expanded)) !== null && count < 50) {
     const ref = m[1];
     expanded = expanded.replace(m[0], resolveFileRef(root, ref));
+    count++;
   }
   const folderRef = /\[\[\s*folder\s*:\s*([^\]]+)\s*\]\]/gi;
-  while ((m = folderRef.exec(expanded)) !== null) {
+  while ((m = folderRef.exec(expanded)) !== null && count < 50) {
     const ref = m[1];
     expanded = expanded.replace(m[0], resolveFolderRef(root, ref));
+    count++;
   }
   return expanded;
 }
@@ -154,6 +171,73 @@ export function listSteering(catalog: SteeringCatalog): string[] {
     lines.push(`${f.source}: ${f.path} (${mode}, ${f.size.toLocaleString()} chars)`);
   }
   return lines;
+}
+
+/** Return fileMatch steering files whose glob matches any of the given paths. */
+export function steeringForFiles(catalog: SteeringCatalog, paths: string[]): SteeringFile[] {
+  const fileMatch = catalog.fileMatch.filter((f) => {
+    const patterns = (f.meta.filematch || "").split(",").map((p) => p.trim());
+      return patterns.some((pattern) => paths.some((path) => globMatch(pattern, path)));
+  });
+  return fileMatch;
+}
+
+/** Simple glob matcher: * matches any characters except /, ** matches any sequence */
+function globMatch(pattern: string, path: string): boolean {
+  let r = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "*") {
+      if (pattern[i + 1] === "*") {
+        r += ".*";
+        i++;
+        if (pattern[i + 1] === "/") i++;
+      } else {
+        r += "[^/]*";
+      }
+    } else if (ch === "?") {
+      r += "[^/]";
+    } else {
+      r += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  const regex = new RegExp("^" + r + "$");
+  const matches = regex.test(path);
+  console.log("globMatch: pattern:", pattern, "path:", path, "r:", r, "regex:", "^" + r + "$", "matches:", matches);
+  return matches;
+}
+
+/** Return manual steering file by name (without .md). */
+export function steeringByName(catalog: SteeringCatalog, name: string): SteeringFile | undefined {
+  return catalog.manual.find((f) => basename(f.path) === name + ".md");
+}
+
+/** Extract manual steering file names from a message (e.g., "#product" or "#product.md"). */
+export function extractManualSteering(message: string, catalog: SteeringCatalog): SteeringFile[] {
+  const manual: SteeringFile[] = [];
+  const manualNames = new Set<string>();
+  // Match #name or #name.md
+  const manualRegex = /#([a-zA-Z0-9_-]+)(?:\.md)?/g;
+  let match: RegExpExecArray | null;
+  while ((match = manualRegex.exec(message)) !== null) {
+    const name = match[1];
+    manualNames.add(name);
+  }
+  for (const name of manualNames) {
+    const f = steeringByName(catalog, name);
+    if (f) manual.push(f);
+  }
+  return manual;
+}
+
+/** List auto steering descriptions (name and description) for the AI to read. */
+export function listAutoDescriptions(catalog: SteeringCatalog): string[] {
+  const descriptions: string[] = [];
+  for (const f of catalog.auto) {
+    const desc = f.meta.description || f.path;
+    descriptions.push(`${f.path}: ${desc}`);
+  }
+  return descriptions;
 }
 
 /** Initialize steering files from project structure. */

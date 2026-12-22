@@ -650,8 +650,30 @@ for (;;) {
   if (sm && (!toks.length || toks[0] === "list")) { console.log(listSkills()); continue; }
   if (sm && toks[0] === "add") { console.log((await addSkill(root, toks[1] || "")).message); continue; }
   if (sm && toks[0] === "steering") {
-    if (toks[0] === "init") { console.log((await initSteering(root)).message); continue; }
-    console.log(listSteering(loadSteering(root)));
+    if (toks[0] === "init") {
+      const catalog = loadSteering(root);
+      const names = ["product", "tech", "structure"];
+      const existing = names.filter((name) => {
+        const path = join(root, ".syok", "steering", `${name}.md`);
+        return existsSync(path) && readFileSync(path, "utf8").trim();
+      });
+      if (existing.length === names.length) {
+        console.log("All steering files already exist. Nothing to do.");
+        continue;
+      }
+      const task = `Write ${names.filter((n) => !existing.includes(n)).join(", ")} steering files in .syok/steering from what you see in the project. Never overwrite an existing file; improve it instead.`;
+      const r = await runAgent({ root, task, base, key, model, mode: "ask", ask, settings, profile, ctx, log, history, onToken });
+      history = r.messages;
+      console.log(r.summary);
+      continue;
+    }
+    const catalog = loadSteering(root);
+    const list = listSteering(catalog);
+    if (list.length === 0) {
+      console.log("No steering files yet. Run: syok steering init");
+    } else {
+      console.log(list.join("\n"));
+    }
     continue;
   }
   const skName = sm ? toks[0] : sx ? sx[1] : "", skRest = sm ? toks.slice(1).join(" ") : sx ? sx[2] : "";

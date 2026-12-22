@@ -16,7 +16,7 @@ import { startMcp } from "./mcp.ts";
 import { langContext } from "./langs.ts";
 import { shellHint } from "./shell.ts";
 import { MUST_RUN_NUDGE, loadSkills, skillCatalog } from "./skills.ts";
-import { loadSteering, checkSizeWarnings, expandRefs } from "./steering.ts";
+import { loadSteering, checkSizeWarnings, expandRefs, steeringForFiles, steeringByName, extractManualSteering } from "./steering.ts";
 import { homedir } from "node:os";
 import { summarizeHistory } from "./compactor.ts";
 import { withImages, TOOL_PICTURES, dropOldToolPictures } from "./image.ts";
@@ -114,26 +114,50 @@ export interface Opts {
   /** Do not summarize the chat when it gets very long. */
   noSummary?: boolean;
 }
-export function loadInstructions(root: string, home = homedir()): string {
+export function loadInstructions(root: string, home = homedir(), catalog?: SteeringCatalog, message?: string): string {
   const seen = new Set<string>(); let out = "", left = 14000;
-  const add = (label: string, p: string) => {
-    if (left <= 0 || !existsSync(p)) return;
-    let t = ""; try { t = readFileSync(p, "utf8").trim(); } catch { return; }
+  const add = (label: string, p: string, body?: string) => {
+    if (left <= 0) return;
+    let t = body;
+    if (!t) {
+      if (!existsSync(p)) return;
+      try { t = readFileSync(p, "utf8").trim(); } catch { return; }
+    }
     if (!t || seen.has(t)) return; seen.add(t);
-    const body = t.slice(0, Math.min(6000, left)); left -= body.length;
-    out += "\n\n" + label + ":\n" + body;
+    const content = t.slice(0, Math.min(6000, left)); left -= content.length;
+    out += "\n\n" + label + ":\n" + content;
   };
   add("Your personal instructions (~/.syok/SYOK.md)", join(home, ".syok", "SYOK.md"));
   for (const f of ["SYOK.md", ".syok/SYOK.md", "AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"]) add("Project instructions (" + f + ")", join(root, f));
   // Load steering files
-  const steering = loadSteering(root, home);
+  const steering = catalog || loadSteering(root, home);
   const warnings = checkSizeWarnings(steering);
   if (warnings.length > 0) {
     out += "\n\nSteering size warnings:\n" + warnings.join("\n");
   }
   for (const f of steering.always) {
     const expanded = expandRefs(root, f.body);
-    add(`Steering (${f.source}): ${f.path}`, join(f.source === "home" ? home : root, ".syok", "steering", basename(f.path)));
+    add(`Steering (${f.source}): ${f.path}`, "", expanded);
+  }
+  // Auto files: list their name and description
+  for (const f of steering.auto) {
+    const desc = f.meta.description || f.path;
+    add(`Auto steering: ${f.path}`, "", `Use read_file to load ${f.path}: ${desc}`);
+  }
+  // FileMatch files: add only when a file was read or edited
+  const touchedPaths = [...ctx.touched].map((p) => relative(ctx.root, resolve(ctx.root, p)).split(sep).join("/"));
+  const fileMatchFiles = steeringForFiles(steering, touchedPaths);
+  for (const f of fileMatchFiles) {
+    const expanded = expandRefs(root, f.body);
+    add(`Steering (${f.source}): ${f.path}`, "", expanded);
+  }
+  // Manual files: add only when the user types #<name> in a message
+  if (message && catalog) {
+    const manualFiles = extractManualSteering(message, catalog);
+    for (const f of manualFiles) {
+      const expanded = expandRefs(root, f.body);
+      add(`Steering (${f.source}): ${f.path}`, "", expanded);
+    }
   }
   return out;
 }
@@ -464,7 +488,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   // Skills the AI may open by itself (Claude Code does the same): their names and descriptions go into the instructions.
   const skillsCat = ctx.depth === 0 && ctx.settings.skills !== false && !o.system ? skillCatalog(loadSkills(ctx.root)) : "";
   ctx.skillsOn = !!skillsCat || (!!o.history && ctx.depth === 0 && ctx.settings.skills !== false && skillCatalog(loadSkills(ctx.root)) !== "");
-  const messages: Msg[] = o.history ? [...o.history] : [{ role: "system", content: (o.system || (ctx.settings.general ? SYSTEM_GENERAL : SYSTEM)) + skillsCat + loadInstructions(ctx.root) + (ctx.depth === 0 && ctx.settings.memory !== false ? memoryPrompt(ctx.memoryDir || memoryDir(), ctx.root) : "") + (ctx.depth === 0 ? langContext(ctx.root) + shellHint() : "") + (getConfine() ? confineHint(getConfine()!) : "") + (profile.systemExtra ? "\n" + profile.systemExtra : "") }];
+  const messages: Msg[] = o.history ? [...o.history] : [{ role: "system", content: (o.system || (ctx.settings.general ? SYSTEM_GENERAL : SYSTEM)) + skillsCat + loadInstructions(ctx.root, ctx.settings.general ? homedir() : undefined, steering, o.message || "") + (ctx.depth === 0 && ctx.settings.memory !== false ? memoryPrompt(ctx.memoryDir || memoryDir(), ctx.root) : "") + (ctx.depth === 0 ? langContext(ctx.root) + shellHint() : "") + (getConfine() ? confineHint(getConfine()!) : "") + (profile.systemExtra ? "\n" + profile.systemExtra : "") }];
   const planned = ctx.mode === "plan" && ctx.depth === 0 ? PLAN_NOTE : "";
   // SessionStart (a new chat) and UserPromptSubmit (every request) hooks may add context, or refuse the request.
   let hookCtx = "";
@@ -718,6 +742,11 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && !/^Error/.test(out)) { nearCounts.clear(); reportDue = false; } // a real edit: the near-repeat counts start over (issue #64)
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && /^Error/.test(out)) st.failedEdits++;
         if (name === "run_command" && TEST_RE.test(String(args.command || ""))) st.testRuns++;
+        // Track touched files for fileMatch steering
+        if (name === "read_file" || name === "edit_file" || name === "write_file") {
+          const path = args.path || args.file;
+          if (path) ctx.touched.add(resolve(ctx.root, path));
+        }
       }
       if (name === "parallel_edit" && /^Error/.test(out)) st.failedEdits++;
       if (fresh) ledger.saw(name, args, out, steps, reply); else if (name === "delegate" || name === "parallel_edit") ledger.epoch++;

@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { tmpProject } from "./helpers.ts";
-import { loadSteering, initSteering, listSteering, resolveFileRef, resolveFolderRef, expandRefs } from "../src/steering.ts";
+import { loadSteering, initSteering, listSteering, resolveFileRef, resolveFolderRef, expandRefs, steeringForFiles, steeringByName, extractManualSteering, splitFront } from "../src/steering.ts";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, basename } from "node:path";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 
 // Mock homedir for tests
@@ -53,18 +53,18 @@ describe("steering files", () => {
   it("handles inclusion modes correctly", () => {
     const d = tmpProject({
       ".syok/steering/always.md": "---\ninclusion: always\n---\nAlways loaded.",
-      ".syok/steering/filematch.md": "---\ninclusion: fileMatch\nfileMatchPattern: \"src/**/*.ts\"\n---\nFile match loaded.",
+      ".syok/steering/filematch.md": "---\ninclusion: fileMatch\nfilematch: \"src/**/*.ts\"\n---\nFile match loaded.",
       ".syok/steering/manual.md": "---\ninclusion: manual\n---\nManual loaded.",
       ".syok/steering/auto.md": "---\ninclusion: auto\nname: Auto\ndescription: Auto description\n---\nAuto loaded."
     });
 
     const catalog = loadSteering(d, mockHomedir());
-    
+
     expect(catalog.always.length).toBe(1);
     expect(catalog.fileMatch.length).toBe(1);
     expect(catalog.manual.length).toBe(1);
     expect(catalog.auto.length).toBe(1);
-    
+
     expect(catalog.always[0].meta.inclusion).toBe("always");
     expect(catalog.fileMatch[0].meta.inclusion).toBe("fileMatch");
     expect(catalog.manual[0].meta.inclusion).toBe("manual");
@@ -159,5 +159,212 @@ describe("steering files", () => {
     
     const structureContent = readFileSync(structurePath, "utf8");
     expect(structureContent).toContain("TypeScript configuration");
+  });
+
+  it("removes front matter and expands references", () => {
+    const d = tmpProject({
+      ".syok/steering/test.md": "---\ninclusion: always\n---\nSee #[[file:README.md]] and #[[folder:.]]",
+      "README.md": "# Hello\nWorld"
+    });
+
+    const text = readFileSync(join(d, ".syok/steering/test.md"), "utf8");
+    const { meta, body } = splitFront(text);
+    const expanded = expandRefs(d, body);
+    
+    expect(expanded).not.toContain("---");
+    expect(expanded).toContain("# Hello");
+    expect(expanded).toContain("World");
+    expect(expanded).toContain("README.md");
+  });
+
+  it("fileMatch files match when path matches glob", () => {
+    const d = tmpProject({
+      ".syok/steering/filematch.md": "---\ninclusion: fileMatch\nfilematch: \"src/**/*.ts\"\n---\nFile match content",
+      "src/main.ts": "console.log('hello');"
+    });
+
+    const catalog = loadSteering(d, mockHomedir());
+    console.log("all files:", catalog.always.map(f => f.path));
+    console.log("fileMatch files:", catalog.fileMatch.map(f => f.path));
+    console.log("fileMatch meta:", catalog.fileMatch.map(f => f.meta));
+    console.log("paths:", ["src/main.ts"]);
+    console.log("catalog.fileMatch.length:", catalog.fileMatch.length);
+    console.log("catalog.always.length:", catalog.always.length);
+    console.log("catalog.always[0].meta:", catalog.always[0]?.meta);
+    const matched = steeringForFiles(catalog, ["src/main.ts"]);
+    console.log("matched:", matched.map(f => f.path));
+    console.log("matched length:", matched.length);
+    console.log("catalog.fileMatch[0].meta:", catalog.fileMatch[0]?.meta);
+    expect(matched.length).toBe(1);
+    expect(matched[0].path).toContain("filematch.md");
+  });
+
+  it("fileMatch files do not match when path does not match glob", () => {
+    const d = tmpProject({
+      ".syok/steering/filematch.md": "---\ninclusion: fileMatch\nfilematch: \"src/**/*.ts\"\n---\nFile match content",
+      "README.md": "# Hello"
+    });
+
+    const catalog = loadSteering(d, mockHomedir());
+    const matched = steeringForFiles(catalog, ["README.md"]);
+    expect(matched.length).toBe(0);
+  });
+
+  it("manual files are found by name", () => {
+    const d = tmpProject({
+      ".syok/steering/manual.md": "---\ninclusion: manual\n---\nManual content"
+    });
+
+    const catalog = loadSteering(d, mockHomedir());
+    const manual = steeringByName(catalog, "manual");
+    expect(manual).toBeDefined();
+    expect(manual?.path).toContain("manual.md");
+  });
+
+  it("manual files are not found by wrong name", () => {
+    const d = tmpProject({
+      ".syok/steering/manual.md": "---\ninclusion: manual\n---\nManual content"
+    });
+
+    const catalog = loadSteering(d, mockHomedir());
+    const manual = steeringByName(catalog, "wrong");
+    expect(manual).toBeUndefined();
+  });
+
+  it("extracts manual steering names from message", () => {
+    const d = tmpProject({
+      ".syok/steering/product.md": "---\ninclusion: manual\n---\nProduct content",
+      ".syok/steering/tech.md": "---\ninclusion: manual\n---\nTech content"
+    });
+
+    const catalog = loadSteering(d, mockHomedir());
+    const manual = extractManualSteering("#product and #tech.md", catalog);
+    expect(manual.length).toBe(2);
+    const names = manual.map((f) => basename(f.path).replace(".md", ""));
+    expect(names).toContain("product");
+    expect(names).toContain("tech");
+  });
+
+  it("loads steering files from subfolders recursively", () => {
+    const d = tmpProject({
+      ".syok/steering/sub/product.md": "---\ninclusion: always\n---\nSub product",
+      ".syok/steering/sub/nested/tech.md": "---\ninclusion: always\n---\nNested tech"
+    });
+
+    const catalog = loadSteering(d, mockHomedir());
+    expect(catalog.always.length).toBe(2);
+  });
+
+  it("skips hidden files in subfolders", () => {
+    const d = tmpProject({
+      ".syok/steering/sub/.hidden.md": "---\ninclusion: always\n---\nHidden",
+      ".syok/steering/sub/product.md": "---\ninclusion: always\n---\nProduct"
+    });
+
+    const catalog = loadSteering(d, mockHomedir());
+    expect(catalog.always.length).toBe(1);
+    expect(catalog.always[0].path).toContain("product.md");
+  });
+
+  it("project overrides home with same relative path", () => {
+    const d = tmpProject({
+      ".syok/steering/product.md": "---\ninclusion: always\n---\nProject product",
+      "README.md": "# My Project"
+    });
+
+    writeFileSync(join(HOME, ".syok", "steering", "product.md"), "---\ninclusion: always\n---\nHome product");
+
+    const catalog = loadSteering(d, mockHomedir());
+    const product = catalog.always.find((f) => basename(f.path) === "product.md");
+    expect(product?.source).toBe("project");
+    expect(product?.body).toContain("Project product");
+  });
+
+  it("refuses paths outside project", () => {
+    const d = tmpProject({
+      ".syok/steering/test.md": "#[[file:/etc/passwd]]"
+    });
+
+    const text = readFileSync(join(d, ".syok/steering/test.md"), "utf8");
+    const expanded = expandRefs(d, text);
+    
+    expect(expanded).toContain("[unresolved reference: /etc/passwd");
+    expect(expanded).toContain("(outside project)");
+  });
+
+  it("refuses .env files", () => {
+    const d = tmpProject({
+      ".syok/steering/test.md": "#[[file:.env]]"
+    });
+
+    const text = readFileSync(join(d, ".syok/steering/test.md"), "utf8");
+    const expanded = expandRefs(d, text);
+    
+    expect(expanded).toContain("[unresolved reference: .env");
+    expect(expanded).toContain("(refused: .env or .git)");
+  });
+
+  it("refuses .git files", () => {
+    const d = tmpProject({
+      ".syok/steering/test.md": "#[[file:.git/config]]"
+    });
+
+    const text = readFileSync(join(d, ".syok/steering/test.md"), "utf8");
+    const expanded = expandRefs(d, text);
+    
+    expect(expanded).toContain("[unresolved reference: .git/config");
+    expect(expanded).toContain("(refused: .env or .git)");
+  });
+
+  it("refuses .pem files", () => {
+    const d = tmpProject({
+      ".syok/steering/test.md": "#[[file:cert.pem]]"
+    });
+
+    const text = readFileSync(join(d, ".syok/steering/test.md"), "utf8");
+    const expanded = expandRefs(d, text);
+    
+    expect(expanded).toContain("[unresolved reference: cert.pem");
+    expect(expanded).toContain("(refused: .pem or .key file)");
+  });
+
+  it("refuses .key files", () => {
+    const d = tmpProject({
+      ".syok/steering/test.md": "#[[file:private.key]]"
+    });
+
+    const text = readFileSync(join(d, ".syok/steering/test.md"), "utf8");
+    const expanded = expandRefs(d, text);
+    
+    expect(expanded).toContain("[unresolved reference: private.key");
+    expect(expanded).toContain("(refused: .pem or .key file)");
+  });
+
+  it("stops expansion after 50 references", () => {
+    const d = tmpProject({
+      ".syok/steering/test.md": Array(51).fill("#[[file:README.md]]").join("\n"),
+      "README.md": "# Hello"
+    });
+
+    const text = readFileSync(join(d, ".syok/steering/test.md"), "utf8");
+    const expanded = expandRefs(d, text);
+    
+    // Should have 50 references expanded (replaced with content of README.md)
+    expect(expanded).toContain("# Hello");
+    // The 51st reference should remain as-is
+    expect(expanded).toContain("#[[file:README.md]]");
+  });
+
+  it("handles dollar signs safely in references", () => {
+    const d = tmpProject({
+      ".syok/steering/test.md": "#[[file:README.md]] $100",
+      "README.md": "# Hello\nPrice: $100"
+    });
+
+    const text = readFileSync(join(d, ".syok/steering/test.md"), "utf8");
+    const expanded = expandRefs(d, text);
+    
+    expect(expanded).toContain("# Hello");
+    expect(expanded).toContain("Price: $100");
   });
 });
