@@ -128,12 +128,12 @@ test("schedule name validation: bad names", () => {
 test("addSchedule: prompt file is written", () => {
   cleanup();
   const testDir = tmpDir("test");
-  mkdirSync(join(testDir, ".syok/schedules"), { recursive: true });
+  mkdirSync(testDir, { recursive: true });
   const oldCwd = process.cwd();
   process.chdir(testDir);
   try {
+    mkdirSync(join(".syok/schedules"), { recursive: true });
     const r = addSchedule("test-schedule", "fix the bug", ["0 9 * * 1"]);
-    console.log("addSchedule result:", r);
     expect(r.ok).toBe(true);
     const path = scheduleFileAbs("test-schedule");
     expect(existsSync(path)).toBe(true);
@@ -146,11 +146,12 @@ test("addSchedule: prompt file is written", () => {
 test("addSchedule: workflow file is written", () => {
   cleanup();
   const testDir = tmpDir("test");
-  mkdirSync(join(testDir, ".syok/schedules"), { recursive: true });
-  mkdirSync(join(testDir, ".github/workflows"), { recursive: true });
+  mkdirSync(testDir, { recursive: true });
   const oldCwd = process.cwd();
   process.chdir(testDir);
   try {
+    mkdirSync(join(".syok/schedules"), { recursive: true });
+    mkdirSync(join(".github/workflows"), { recursive: true });
     const r = addSchedule("test-schedule", "fix the bug", ["0 9 * * 1"]);
     expect(r.ok).toBe(true);
     expect(existsSync(workflowFile("test-schedule"))).toBe(true);
@@ -164,24 +165,33 @@ test("addSchedule: workflow file is written", () => {
 
 test("addSchedule: overwrite refusal", () => {
   cleanup();
-  mkdirSync(join(tmpDir("test"), ".syok/schedules"), { recursive: true });
-  mkdirSync(join(tmpDir("test"), ".github/workflows"), { recursive: true });
-  writeFileSync(scheduleFile("test-schedule"), "old prompt");
-  writeFileSync(workflowFile("test-schedule"), "old workflow");
-  const r = addSchedule("test-schedule", "new prompt", ["0 9 * * 1"]);
-  expect(r.ok).toBe(false);
-  expect(r.message).toContain("already exists");
-  expect(readFileSync(scheduleFile("test-schedule"), "utf8")).toBe("old prompt");
+  const testDir = tmpDir("test");
+  mkdirSync(testDir, { recursive: true });
+  const oldCwd = process.cwd();
+  process.chdir(testDir);
+  try {
+    mkdirSync(join(".syok/schedules"), { recursive: true });
+    mkdirSync(join(".github/workflows"), { recursive: true });
+    writeFileSync(scheduleFile("test-schedule"), "old prompt");
+    writeFileSync(workflowFile("test-schedule"), "old workflow");
+    const r = addSchedule("test-schedule", "new prompt", ["0 9 * * 1"]);
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("already exists");
+    expect(readFileSync(scheduleFile("test-schedule"), "utf8")).toBe("old prompt");
+  } finally {
+    process.chdir(oldCwd);
+  }
 });
 
 test("addSchedule: overwrite with --force", () => {
   cleanup();
   const testDir = tmpDir("test");
-  mkdirSync(join(testDir, ".syok/schedules"), { recursive: true });
-  mkdirSync(join(testDir, ".github/workflows"), { recursive: true });
+  mkdirSync(testDir, { recursive: true });
   const oldCwd = process.cwd();
   process.chdir(testDir);
   try {
+    mkdirSync(join(".syok/schedules"), { recursive: true });
+    mkdirSync(join(".github/workflows"), { recursive: true });
     writeFileSync(scheduleFile("test-schedule"), "old prompt");
     writeFileSync(workflowFile("test-schedule"), "old workflow");
     const r = addSchedule("test-schedule", "new prompt", ["0 9 * * 1"], true);
@@ -212,11 +222,19 @@ test("addSchedule: secret-looking prompt is refused", () => {
 
 test("addSchedule: prompt too long", () => {
   cleanup();
-  mkdirSync(join(tmpDir("test"), ".syok/schedules"), { recursive: true });
-  const longPrompt = "x".repeat(10001);
-  const r = addSchedule("test-schedule", longPrompt, ["0 9 * * 1"]);
-  expect(r.ok).toBe(false);
-  expect(r.message).toContain("at most 10000 characters");
+  const testDir = tmpDir("test");
+  mkdirSync(testDir, { recursive: true });
+  const oldCwd = process.cwd();
+  process.chdir(testDir);
+  try {
+    mkdirSync(join(".syok/schedules"), { recursive: true });
+    const longPrompt = "x".repeat(10001);
+    const r = addSchedule("test-schedule", longPrompt, ["0 9 * * 1"]);
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("at most 10000 characters");
+  } finally {
+    process.chdir(oldCwd);
+  }
 });
 
 test("listSchedules: empty", () => {
@@ -237,13 +255,14 @@ test("listSchedules: empty", () => {
 test("listSchedules: one schedule", () => {
   cleanup();
   const testDir = tmpDir("test");
-  mkdirSync(join(testDir, ".syok/schedules"), { recursive: true });
-  mkdirSync(join(testDir, ".github/workflows"), { recursive: true });
-  writeFileSync(scheduleFile("test-schedule"), "fix the bug");
-  writeFileSync(workflowFile("test-schedule"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
+  mkdirSync(testDir, { recursive: true });
   const oldCwd = process.cwd();
   process.chdir(testDir);
   try {
+    mkdirSync(join(".syok/schedules"), { recursive: true });
+    mkdirSync(join(".github/workflows"), { recursive: true });
+    writeFileSync(scheduleFile("test-schedule"), "fix the bug");
+    writeFileSync(workflowFile("test-schedule"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
     const r = listSchedules();
     expect(r.ok).toBe(true);
     expect(r.message).toContain("test-schedule");
@@ -257,13 +276,14 @@ test("listSchedules: one schedule", () => {
 test("removeSchedule: delete both files", () => {
   cleanup();
   const testDir = tmpDir("test");
-  mkdirSync(join(testDir, ".syok/schedules"), { recursive: true });
-  mkdirSync(join(testDir, ".github/workflows"), { recursive: true });
-  writeFileSync(scheduleFile("test-schedule"), "fix the bug");
-  writeFileSync(workflowFile("test-schedule"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
+  mkdirSync(testDir, { recursive: true });
   const oldCwd = process.cwd();
   process.chdir(testDir);
   try {
+    mkdirSync(join(".syok/schedules"), { recursive: true });
+    mkdirSync(join(".github/workflows"), { recursive: true });
+    writeFileSync(scheduleFile("test-schedule"), "fix the bug");
+    writeFileSync(workflowFile("test-schedule"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
     const r = removeSchedule("test-schedule", true);
     expect(r.ok).toBe(true);
     expect(existsSync(scheduleFile("test-schedule"))).toBe(false);
@@ -305,6 +325,7 @@ test("nextRunTimes: fixed date", () => {
 test("runSchedule: prints instructions", () => {
   cleanup();
   const testDir = tmpDir("test");
+  mkdirSync(testDir, { recursive: true });
   mkdirSync(join(testDir, ".github/workflows"), { recursive: true });
   const oldCwd = process.cwd();
   process.chdir(testDir);
@@ -327,8 +348,10 @@ test("runSchedule: workflow file not exists", () => {
 
 test("schedule add: CLI command", () => {
   cleanup();
+  const testDir = tmpDir("test");
+  mkdirSync(testDir, { recursive: true });
   const oldCwd = process.cwd();
-  process.chdir(tmpdir());
+  process.chdir(testDir);
   try {
     const r = addSchedule("cli-test", "test prompt", ["0 9 * * 1"]);
     expect(r.ok).toBe(true);
@@ -340,8 +363,10 @@ test("schedule add: CLI command", () => {
 
 test("schedule list: CLI command", () => {
   cleanup();
+  const testDir = tmpDir("test");
+  mkdirSync(testDir, { recursive: true });
   const oldCwd = process.cwd();
-  process.chdir(tmpdir());
+  process.chdir(testDir);
   try {
     mkdirSync(join(".syok/schedules"), { recursive: true });
     writeFileSync(join(".syok/schedules", "cli-test.md"), "test prompt");
@@ -358,8 +383,10 @@ test("schedule list: CLI command", () => {
 
 test("schedule remove: CLI command", () => {
   cleanup();
+  const testDir = tmpDir("test");
+  mkdirSync(testDir, { recursive: true });
   const oldCwd = process.cwd();
-  process.chdir(tmpdir());
+  process.chdir(testDir);
   try {
     mkdirSync(join(".syok/schedules"), { recursive: true });
     writeFileSync(join(".syok/schedules", "cli-test.md"), "test prompt");
@@ -376,8 +403,10 @@ test("schedule remove: CLI command", () => {
 
 test("schedule run: CLI command", () => {
   cleanup();
+  const testDir = tmpDir("test");
+  mkdirSync(testDir, { recursive: true });
   const oldCwd = process.cwd();
-  process.chdir(tmpdir());
+  process.chdir(testDir);
   try {
     mkdirSync(join(".github/workflows"), { recursive: true });
     writeFileSync(join(".github/workflows", "syok-schedule-cli-test.yml"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
