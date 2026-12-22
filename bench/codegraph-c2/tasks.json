@@ -1,0 +1,18 @@
+{
+  "note": "C2 (plan v5): the fixed task set. Never edit a task: a new set gets a new file and a new hash. Questions only: every run answers in plan mode, so nothing in the copy changes.",
+  "repo": "https://github.com/syok-labs/syok-code-cli",
+  "commit": "83a610e210ce53be146f22e3ced6376f75b73023",
+  "tasks": [
+    { "id": "t01", "prompt": "Which function decides whether a project's settings may loosen confinement, and what does it do when the personal default is no-network? Name the file and the function." },
+    { "id": "t02", "prompt": "List every place that reads ~/.syok/config.json and say what each one uses from it." },
+    { "id": "t03", "prompt": "When a tool server (MCP) call times out, what happens to the run? Trace the path from the timeout to the message the person sees." },
+    { "id": "t04", "prompt": "Which functions call writeConfig, directly or indirectly? Give the call chain for each." },
+    { "id": "t05", "prompt": "How does the agent decide that two tool calls are duplicates? Name the function and the fields it compares." },
+    { "id": "t06", "prompt": "Explain how the parallel workers get their own copy of the project and how their changes come back. Name the files involved." },
+    { "id": "t07", "prompt": "Where is the per-task usage line (tokens in, tokens out, cost) built, and which inputs can make it omit the money amount?" },
+    { "id": "t08", "prompt": "What stops the AI from editing .github/workflows files in GitHub Actions? Trace every check involved." },
+    { "id": "t09", "prompt": "Find all the places that start a child process and say which of them run inside confinement." },
+    { "id": "t10", "prompt": "How does the long-context compactor choose what to keep? Name the function and its thresholds." }
+  ],
+  "sha256": "d1142e27cb545765b5ec8f069ddbf3399ea10ec5a52ce8a4cb2eac303fe69924"
+}

@@ -126,6 +126,8 @@ export interface SetupOpts {
   login?: (say: (text: string) => void) => Promise<{ ok: boolean; base?: string; key?: string; message: string }>;
   /** True when this folder is a GitHub project without the @syok job yet. */
   canAddJob?: boolean; addJob?: () => { ok: boolean; message: string };
+  /** CodeGraph (src/codegraph.ts): offered after the ten questions only when given (syok setup passes the real one). */
+  codegraph?: import("./codegraph.ts").CgDeps;
 }
 export interface SetupResult { saved: boolean; config: Config; notes: string[] }
 
@@ -263,10 +265,13 @@ export async function runSetup(o: SetupOpts): Promise<SetupResult> {
   io.say("   with the change shown; in auto mode only when you also add --allow-workflow-edits for that run. Never in GitHub's cloud (@syok).");
   const allowWorkflows = await yn(io, "   Allow it?", d.allow_workflow_edits === true);
 
-  const next: Config = { ...cfg, defaults: { mode, model, web, confine, checks, parallel_workers: workers, memory, allow_workflow_edits: allowWorkflows } };
+  let next: Config = { ...cfg, defaults: { mode, model, web, confine, checks, parallel_workers: workers, memory, allow_workflow_edits: allowWorkflows } };
   if (base) next.base = base; if (key) next.key = key;
+  if (o.codegraph) { io.say(""); next = (await (await import("./codegraph.ts")).offerCodeGraph(io, next, o.codegraph)).cfg; }
   writeConfig(home, next);
   io.say("\nSaved.\n\n" + describeDefaults(next, env, home, platform));
+  // P14: tools and settings are read when Syok Code starts, so any change needs a restart, and the screen says so.
+  if (JSON.stringify(next) !== JSON.stringify(cfg)) io.say("\n" + (await import("./codegraph.ts")).RESTART_NEEDED);
 
   // Only when they apply to this computer or this folder.
   if (o.canAddJob && o.addJob) {

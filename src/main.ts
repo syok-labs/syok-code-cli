@@ -80,6 +80,7 @@ Checking your setup:
   syok login                                   sign in through your browser (works on remote computers too); syok logout removes the sign-in here
   syok setup                                   a few questions, asked once: address, key, how much it asks, model, web, confinement, checks, parallel workers, memory, workflow edits
   syok setup --show | --reset                  see your saved choices | forget them (address and key stay)
+  syok codegraph add | remove | status         optional local code index (CodeGraph): add it, remove it with its indexes, or see if it is on
   syok mcp                                     list the hosted tool servers of this project and whether you are signed in
   syok mcp login <name> | logout <name>        sign in to a hosted tool server through your browser | forget the pass (--no-browser: only print the address)
   syok memory | memory forget p2 | memory clear   the notes kept between chats: show them, remove one, remove all (in chat: /memory). --no-memory switches it off for one run
@@ -253,6 +254,13 @@ if (process.argv[2] === "logout") {
   console.log("Signed out: the address and the key are removed from this computer. To switch the key off everywhere, revoke it in Syok, Work, API Keys.");
   process.exit(0);
 }
+if (process.argv[2] === "codegraph") { // Phase 20a: syok codegraph add | remove | status
+  const CG = await import("./codegraph.ts"); const S = await import("./setup.ts"); const d = CG.realDeps(homedir()); const cfg = S.readConfig();
+  const what = process.argv[3] || "status";
+  if (what === "add") { const io = S.terminalIO(); const r = await CG.offerCodeGraph(io, cfg, d); io.close(); if (r.changed) S.writeConfig(homedir(), r.cfg); process.exit(0); }
+  if (what === "remove") { const r = CG.removeCodeGraph(cfg, d); if (r.cfg !== cfg) S.writeConfig(homedir(), r.cfg); console.log(r.said.join("\n") || r.left.join("\n")); process.exit(r.left.length ? 1 : 0); }
+  console.log(CG.isOurs(cfg.mcpServers?.[CG.SERVER]) ? "CodeGraph is on. Indexed projects: " + (CG.indexedProjects(homedir()).join(", ") || "none yet") : "CodeGraph is off. Add it: syok codegraph add"); process.exit(0);
+}
 if (process.argv[2] === "setup") {
   // A few questions, asked once. Needs no key: giving one is part of it.
   const S = await import("./setup.ts"); const sroot = resolve(arg("--cwd", process.cwd()));
@@ -269,6 +277,7 @@ if (process.argv[2] === "setup") {
     },
     canAddJob: onGithub && !existsSync(join(sroot, WORKFLOW_PATH)), addJob: () => writeWorkflow(sroot, false),
     login: async (say) => (await import("./login.ts")).login({ say, home: homedir(), save: false }),
+    codegraph: (await import("./codegraph.ts")).realDeps(homedir()), // Phase 20a: the optional CodeGraph offer
   });
   io.close();
   for (const n of r.notes) console.log("\nNote: " + n);
@@ -406,6 +415,7 @@ const ctx = makeCtx(root, mode, ask, settings, profile);
 // Workflow-file edits: only from your own config or this run's flag (never the project's settings, never in GitHub Actions).
 ctx.workflowEdits = (await import("./setup.ts")).workflowEdits(mine, { flag: has("--allow-workflow-edits"), env: process.env });
 if (ctx.workflowEdits.flag && ctx.workflowEdits.cloud) console.error("(--allow-workflow-edits is ignored inside GitHub Actions: workflow files stay protected there.)");
+if (settings.mcpServers) settings.mcpServers = (await import("./codegraph.ts")).gateServers(settings.mcpServers, root, (await import("./codegraph.ts")).realDeps(homedir()), (s) => console.error(s)) as typeof settings.mcpServers; // P13, P16
 if (settings.mcpServers) ctx.mcp = await startMcp(settings.mcpServers, root, (s) => console.error(s));
 const cleanup = () => { ctx.bg.stopAll(); ctx.pty?.stopAll(); ctx.mcp.forEach((x) => x.stop()); ctx.lsp?.stopAll(); cleanupParallel(); };
 process.on("exit", cleanup); process.on("SIGINT", () => { cleanup(); process.exit(130); });
