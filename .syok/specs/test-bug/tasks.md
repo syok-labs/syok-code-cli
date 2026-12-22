@@ -1,0 +1,6 @@
+- [ ] 1. Create spec folder structure
+- [ ] 1.1 Create .config.json
+- [ ] 1.2 Create requirements.md
+- [ ] 1.3 Create design.md
+- [ ] 1.4 Create tasks.md
+- [ ] 2. Review and update spec files

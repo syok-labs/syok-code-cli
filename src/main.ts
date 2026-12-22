@@ -85,6 +85,11 @@ Checking your setup:
   syok memory | memory forget p2 | memory clear   the notes kept between chats: show them, remove one, remove all (in chat: /memory). --no-memory switches it off for one run
   syok lang                                    language helpers for this project: which are found, and the one line that installs a missing one
   syok doctor                                  check the address, the key, a real AI answer and the programs Syok Code uses
+Spec-driven development (spec mode):
+  syok spec "idea" [--name slug] [--design-first] [--quick] [--force]   create a feature spec (requirements, design, tasks)
+  syok spec bug "description" [--name slug] [--quick]                  create a bugfix spec (bugfix, design, tasks)
+  syok spec list                                                list all specs with progress
+  syok spec show <slug>                                          show paths and task progress for a spec
 Updating:
   syok --version                               show which version this is (also: syok version, syok -V)
   syok update                                  get the newest Syok Code (checked before it replaces anything)
@@ -379,6 +384,15 @@ if (process.argv[2] === "doctor") {
   const { doctor, describeDoctor } = await import("./doctor.ts");
   const r = await doctor({ base, key: String(process.env.SYOK_API_KEY || cfg.key || ""), root: resolve(arg("--cwd", process.cwd())), model: arg("--model", mine.model || "syok-coder"), self: process.argv[1] || "" });
   console.log(JSON_OUT ? JSON.stringify(r) : describeDoctor(r)); process.exit(r.ok ? 0 : 1);
+}
+if (process.argv[2] === "spec") {
+  const { runSpec, runBugSpec } = await import("./spec.ts");
+  if (process.argv[3] === "bug") {
+    runBugSpec(process.argv.slice(4));
+  } else {
+    runSpec(process.argv.slice(3));
+  }
+  process.exit(0);
 }
 if (!base || !key) { console.error("Syok Code has no address or key yet. Run: syok login   (signs in through your browser), or syok setup   (a few questions, asked once). To see what is missing: syok doctor"); process.exit(2); }
 const root = resolve(arg("--cwd", process.cwd()));
