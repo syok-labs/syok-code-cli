@@ -114,7 +114,7 @@ export interface Opts {
   /** Do not summarize the chat when it gets very long. */
   noSummary?: boolean;
 }
-export function loadInstructions(root: string, home = homedir(), catalog?: SteeringCatalog, message?: string): string {
+export function loadInstructions(root: string, home = homedir(), catalog?: SteeringCatalog, message?: string, ctx?: Ctx): string {
   const seen = new Set<string>(); let out = "", left = 14000;
   const add = (label: string, p: string, body?: string) => {
     if (left <= 0) return;
@@ -145,19 +145,21 @@ export function loadInstructions(root: string, home = homedir(), catalog?: Steer
     add(`Auto steering: ${f.path}`, "", `Use read_file to load ${f.path}: ${desc}`);
   }
   // FileMatch files: add only when a file was read or edited
-  const touchedPaths = [...ctx.touched].map((p) => relative(ctx.root, resolve(ctx.root, p)).split(sep).join("/"));
-  const fileMatchFiles = steeringForFiles(steering, touchedPaths);
-  for (const f of fileMatchFiles) {
-    const expanded = expandRefs(root, f.body);
-    add(`Steering (${f.source}): ${f.path}`, "", expanded);
-  }
-  // Manual files: add only when the user types #<name> in a message
-  if (message && catalog) {
-    const manualFiles = extractManualSteering(message, catalog);
-    for (const f of manualFiles) {
+    if (ctx) {
+      const touchedPaths = [...ctx.touched].map((p) => relative(ctx.root, resolve(ctx.root, p)).split(sep).join("/"));
+      const fileMatchFiles = steeringForFiles(steering, touchedPaths);
+      for (const f of fileMatchFiles) {
       const expanded = expandRefs(root, f.body);
       add(`Steering (${f.source}): ${f.path}`, "", expanded);
     }
+    }
+    // Manual files: add only when the user types #<name> in a message
+    if (message && catalog) {
+      const manualFiles = extractManualSteering(message, catalog);
+      for (const f of manualFiles) {
+        const expanded = expandRefs(root, f.body);
+        add(`Steering (${f.source}): ${f.path}`, "", expanded);
+      }
   }
   return out;
 }
@@ -488,7 +490,8 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   // Skills the AI may open by itself (Claude Code does the same): their names and descriptions go into the instructions.
   const skillsCat = ctx.depth === 0 && ctx.settings.skills !== false && !o.system ? skillCatalog(loadSkills(ctx.root)) : "";
   ctx.skillsOn = !!skillsCat || (!!o.history && ctx.depth === 0 && ctx.settings.skills !== false && skillCatalog(loadSkills(ctx.root)) !== "");
-  const messages: Msg[] = o.history ? [...o.history] : [{ role: "system", content: (o.system || (ctx.settings.general ? SYSTEM_GENERAL : SYSTEM)) + skillsCat + loadInstructions(ctx.root, ctx.settings.general ? homedir() : undefined, steering, o.message || "") + (ctx.depth === 0 && ctx.settings.memory !== false ? memoryPrompt(ctx.memoryDir || memoryDir(), ctx.root) : "") + (ctx.depth === 0 ? langContext(ctx.root) + shellHint() : "") + (getConfine() ? confineHint(getConfine()!) : "") + (profile.systemExtra ? "\n" + profile.systemExtra : "") }];
+    const steering = loadSteering(ctx.root, ctx.settings.general ? homedir() : undefined);
+  const messages: Msg[] = o.history ? [...o.history] : [{ role: "system", content: (o.system || (ctx.settings.general ? SYSTEM_GENERAL : SYSTEM)) + skillsCat + loadInstructions(ctx.root, ctx.settings.general ? homedir() : undefined, steering, o.message || "", ctx) + (ctx.depth === 0 && ctx.settings.memory !== false ? memoryPrompt(ctx.memoryDir || memoryDir(), ctx.root) : "") + (ctx.depth === 0 ? langContext(ctx.root) + shellHint() : "") + (getConfine() ? confineHint(getConfine()!) : "") + (profile.systemExtra ? "\n" + profile.systemExtra : "") }];
   const planned = ctx.mode === "plan" && ctx.depth === 0 ? PLAN_NOTE : "";
   // SessionStart (a new chat) and UserPromptSubmit (every request) hooks may add context, or refuse the request.
   let hookCtx = "";
@@ -743,9 +746,9 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && /^Error/.test(out)) st.failedEdits++;
         if (name === "run_command" && TEST_RE.test(String(args.command || ""))) st.testRuns++;
         // Track touched files for fileMatch steering
-        if (name === "read_file" || name === "edit_file" || name === "write_file") {
+        if (name === "edit_file" || name === "write_file") {
           const path = args.path || args.file;
-          if (path) ctx.touched.add(resolve(ctx.root, path));
+          if (path) ctx.touched.add(path);
         }
       }
       if (name === "parallel_edit" && /^Error/.test(out)) st.failedEdits++;
