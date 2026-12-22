@@ -394,6 +394,9 @@ if (process.argv[2] === "spec") {
   const sub = process.argv[3];
   const args = process.argv.slice(4);
 
+  // Accept both "--name slug" and "--name=slug"
+  const normalizedArgs = args.map(a => a.startsWith("--name=") ? "--name " + a.slice(7) : a);
+
   if (sub === "bug") {
     runSpecBug(args[0] || "", args, process.cwd());
   } else if (sub === "list") {
