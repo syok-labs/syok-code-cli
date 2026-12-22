@@ -283,7 +283,8 @@ if (process.argv[2] === "setup") {
     },
     canAddJob: onGithub && !existsSync(join(sroot, WORKFLOW_PATH)), addJob: () => writeWorkflow(sroot, false),
     login: async (say) => (await import("./login.ts")).login({ say, home: homedir(), save: false }),
-    codegraph: (await import("./codegraph.ts")).realDeps(homedir()), // Phase 20a: the optional CodeGraph offer
+    // Phase 20a: the optional CodeGraph offer, in a code project (a git folder) or when it is already on (to keep or remove it).
+    codegraph: existsSync(join(sroot, ".git")) || (await import("./codegraph.ts")).isOurs(S.readConfig().mcpServers?.codegraph) ? (await import("./codegraph.ts")).realDeps(homedir()) : undefined,
   });
   io.close();
   for (const n of r.notes) console.log("\nNote: " + n);
