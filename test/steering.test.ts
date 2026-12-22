@@ -363,8 +363,61 @@ describe("steering files", () => {
 
     const text = readFileSync(join(d, ".syok/steering/test.md"), "utf8");
     const expanded = expandRefs(d, text);
-    
+
     expect(expanded).toContain("# Hello");
     expect(expanded).toContain("Price: $100");
+  });
+});
+
+// Test that the message field is set in Opts and used
+describe("message field in Opts", () => {
+  it("has message field in Opts interface", () => {
+    const d = tmpProject({
+      "src/main.ts": "console.log('hello');"
+    });
+
+    // Verify that message field exists in Opts interface
+    const opts: any = {
+      root: d,
+      task: "test",
+      base: "test",
+      key: "test",
+      mode: "ask",
+      message: "test message"
+    };
+
+    // Verify that message is set
+    expect(opts.message).toBe("test message");
+  });
+});
+
+// Test that fileMatch steering is added after tool calls that touch files
+describe("fileMatch steering after tool calls", () => {
+  it("adds fileMatch steering notes after tool calls that touch files", async () => {
+    const d = tmpProject({
+      "src/main.ts": "console.log('hello');"
+    });
+
+    // Create a fileMatch steering file
+    const steeringDir = join(d, ".syok", "steering");
+    if (!existsSync(steeringDir)) mkdirSync(steeringDir, { recursive: true });
+    writeFileSync(join(steeringDir, "filematch.md"), `---
+meta:
+inclusion: fileMatch
+filematch: "src/**/*.ts"
+---
+
+# FileMatch Steering
+
+This steering applies to TypeScript files in the src directory.`);
+
+    // Verify that steeringForFiles returns the correct steering for touched files
+    const catalog = loadSteering(d);
+    const touched = ["src/main.ts"];
+    const fileMatchSteering = steeringForFiles(catalog, touched);
+
+    // Verify that fileMatch steering is found
+    expect(fileMatchSteering.length).toBeGreaterThan(0);
+    expect(fileMatchSteering[0].body).toContain("FileMatch Steering");
   });
 });

@@ -298,7 +298,7 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
         const blocked = editBlocked(c.mode, c.workflowEdits, rel); if (blocked) return blocked;
         if (SECRET_LIKE.test(a.content || "")) return "Error: the content looks like a secret key or token. Not written.";
         if (!(await allowEdit(c.mode, c.ask, rel, existsSync(abs) ? unifiedDiff(readFileSync(abs, "utf8"), a.content ?? "", rel) : "new file " + rel + "\n" + (a.content || "").slice(0, 1200), c.workflowEdits))) return "The user did not allow this change.";
-        snapshot(c, abs, rel); mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, a.content ?? ""); c.touched.add(rel);
+        snapshot(c, abs, rel); mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, a.content ?? "");
         return `Wrote ${rel} (${(a.content || "").split("\n").length} lines).` + (await afterEdit(c, abs, rel));
       }
       case "edit_file": {
@@ -318,7 +318,7 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
           next = text.slice(0, f.start) + reindentToFile(f.fileLines, f.oldLines, a.new_text) + text.slice(f.end);
         }
         if (!(await allowEdit(c.mode, c.ask, rel, unifiedDiff(text, next, rel), c.workflowEdits))) return "The user did not allow this change.";
-        snapshot(c, abs, rel); writeFileSync(abs, next); c.touched.add(rel);
+        snapshot(c, abs, rel); writeFileSync(abs, next);
         return `Edited ${rel}.` + (await afterEdit(c, abs, rel));
       }
       case "run_command": {

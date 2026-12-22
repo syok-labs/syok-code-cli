@@ -96,7 +96,7 @@ export interface Route { provider: string; model: string; attempts: string; deta
 export interface Opts {
   root: string; task: string; base: string; key: string; model?: string; mode?: Mode; ask?: Asker; settings?: Settings;
   profile?: Profile; fetchImpl?: typeof fetch; log?: (s: string) => void; ctx?: Ctx; history?: Msg[]; signal?: AbortSignal;
-  onToken?: (s: string) => void; system?: string;
+    onToken?: (s: string) => void; system?: string; message?: string;
   /** Wall-clock time (milliseconds since 1970) at which the run stops on its own as "time_limit", so a job in GitHub
    * Actions can push its work and hand over before the runner is killed (decision 24). Checked before every step. */
   deadline?: number;
@@ -515,7 +515,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     const agent = ctx.agents?.find((a) => a.name === role);
     const explorer = !agent && role !== "worker";
     const child: Ctx = { ...ctx, depth: ctx.depth + 1, allowed: agent ? agent.allowed : explorer ? READONLY : undefined, images: [], pty: undefined }; // its own pictures: explorers run side by side
-    const r = await runAgent({ root: ctx.root, task, base: o.base, key: o.key, model, mode: ctx.mode, ask: ctx.ask, settings: ctx.settings, profile: { ...profile, maxSteps: Math.min(profile.maxSteps, 20) }, fetchImpl: f, log: (s) => log("  [" + role + "] " + s), ctx: child, system: agent ? agentSystem(agent) : explorer ? EXPLORER : WORKER, signal: o.signal, deadline: o.deadline, now: o.now }).finally(() => child.pty?.stopAll()); // a helper's terminals end with it
+    const r = await runAgent({ root: ctx.root, task, base: o.base, key: o.key, model, mode: ctx.mode, ask: ctx.ask, settings: ctx.settings, profile: { ...profile, maxSteps: Math.min(profile.maxSteps, 20) }, fetchImpl: f, log: (s) => log("  [" + role + "] " + s), ctx: child, system: agent ? agentSystem(agent) : explorer ? EXPLORER : WORKER, signal: o.signal, deadline: o.deadline, now: o.now, message: o.message }).finally(() => child.pty?.stopAll()); // a helper's terminals end with it
     tokens += r.tokens; mergeUsage(usage, r.usage);
     return clip(`(${role} finished in ${r.steps} steps, ${r.stopped})\n${r.summary}`, 6000);
   };
@@ -532,7 +532,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       const askOne: Asker = (what, detail) => { const p = queue.then(() => ctx.ask(`[worker ${t.name}] ${what}`, detail)); queue = p.catch(() => {}); return p; };
       const child = makeCtx(root, ctx.mode, askOne, ctx.settings, profile); child.depth = ctx.depth + 1; child.workflowEdits = ctx.workflowEdits; child.mcp = ctx.mcp; child.web = ctx.web; child.webOk = ctx.webOk; child.aiBudget = ctx.aiBudget; child.costCap = ctx.costCap;
       try {
-        const w = await runAgent({ root, task: t.task, base: o.base, key: o.key, model, mode: ctx.mode, ask: askOne, settings: ctx.settings, profile: { ...profile, maxSteps: Math.min(profile.maxSteps, 30) }, fetchImpl: f, log: (s) => log(`  [${t.name}] ` + s), ctx: child, system: WORKER + PARALLEL_WORKER, signal: o.signal, deadline: o.deadline, now: o.now });
+        const w = await runAgent({ root, task: t.task, base: o.base, key: o.key, model, mode: ctx.mode, ask: askOne, settings: ctx.settings, profile: { ...profile, maxSteps: Math.min(profile.maxSteps, 30) }, fetchImpl: f, log: (s) => log(`  [${t.name}] ` + s), ctx: child, system: WORKER + PARALLEL_WORKER, signal: o.signal, deadline: o.deadline, now: o.now, message: o.message });
         tokens += w.tokens; mergeUsage(usage, w.usage); ctx.ran.commands += w.commands;
         return { summary: w.summary, steps: w.steps, stopped: w.stopped };
       } finally { child.bg.stopAll(); child.pty?.stopAll(); child.lsp?.stopAll(); }
@@ -746,9 +746,25 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && /^Error/.test(out)) st.failedEdits++;
         if (name === "run_command" && TEST_RE.test(String(args.command || ""))) st.testRuns++;
         // Track touched files for fileMatch steering
-        if (name === "edit_file" || name === "write_file") {
+        if (name === "edit_file" || name === "write_file" || name === "parallel_edit") {
           const path = args.path || args.file;
-          if (path) ctx.touched.add(path);
+          if (path && !/^Error/.test(out)) ctx.touched.add(path);
+        }
+        // Add fileMatch steering text to conversation after a tool call touches a file
+        if (ctx.touched.size > 0) {
+          // Clear touched files after adding steering notes (but keep them for job check)
+          if (ctx.mode !== "plan") {
+            const touched = [...ctx.touched];
+            ctx.touched.clear();
+            // Add fileMatch steering text to conversation after a tool call touches a file
+            if (touched.length > 0) {
+              const fileMatchSteering = steeringForFiles(steering, touched);
+              if (fileMatchSteering.length > 0) {
+                const notes = fileMatchSteering.map((f) => `[[fileMatch: ${f.path}]]\n${f.body}`).join("\n\n");
+                messages.push({ role: "system", content: `FileMatch steering notes:\n${notes}` });
+              }
+            }
+          }
         }
       }
       if (name === "parallel_edit" && /^Error/.test(out)) st.failedEdits++;
@@ -779,7 +795,6 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   const stats: RunStats = { steps, aiCalls: usage.steps, tokens, endReason: stopped, toolCalls: st.toolCalls, refusedRepeats: ledger.refused, duplicateCalls: st.duplicateCalls, escalations: st.escalations, compactions: st.compactions, failedEdits: st.failedEdits, testRuns: st.testRuns, providerSwitches: st.providerSwitches, nearRepeats: st.nearRepeats, ...(usage.cacheRead ? { cacheRead: usage.cacheRead } : {}), ...(usage.cacheWrite ? { cacheWrite: usage.cacheWrite } : {}), ...(cc ? { completionRounds: ccRounds } : {}) };
   return { stats, summary, steps, tokens, touched: [...ctx.touched], stopped, messages, ranTests: ctx.ran.tests, routes, commands: ctx.ran.commands, declined: ctx.ran.declined, usage, check, todos: ctx.depth === 0 ? ctx.todos || [] : [], ...(cc && ccResult ? { completion: ccResult } : {}) };
 }
-export { makeCtx, undoAll };
 
 /** The human sentence in an error body: {"error":{"message"}} or {"error":"..."} or {"message"}; "" when there is none. */
 export function serverMessage(raw: string): string {
