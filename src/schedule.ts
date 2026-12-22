@@ -30,11 +30,18 @@ export function parseShortcut(shortcut: string): string[] {
     if (hour < 0 || hour > 23 || minute < 0 || minute > 59) throw new Error(`--weekly time must be HH:MM with 0-23 hours and 0-59 minutes, got "${time}".`);
     return [String(minute), String(hour), "*", "*", String(dayOfWeek)];
   }
-  if (s.startsWith("--cron ")) {
-    const cron = s.slice(7).trim();
-    const parts = cron.trim().split(/\s+/);
-    if (parts.length !== 5) throw new Error(`--cron must have 5 fields, got ${parts.length}.`);
+  // Allow cron without the "--cron " prefix (e.g., "0 9 * * 1").
+  const parts = s.trim().split(/\s+/);
+  if (parts.length === 5) {
     return parts;
+  }
+  // Also allow cron with the "--cron " prefix (e.g., "--cron 0 9 * * 1").
+  if (s.startsWith("--cron ")) {
+    const cronExpr = s.slice(7).trim();
+    const cronParts = cronExpr.split(/\s+/);
+    if (cronParts.length === 5) {
+      return cronParts;
+    }
   }
   throw new Error(`Unknown shortcut "${shortcut}". Use --hourly, --daily HH:MM, or --weekly day HH:MM.`);
 }
@@ -46,8 +53,9 @@ export interface Schedule {
 }
 
 const SCHEDULES_DIR = ".syok/schedules";
-const SCHEDULE_FILE = (name: string) => join(SCHEDULES_DIR, name + ".md");
-const WORKFLOW_FILE = (name: string) => join(".github/workflows", "syok-schedule-" + name + ".yml");
+const WORKFLOW_DIR = ".github/workflows";
+const SCHEDULE_FILE = (name: string, root: string) => join(root, SCHEDULES_DIR, name + ".md");
+const WORKFLOW_FILE = (name: string, root: string) => join(root, WORKFLOW_DIR, "syok-schedule-" + name + ".yml");
 
 // Cron validation: 5 fields, minute must be a single number (0-59), hour may be *, */n (n 1-23), a comma list of 0-23, or a single number.
 // Day of month, month, day of week accept *, numbers, lists and */n within range (day of week 0-7).
@@ -206,7 +214,7 @@ jobs:
 }
 
 // Add a schedule.
-export function addSchedule(name: string, prompt: string, cron: string[], force = false): { ok: boolean; message: string } {
+export function addSchedule(name: string, prompt: string, cron: string[], force = false, root: string = "."): { ok: boolean; message: string } {
   // Validate name.
   const nameOk = validateScheduleName(name);
   if (!nameOk.ok) return { ok: false, message: nameOk.message };
@@ -220,13 +228,13 @@ export function addSchedule(name: string, prompt: string, cron: string[], force 
   const cronEntries = [cronStr];
   if (cronEntries.length > 5) return { ok: false, message: "At most 5 cron entries are allowed." };
   // Check if schedule file already exists.
-  const scheduleFile = SCHEDULE_FILE(name);
+    const scheduleFile = SCHEDULE_FILE(name, root);
   if (existsSync(scheduleFile) && !force) return { ok: false, message: `Schedule "${name}" already exists. Use --force to replace it.` };
   // Write schedule file.
   mkdirSync(dirname(scheduleFile), { recursive: true });
   writeFileSync(scheduleFile, prompt);
   // Write workflow file.
-  const workflowFile = WORKFLOW_FILE(name);
+    const workflowFile = WORKFLOW_FILE(name, root);
   mkdirSync(dirname(workflowFile), { recursive: true });
   writeFileSync(workflowFile, workflowYaml(name, cronEntries));
   const nextTimes = nextRunTimes(cronStr);
@@ -248,17 +256,18 @@ export function addSchedule(name: string, prompt: string, cron: string[], force 
 }
 
 // List all schedules.
-export function listSchedules(): { ok: boolean; message: string } {
-  if (!existsSync(SCHEDULES_DIR)) return { ok: true, message: "No schedules yet." };
+export function listSchedules(root: string = "."): { ok: boolean; message: string } {
+    const schedulesDir = join(root, SCHEDULES_DIR);
+    if (!existsSync(schedulesDir)) return { ok: true, message: "No schedules yet." };
   const schedules: { name: string; cron: string[]; prompt: string }[] = [];
-  for (const f of require("node:fs").readdirSync(SCHEDULES_DIR)) {
+    for (const f of require("node:fs").readdirSync(schedulesDir)) {
     if (!f.endsWith(".md")) continue;
     const name = f.slice(0, -3);
     const nameOk = validateScheduleName(name);
     if (!nameOk.ok) continue; // Skip invalid names.
-    const scheduleFile = join(SCHEDULES_DIR, f);
+      const scheduleFile = join(schedulesDir, f);
     const prompt = readFileSync(scheduleFile, "utf8");
-    const cronFile = WORKFLOW_FILE(name);
+      const cronFile = WORKFLOW_FILE(name, root);
     const cronStr = existsSync(cronFile) ? require("node:fs").readFileSync(cronFile, "utf8") : "";
     const cron = cronStr.match(/cron:\s*"([^"]+)"/)?.[1]?.split(/\s+/) || [];
     schedules.push({ name, cron, prompt });
@@ -275,15 +284,15 @@ export function listSchedules(): { ok: boolean; message: string } {
 }
 
 // Remove a schedule.
-export function removeSchedule(name: string, yes = false): { ok: boolean; message: string } {
+export function removeSchedule(name: string, yes = false, root: string = "."): { ok: boolean; message: string } {
   const nameOk = validateScheduleName(name);
   if (!nameOk.ok) return { ok: false, message: nameOk.message };
-  const scheduleFile = SCHEDULE_FILE(name);
-  const workflowFile = WORKFLOW_FILE(name);
+    const scheduleFile = SCHEDULE_FILE(name, root);
+    const workflowFile = WORKFLOW_FILE(name, root);
   if (!existsSync(scheduleFile) && !existsSync(workflowFile)) return { ok: false, message: `Schedule "${name}" does not exist.` };
   if (!yes) {
     const prompt = existsSync(scheduleFile) ? readFileSync(scheduleFile, "utf8").split("\n")[0].slice(0, 60) : "";
-    const cronFile = WORKFLOW_FILE(name);
+      const cronFile = WORKFLOW_FILE(name, root);
     const cronStr = existsSync(cronFile) ? require("node:fs").readFileSync(cronFile, "utf8").match(/cron:\s*"([^"]+)"/)?.[1] || "" : "";
     if (!prompt && !cronStr) return { ok: false, message: `Schedule "${name}" does not exist.` };
     const confirm = prompt || cronStr ? `Remove schedule "${name}"${prompt ? ` (prompt: "${prompt}")` : ""}${cronStr ? ` (cron: "${cronStr}")` : ""}?` : "";
@@ -293,16 +302,16 @@ export function removeSchedule(name: string, yes = false): { ok: boolean; messag
     readline.question(confirm + " (yes/no): ", (answer) => {
       readline.close();
       if (answer.trim().toLowerCase() !== "yes") return { ok: false, message: "Cancelled." };
-      doRemove(name);
+        doRemove(name, root);
     });
     return { ok: false, message: "Waiting for confirmation..." };
   }
-  return doRemove(name);
+    return doRemove(name, root);
 }
 
-function doRemove(name: string): { ok: boolean; message: string } {
-  const scheduleFile = SCHEDULE_FILE(name);
-  const workflowFile = WORKFLOW_FILE(name);
+  function doRemove(name: string, root: string): { ok: boolean; message: string } {
+    const scheduleFile = SCHEDULE_FILE(name, root);
+    const workflowFile = WORKFLOW_FILE(name, root);
   let removed = 0;
   if (existsSync(scheduleFile)) {
     require("node:fs").rmSync(scheduleFile);
@@ -317,10 +326,10 @@ function doRemove(name: string): { ok: boolean; message: string } {
 }
 
 // Run a schedule now through gh workflow run.
-export function runSchedule(name: string): { ok: boolean; message: string } {
+  export function runSchedule(name: string, root: string = "."): { ok: boolean; message: string } {
   const nameOk = validateScheduleName(name);
   if (!nameOk.ok) return { ok: false, message: nameOk.message };
-  const workflowFile = WORKFLOW_FILE(name);
+    const workflowFile = WORKFLOW_FILE(name, root);
   if (!existsSync(workflowFile)) return { ok: false, message: `Schedule "${name}" workflow file does not exist yet. Run "syok schedule add ${name}" first.` };
   return {
     ok: true,

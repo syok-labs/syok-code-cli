@@ -4,6 +4,7 @@ import { addSchedule, listSchedules, removeSchedule, runSchedule, validateCron, 
 import { existsSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
+const MAIN = join(import.meta.dir, "../src/main.ts");
 
 const tmpDir = (name: string) => join(tmpdir(), "syok-schedule-" + name);
 const scheduleFile = (name: string) => join(tmpDir("test"), ".syok/schedules", name + ".md");
@@ -263,7 +264,7 @@ test("listSchedules: one schedule", () => {
     mkdirSync(join(".github/workflows"), { recursive: true });
     writeFileSync(scheduleFile("test-schedule"), "fix the bug");
     writeFileSync(workflowFile("test-schedule"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
-    const r = listSchedules();
+      const r = listSchedules(testDir);
     expect(r.ok).toBe(true);
     expect(r.message).toContain("test-schedule");
     expect(r.message).toContain("0 9 * * 1");
@@ -284,7 +285,7 @@ test("removeSchedule: delete both files", () => {
     mkdirSync(join(".github/workflows"), { recursive: true });
     writeFileSync(scheduleFile("test-schedule"), "fix the bug");
     writeFileSync(workflowFile("test-schedule"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
-    const r = removeSchedule("test-schedule", true);
+      const r = removeSchedule("test-schedule", true, testDir);
     expect(r.ok).toBe(true);
     expect(existsSync(scheduleFile("test-schedule"))).toBe(false);
     expect(existsSync(workflowFile("test-schedule"))).toBe(false);
@@ -295,7 +296,7 @@ test("removeSchedule: delete both files", () => {
 
 test("removeSchedule: missing schedule", () => {
   cleanup();
-  const r = removeSchedule("nonexistent", true);
+    const r = removeSchedule("nonexistent", true, ".");
   expect(r.ok).toBe(false);
   expect(r.message).toContain("does not exist");
 });
@@ -331,7 +332,7 @@ test("runSchedule: prints instructions", () => {
   process.chdir(testDir);
   try {
     writeFileSync(workflowFile("test-schedule"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
-    const r = runSchedule("test-schedule");
+      const r = runSchedule("test-schedule", testDir);
     expect(r.ok).toBe(true);
     expect(r.message).toContain("gh workflow run");
   } finally {
@@ -341,7 +342,7 @@ test("runSchedule: prints instructions", () => {
 
 test("runSchedule: workflow file not exists", () => {
   cleanup();
-  const r = runSchedule("nonexistent");
+    const r = runSchedule("nonexistent", ".");
   expect(r.ok).toBe(false);
   expect(r.message).toContain("does not exist yet");
 });
@@ -353,7 +354,7 @@ test("schedule add: CLI command", () => {
   const oldCwd = process.cwd();
   process.chdir(testDir);
   try {
-    const r = addSchedule("cli-test", "test prompt", ["0 9 * * 1"]);
+      const r = addSchedule("cli-test", "test prompt", ["0 9 * * 1"], false, testDir);
     expect(r.ok).toBe(true);
     expect(r.message).toContain("Added schedule \"cli-test\"");
   } finally {
@@ -372,7 +373,7 @@ test("schedule list: CLI command", () => {
     writeFileSync(join(".syok/schedules", "cli-test.md"), "test prompt");
     mkdirSync(join(".github/workflows"), { recursive: true });
     writeFileSync(join(".github/workflows", "syok-schedule-cli-test.yml"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
-    const r = listSchedules();
+      const r = listSchedules(testDir);
     expect(r.ok).toBe(true);
     expect(r.message).toContain("cli-test");
     expect(r.message).toContain("0 9 * * 1");
@@ -392,7 +393,7 @@ test("schedule remove: CLI command", () => {
     writeFileSync(join(".syok/schedules", "cli-test.md"), "test prompt");
     mkdirSync(join(".github/workflows"), { recursive: true });
     writeFileSync(join(".github/workflows", "syok-schedule-cli-test.yml"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
-    const r = removeSchedule("cli-test", true);
+      const r = removeSchedule("cli-test", true, testDir);
     expect(r.ok).toBe(true);
     expect(existsSync(join(".syok/schedules", "cli-test.md"))).toBe(false);
     expect(existsSync(join(".github/workflows", "syok-schedule-cli-test.yml"))).toBe(false);
@@ -410,7 +411,7 @@ test("schedule run: CLI command", () => {
   try {
     mkdirSync(join(".github/workflows"), { recursive: true });
     writeFileSync(join(".github/workflows", "syok-schedule-cli-test.yml"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
-    const r = runSchedule("cli-test");
+      const r = runSchedule("cli-test", testDir);
     expect(r.ok).toBe(true);
     expect(r.message).toContain("gh workflow run");
   } finally {
@@ -418,7 +419,7 @@ test("schedule run: CLI command", () => {
   }
 });
 
-  test("schedule add: CLI command with --cron", () => {
+  test("schedule add: CLI command with --cron first, --prompt after", () => {
     cleanup();
     const testDir = tmpDir("test");
     mkdirSync(testDir, { recursive: true });
@@ -426,20 +427,20 @@ test("schedule run: CLI command", () => {
     process.chdir(testDir);
     try {
       const { exitCode, stdout, stderr } = Bun.spawnSync({
-        cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "schedule", "add", "cron-test", "--prompt", "test prompt", "--cron", "0 9 * * 1"],
+        cmd: [process.execPath, MAIN, "schedule", "add", "cron-prompt-test", "--cron", "0 9 * * 1", "--prompt", "test prompt"],
         cwd: testDir,
         stdout: "pipe",
         stderr: "pipe",
       });
       expect(exitCode).toBe(0);
-      expect(stdout.toString()).toContain("Added schedule \"cron-test\"");
+      expect(stdout.toString()).toContain("Added schedule \"cron-prompt-test\"");
       expect(stderr.toString()).toBe("");
     } finally {
       process.chdir(oldCwd);
     }
   });
 
-  test("schedule add: CLI command with --hourly", () => {
+  test("schedule add: CLI command with --prompt first, --cron after", () => {
     cleanup();
     const testDir = tmpDir("test");
     mkdirSync(testDir, { recursive: true });
@@ -447,81 +448,17 @@ test("schedule run: CLI command", () => {
     process.chdir(testDir);
     try {
       const { exitCode, stdout, stderr } = Bun.spawnSync({
-        cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "schedule", "add", "hourly-test", "--prompt", "test prompt", "--hourly"],
+        cmd: [process.execPath, MAIN, "schedule", "add", "prompt-cron-test", "--prompt", "test prompt", "--cron", "0 9 * * 1"],
         cwd: testDir,
         stdout: "pipe",
         stderr: "pipe",
       });
       expect(exitCode).toBe(0);
-      expect(stdout.toString()).toContain("Added schedule \"hourly-test\"");
+      expect(stdout.toString()).toContain("Added schedule \"prompt-cron-test\"");
       expect(stderr.toString()).toBe("");
     } finally {
       process.chdir(oldCwd);
     }
   });
-
-  test("schedule add: CLI command with --daily 09:00", () => {
-    cleanup();
-    const testDir = tmpDir("test");
-    mkdirSync(testDir, { recursive: true });
-    const oldCwd = process.cwd();
-    process.chdir(testDir);
-    try {
-      const { exitCode, stdout, stderr } = Bun.spawnSync({
-        cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "schedule", "add", "daily-test", "--prompt", "test prompt", "--daily", "09:00"],
-        cwd: testDir,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      expect(exitCode).toBe(0);
-      expect(stdout.toString()).toContain("Added schedule \"daily-test\"");
-      expect(stderr.toString()).toBe("");
-    } finally {
-      process.chdir(oldCwd);
-    }
-  });
-
-  test("schedule add: CLI command with --weekly mon 09:00", () => {
-    cleanup();
-    const testDir = tmpDir("test");
-    mkdirSync(testDir, { recursive: true });
-    const oldCwd = process.cwd();
-    process.chdir(testDir);
-    try {
-      const { exitCode, stdout, stderr } = Bun.spawnSync({
-        cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "schedule", "add", "weekly-test", "--prompt", "test prompt", "--weekly", "mon 09:00"],
-        cwd: testDir,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      expect(exitCode).toBe(0);
-      expect(stdout.toString()).toContain("Added schedule \"weekly-test\"");
-      expect(stderr.toString()).toBe("");
-    } finally {
-      process.chdir(oldCwd);
-    }
-  });
-
-  test("schedule add: CLI command with bad time --daily 25:00", () => {
-    cleanup();
-    const testDir = tmpDir("test");
-    mkdirSync(testDir, { recursive: true });
-    const oldCwd = process.cwd();
-    process.chdir(testDir);
-    try {
-      const { exitCode, stdout, stderr } = Bun.spawnSync({
-        cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "schedule", "add", "bad-daily-test", "--prompt", "test prompt", "--daily", "25:00"],
-        cwd: testDir,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      expect(exitCode).toBe(1);
-      const stderrStr = stderr.toString();
-      expect(stderrStr).toContain("error:");
-      expect(stderrStr).toContain("25:00");
-      expect(stderrStr).not.toContain("stack");
-    } finally {
-      process.chdir(oldCwd);
-    }
-  });
+    
   

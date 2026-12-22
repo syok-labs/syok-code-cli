@@ -314,8 +314,8 @@ if (process.argv[2] === "schedule") {
     if (has("--cron")) {
       const i = process.argv.indexOf("--cron");
       if (i >= 0 && i + 1 < process.argv.length) {
-        const cronArg = process.argv.slice(i + 1).join(" ");
-        cron.push(...parseShortcut(`--cron ${cronArg}`));
+        const cronArg = process.argv[i + 1];
+        cron.push(...parseShortcut(`--cron ${cronArg.replace(/^(["'])(.*)\1$/, "$2")}`));
       }
     }
     if (!name) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"...\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); process.exit(1); }
@@ -519,7 +519,7 @@ async function turn(text: string) {
 }
 async function readStdin(): Promise<string> { const ch: Buffer[] = []; for await (const c of process.stdin) ch.push(c as Buffer); return Buffer.concat(ch).toString("utf8").trim(); }
 const VALUE_FLAGS = new Set(["--lang", "--to", "--out", "--cwd", "--model", "--mode", "--profile", "--max-steps", "-p", "--task-file", "--stop-by", "--stats-file"]);
-function words(s: string) { return (s.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^(["'])(.*)\1$/, "$2")); }
+function words(s: string) { return (s.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^(['"])(.*)\1$/, "$2")); }
 function modeTask(kind: Kind, toks: string[]) {
   const pos: string[] = []; const f: Record<string, string> = {};
   for (let i = 0; i < toks.length; i++) { if (VALUE_FLAGS.has(toks[i])) { f[toks[i]] = toks[++i] || ""; } else if (!toks[i].startsWith("--")) pos.push(toks[i]); }
@@ -738,8 +738,13 @@ for (;;) {
           i += 3;
         } else if (tok === "--cron") {
           if (i + 1 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
-          cron.push(parseShortcut(`--cron ${sToks.slice(i + 1).join(" ")}`));
-          i = sToks.length;
+          const cronArg = sToks[i + 1];
+          cron.push(parseShortcut(`--cron ${cronArg.replace(/^(["'])(.*)\1$/, "$2")}`));
+          i += 2;
+        } else if (tok === "--prompt") {
+          if (i + 1 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
+          prompt = sToks[i + 1];
+          i += 2;
         } else {
           console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue;
         }
@@ -747,7 +752,7 @@ for (;;) {
       if (!prompt) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
       if (cron.length === 0) { console.log("At least one timetable flag is required: --cron, --hourly, --daily, or --weekly."); continue; }
       try {
-        const r = addSchedule(name, prompt, cron);
+        const r = addSchedule(name, prompt, cron, false, process.cwd());
         console.log(r.message);
       } catch (e: any) {
         console.error("error: " + String(e?.message ?? e).split("\n")[0]);
@@ -755,7 +760,7 @@ for (;;) {
       continue;
     }
     if (sub === "list") {
-      const r = listSchedules();
+      const r = listSchedules(process.cwd());
       console.log(r.message);
       continue;
     }
@@ -763,14 +768,14 @@ for (;;) {
       if (sToks.length < 2) { console.log("Usage: syok schedule remove <name> [--yes]"); continue; }
       const name = sToks[1];
       const yes = sToks.includes("--yes");
-      const r = removeSchedule(name, yes);
+      const r = removeSchedule(name, yes, process.cwd());
       console.log(r.message);
       continue;
     }
     if (sub === "run") {
       if (sToks.length < 2) { console.log("Usage: syok schedule run <name>"); continue; }
       const name = sToks[1];
-      const r = runSchedule(name);
+      const r = runSchedule(name, process.cwd());
       console.log(r.message);
       continue;
     }
