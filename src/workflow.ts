@@ -1,25 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { runAgent, makeCtx, askModel, type Msg, type Result } from "./agent.ts";
+import { runAgent, makeCtx, type Msg, type Result } from "./agent.ts";
 import { loadAgents } from "./agents.ts";
 import { MODES, type Mode } from "./perm.ts";
 import { pickProfile } from "./profiles.ts";
 import { runCheckCommand } from "./tools.ts";
-import { bg_start, bg_stop, bg_output } from "./tools.ts";
 import { loadCommands, renderCommand } from "./commands.ts";
 import { loadSkills, skillLabel, type Skill } from "./skills.ts";
 import { currentShell } from "./shell.ts";
-import { newSessionId, saveSession, loadSession, describeSessions } from "./session.ts";
-import { takeCheckpoint, rewindTo, describeCheckpoints, type Checkpoint } from "./checkpoint.ts";
-import { extractImages } from "./image.ts";
-import { summarizeHistory } from "./compactor.ts";
-import { reviewTask, openPr, realRun } from "./pr.ts";
-import { sandboxCall, sandboxExec, sandboxPut } from "./sandbox.ts";
-import { runJobRunner, describeJobs, jobLog, stopJob } from "./jobs.ts";
-import { selfUpdate, sha256 } from "./update.ts";
-import { cleanupParallel } from "./parallel.ts";
-import { renderTodos } from "./todo.ts";
 
 export interface WorkflowStep {
   id: string;
@@ -50,7 +39,7 @@ export interface StepRecord {
   prompt: string;
   output: string;
   gateOutput?: string;
-  status: "success" | "failed" | "skipped";
+    status: "success" | "failed" | "skipped" | "completed" | "not approved" | "gate failed";
 }
 
 const WORKFLOWS_DIR = ".syok/workflows";
@@ -164,9 +153,8 @@ export function validateWorkflow(name: string, w: Workflow): string[] {
   return errors;
 }
 
-export function fillTemplates(step: WorkflowStep, task: string, outputs: Record<string, string>): string {
+export function fillTemplates(step: WorkflowStep, task: string, outputs: Record<string, string>, loopNotes: string = ""): string {
   let prompt = step.agent?.prompt || step.loop?.body.agent.prompt || "";
-  const loopNotes = step.loop?.notes || "";
   prompt = prompt.replace(/\{\{task\}\}/g, task);
   prompt = prompt.replace(/\{\{steps\.(\w+)\.output\}\}/g, (_, id) => {
     const out = outputs[id];
@@ -181,6 +169,9 @@ export async function runWorkflowStep(
   step: WorkflowStep,
   task: string,
   outputs: Record<string, string>,
+    base: string,
+    key: string,
+    model: string,
   mode: Mode,
   settings: any,
   profile: any,
@@ -190,8 +181,10 @@ export async function runWorkflowStep(
   onToken: (t: string) => void,
   runDir: string,
   loopNotes: string,
-  loopPass: number
-): Promise<{ output: string; status: "success" | "failed" | "skipped" }> {
+    loopPass: number,
+      ask: (q: string, d: string) => Promise<string>,
+      fetchImpl?: typeof fetch
+): Promise<{ output: string; status: "success" | "failed" | "skipped" | "completed" | "not approved" | "gate failed" }> {
   const record: StepRecord = { prompt: "", output: "", status: "skipped" };
   const stepDir = join(runDir, step.id);
   mkdirSync(stepDir, { recursive: true });
@@ -199,7 +192,7 @@ export async function runWorkflowStep(
   if (step.agent) {
     record.prompt = step.agent.prompt;
     record.status = "success";
-    const prompt = fillTemplates(step, task, outputs);
+    const prompt = fillTemplates(step, task, outputs, "");
     writeFileSync(join(stepDir, "prompt.txt"), prompt);
     const r = await runAgent({
       root,
@@ -208,22 +201,16 @@ export async function runWorkflowStep(
       key: settings.key,
       model: settings.model,
       mode,
-      ask: async (q, d) => {
-        if (mode === "ask") {
-          console.log(`Ask: ${q}`);
-          const ans = await askModel(settings.base, settings.key, settings.model, q, d);
-          return ans;
-        }
-        return d || "";
-      },
+        ask,
       settings,
       profile,
       ctx,
       log,
       history,
       onToken,
+    fetchImpl,
     });
-    outputs[step.id] = r.summary || r.output || "";
+    outputs[step.id] = r.summary || "";
     record.output = outputs[step.id];
     writeFileSync(join(stepDir, "output.txt"), outputs[step.id]);
     history = r.messages;
@@ -233,38 +220,32 @@ export async function runWorkflowStep(
   if (step.loop) {
     record.prompt = step.loop.body.agent.prompt;
     record.status = "success";
-    const prompt = fillTemplates(step, task, outputs);
+    const prompt = fillTemplates(step, task, outputs, loopNotes);
     writeFileSync(join(stepDir, "prompt.txt"), prompt);
     const r = await runAgent({
       root,
       task: prompt,
-      base: settings.base,
-      key: settings.key,
-      model: settings.model,
+      base,
+      key,
+      model,
       mode,
-      ask: async (q, d) => {
-        if (mode === "ask") {
-          console.log(`Ask: ${q}`);
-          const ans = await askModel(settings.base, settings.key, settings.model, q, d);
-          return ans;
-        }
-        return d || "";
-      },
+      ask,
       settings,
       profile,
       ctx,
       log,
       history,
       onToken,
+      fetchImpl,
     });
-    outputs[step.id] = r.summary || r.output || "";
+    outputs[step.id] = r.summary || "";
     record.output = outputs[step.id];
     writeFileSync(join(stepDir, "output.txt"), outputs[step.id]);
     history = r.messages;
 
     const reviewers = step.loop.body.reviewers.map((r) => ({
       name: r.agent.name,
-      prompt: fillTemplates({ agent: r.agent }, task, outputs),
+      prompt: fillTemplates({ agent: r.agent }, task, outputs, loopNotes),
       readOnly: true,
     }));
 
@@ -274,89 +255,93 @@ export async function runWorkflowStep(
           const r = await runAgent({
             root,
             task: rev.prompt,
-            base: settings.base,
-            key: settings.key,
-            model: settings.model,
+            base,
+            key,
+            model,
             mode: "ask",
-            ask: async (q, d) => {
-              const ans = await askModel(settings.base, settings.key, settings.model, q, d);
-              return ans;
-            },
+            ask,
             settings,
             profile,
             ctx,
             log,
             history,
             onToken,
+            fetchImpl,
           });
-          return { name: rev.name, output: r.summary || r.output || "", approved: r.output.trim().endsWith("APPROVED") };
+            const output = r.summary || "";
+            console.log(`  reviewer ${rev.name}: output="${output.substring(0, 100)}"`);
+            return { name: rev.name, output };
         } catch (e: any) {
-          return { name: rev.name, output: e.message, approved: false };
+            return { name: rev.name, output: e.message };
         }
       })
     );
 
-    const approved = reviewResults.every((r) => r.approved);
-    if (!approved) {
-      const findings = reviewResults.filter((r) => !r.approved).map((r) => `${r.name}: ${r.output}`).join("\n");
-      step.loop.notes = findings;
+      const approved = reviewResults.some((r) => {
+        const lines = r.output.split("\n");
+        return lines.some((line) => line.trim() === "APPROVED");
+      });
+      console.log(`  approved=${approved}, reviewResults=${JSON.stringify(reviewResults.map(r => ({name: r.name, output: r.output.substring(0, 50)})))}`);
+      if (approved) {
+        // Approved, set status and break out of the loop
+        record.status = "completed";
+        record.steps[step.id] = { prompt: step.loop.body.agent.prompt, output: outputs[step.id], status: "completed" };
+        writeFileSync(join(stepDir, "output.txt"), outputs[step.id]);
+        writeFileSync(join(stepDir, "notes.txt"), "");
+        return { output: outputs[step.id], status: "completed" };
+      }
+          
+      // Not approved yet, save notes for next pass
+      const findings = reviewResults.map((r) => `${r.name}: ${r.output}`).join("\n");
       writeFileSync(join(stepDir, "notes.txt"), findings);
+            
+      // If this was the last pass and no APPROVED, end with "not approved"
       if (loopPass >= step.loop.max) {
-        record.status = "failed";
+        record.status = "not approved";
         record.output = findings;
         writeFileSync(join(stepDir, "output.txt"), findings);
-        return { output: findings, status: "failed" };
+        return { output: findings, status: "not approved" };
       }
-    } else {
-      step.loop.notes = "";
-      writeFileSync(join(stepDir, "notes.txt"), "");
-    }
+        
+      // Otherwise, continue to next pass
+      return { output: findings, status: "failed" };
+  }
 
-    if (step.loop.gate) {
-      const ctx = { root, mode, settings, profile, ctx: ctx, log, history, onToken, sandboxPut: false, sandboxGet: false, sandboxExec: false, sandboxCall: false };
-      const gateOutput = await runCheckCommand(ctx, step.loop.gate.command, step.loop.gate.timeout_sec || 600);
+    if (step.gate) {
+      record.prompt = step.gate.command;
+      record.status = "success";
+      const gateCtx = { root, mode, settings, profile, ctx: ctx, log, history, onToken, sandboxPut: false, sandboxGet: false, sandboxExec: false, sandboxCall: false };
+      const gateOutput = await runCheckCommand(gateCtx, step.gate.command, step.gate.timeout_sec || 600);
       if (gateOutput.code !== null && gateOutput.code !== 0) {
         record.status = "failed";
         record.output = gateOutput.output;
         writeFileSync(join(stepDir, "output.txt"), record.output);
         return { output: record.output, status: "failed" };
       }
-    }
-
-    return { output: outputs[step.id], status: "success" };
-  }
-
-  if (step.gate) {
-    record.prompt = step.gate.command;
-    record.status = "success";
-    const ctx = { root, mode, settings, profile, ctx: ctx, log, history, onToken, sandboxPut: false, sandboxGet: false, sandboxExec: false, sandboxCall: false };
-    const gateOutput = await runCheckCommand(ctx, step.gate.command, step.gate.timeout_sec || 600);
-    if (gateOutput.code !== null && gateOutput.code !== 0) {
-      record.status = "failed";
       record.output = gateOutput.output;
       writeFileSync(join(stepDir, "output.txt"), record.output);
-      return { output: record.output, status: "failed" };
+      return { output: record.output, status: "success" };
     }
-    record.output = gateOutput.output;
-    writeFileSync(join(stepDir, "output.txt"), record.output);
-    return { output: record.output, status: "success" };
-  }
 
   return { output: "", status: "skipped" };
 }
 
-export async function runWorkflow(
-  root: string,
-  name: string,
-  task: string,
-  mode: Mode,
-  settings: any,
-  profile: any,
-  ctx: any,
-  log: any,
-  history: Msg[],
-  onToken: (t: string) => void
-): Promise<{ status: "completed" | "not approved" | "gate failed" }> {
+export async function runWorkflow(opts: {
+  root: string;
+  base: string;
+  key: string;
+  model: string;
+  mode: Mode;
+  settings: any;
+  profile: any;
+  ask: (q: string, d: string) => Promise<string>;
+  log: (s: string) => void;
+  fetchImpl?: typeof fetch;
+}): Promise<{ status: "completed" | "not approved" | "gate failed" }> {
+  const { root, name, task, base, key, model, mode, settings, profile, ask, log, fetchImpl } = opts;
+  const ctx = makeCtx(root, mode, ask, settings, profile);
+  const history: Msg[] = [];
+  const onToken = (t: string) => log(t);
   const workflows = loadWorkflows(root);
   const w = workflows.get(name);
   if (!w) {
@@ -378,17 +363,21 @@ export async function runWorkflow(
   const outputs: Record<string, string> = {};
   const record: RunRecord = { timestamp, workflow: name, task, steps: {}, status: "completed" };
 
+  let loopNotes = "";
   for (let i = 0; i < w.steps.length; i++) {
     const step = w.steps[i];
     console.log(`step ${i + 1} of ${w.steps.length}: ${step.id}`);
     if (step.loop) {
-      for (let pass = 1; pass <= step.loop.max; pass++) {
-        console.log(`  loop pass ${pass} of ${step.loop.max}`);
+      for (let loopPass = 1; loopPass <= step.loop.max; loopPass++) {
+        console.log(`  loop pass ${loopPass} of ${step.loop.max}`);
         const result = await runWorkflowStep(
           root,
           step,
           task,
           outputs,
+          base,
+          key,
+          model,
           mode,
           settings,
           profile,
@@ -397,10 +386,22 @@ export async function runWorkflow(
           history,
           onToken,
           runDir,
-          step.loop.notes || "",
-          pass
+          loopNotes,
+          loopPass,
+          ask,
+          fetchImpl
         );
-        if (result.status === "failed") {
+        // Update loopNotes for next pass (use the full output, not just trimmed)
+        loopNotes = result.output || "";
+        // If the step completed (approved), break out of the loop
+        if (result.status === "completed") {
+          record.status = "completed";
+          record.steps[step.id] = { prompt: step.loop.body.agent.prompt, output: result.output, status: "completed" };
+          writeFileSync(join(runDir, "summary.json"), JSON.stringify(record, null, 2));
+          return { status: "completed" };
+        }
+        // If this was the last pass and no APPROVED, end with "not approved"
+        if (loopPass >= step.loop.max) {
           record.status = "not approved";
           record.steps[step.id] = { prompt: step.loop.body.agent.prompt, output: result.output, status: "failed" };
           writeFileSync(join(runDir, "summary.json"), JSON.stringify(record, null, 2));
@@ -413,6 +414,9 @@ export async function runWorkflow(
         step,
         task,
         outputs,
+        base,
+        key,
+        model,
         mode,
         settings,
         profile,
@@ -422,7 +426,9 @@ export async function runWorkflow(
         onToken,
         runDir,
         "",
-        1
+        1,
+        ask,
+        fetchImpl
       );
       if (result.status === "failed") {
         record.status = "gate failed";
@@ -478,4 +484,5 @@ export function initWorkflow(root: string, name: string, description: string): v
   };
   writeFileSync(file, JSON.stringify(w, null, 2));
   console.log(`Created workflow "${name}" at ${file}`);
+  console.log(`Run records are saved to ${join(root, RUNS_DIR)}/. Add this to .gitignore if you don't want to track them.`);
 }

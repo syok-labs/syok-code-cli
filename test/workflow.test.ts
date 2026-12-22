@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { tmpDir, tmpProject, fakeAI, call } from "./helpers.ts";
-import { loadWorkflows, validateWorkflow, outlineWorkflow, fillTemplates, initWorkflow } from "../src/workflow.ts";
+import { loadWorkflows, validateWorkflow, outlineWorkflow, fillTemplates, initWorkflow, runWorkflow } from "../src/workflow.ts";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -350,6 +350,320 @@ describe("workflow", () => {
       initWorkflow(root, "feature-pipeline", "a feature pipeline");
       const w = JSON.parse(readFileSync(file, "utf8"));
       expect(w.name).toBe("old");
+    });
+  });
+
+  describe("runWorkflow (with fake fetchImpl)", () => {
+    let root: string;
+    let fakeFetch: any;
+    let fakeAI: any;
+
+    beforeEach(() => {
+      root = tmpDir();
+      fakeFetch = async (url: string, init?: RequestInit) => {
+        if (url.includes("/v1/chat/completions")) {
+          const body = JSON.parse(init?.body as string);
+          const messages = body.messages;
+          const lastMsg = messages[messages.length - 1];
+          const content = lastMsg.content;
+          if (content.includes("APPROVED")) {
+            return new Response(JSON.stringify({ choices: [{ message: { content: "APPROVED" } }] }), { status: 200 });
+          } else {
+            return new Response(JSON.stringify({ choices: [{ message: { content: "Not approved yet." } }] }), { status: 200 });
+          }
+        }
+        return new Response("Not found", { status: 404 });
+      };
+      fakeAI = {
+        runAgent: async (opts: any) => {
+          const prompt = opts.task;
+          if (prompt.includes("APPROVED")) {
+            return { summary: "APPROVED", messages: [], touched: [], stopped: "finished", steps: 0, tokens: 0, usage: { input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0 }, ranTests: false, commands: 0, declined: 0, routes: [], check: undefined };
+          } else {
+            return { summary: "Not approved yet.", messages: [], touched: [], stopped: "finished", steps: 0, tokens: 0, usage: { input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0 }, ranTests: false, commands: 0, declined: 0, routes: [], check: undefined };
+          }
+        },
+      };
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it("runs a one step workflow", async () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          { id: "step1", agent: { name: "worker", prompt: "Do {{task}}" } },
+        ],
+      };
+      writeFileSync(join(dir, "test.json"), JSON.stringify(w));
+      const result = await runWorkflow({
+        root,
+        name: "test",
+        task: "my task",
+        base: "https://example.com",
+        key: "test-key",
+        model: "test-model",
+        mode: "ask",
+        settings: {},
+        profile: {},
+        ask: async (q, d) => d || "",
+        log: (s) => {},
+        fetchImpl: fakeFetch,
+      });
+      expect(result.status).toBe("completed");
+    });
+
+    it("fills templates {{task}} and {{steps.<id>.output}}", async () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          { id: "plan", agent: { name: "worker", prompt: "Plan: {{task}}" } },
+          { id: "build", agent: { name: "worker", prompt: "Build: {{steps.plan.output}}" } },
+        ],
+      };
+      writeFileSync(join(dir, "test.json"), JSON.stringify(w));
+      const result = await runWorkflow({
+        root,
+        name: "test",
+        task: "my task",
+        base: "https://example.com",
+        key: "test-key",
+        model: "test-model",
+        mode: "ask",
+        settings: {},
+        profile: {},
+        ask: async (q, d) => d || "",
+        log: (s) => {},
+        fetchImpl: fakeFetch,
+      });
+      expect(result.status).toBe("completed");
+    });
+
+    it("a loop that gets APPROVED on pass 2 stops", async () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      let passCount = 0;
+      fakeFetch = async (url: string, init?: RequestInit) => {
+        if (url.includes("/v1/chat/completions")) {
+          const body = JSON.parse(init?.body as string);
+          const messages = body.messages;
+          const lastMsg = messages[messages.length - 1];
+          const content = lastMsg.content;
+          passCount++;
+          if (passCount === 1) {
+            return new Response(JSON.stringify({ choices: [{ message: { content: "Not approved yet.\n" } }] }), { status: 200 });
+          } else {
+            return new Response(JSON.stringify({ choices: [{ message: { content: "APPROVED\n" } }] }), { status: 200 });
+          }
+        }
+        return new Response("Not found", { status: 404 });
+      };
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          {
+            id: "build",
+            loop: {
+              max: 3,
+              body: { agent: { name: "worker", prompt: "Build {{loop.notes}}" }, reviewers: [{ agent: { name: "reviewer", prompt: "Review" } }] },
+            },
+          },
+        ],
+      };
+      writeFileSync(join(dir, "test.json"), JSON.stringify(w));
+      const result = await runWorkflow({
+        root,
+        name: "test",
+        task: "my task",
+        base: "https://example.com",
+        key: "test-key",
+        model: "test-model",
+        mode: "ask",
+        settings: {},
+        profile: {},
+        ask: async (q, d) => d || "",
+        log: (s) => {},
+        fetchImpl: fakeFetch,
+      });
+      expect(result.status).toBe("completed");
+      expect(passCount).toBe(2);
+    });
+
+    it("a loop that never gets approved ends not approved", async () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      fakeFetch = async (url: string, init?: RequestInit) => {
+        if (url.includes("/v1/chat/completions")) {
+          return new Response(JSON.stringify({ choices: [{ message: { content: "Not approved yet." } }] }), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      };
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          {
+            id: "build",
+            loop: {
+              max: 2,
+              body: { agent: { name: "worker", prompt: "Build" }, reviewers: [{ agent: { name: "reviewer", prompt: "Review" } }] },
+            },
+          },
+        ],
+      };
+      writeFileSync(join(dir, "test.json"), JSON.stringify(w));
+      const result = await runWorkflow({
+        root,
+        name: "test",
+        task: "my task",
+        base: "https://example.com",
+        key: "test-key",
+        model: "test-model",
+        mode: "ask",
+        settings: {},
+        profile: {},
+        ask: async (q, d) => d || "",
+        log: (s) => {},
+        fetchImpl: fakeFetch,
+      });
+      expect(result.status).toBe("not approved");
+    });
+
+    it("a failing gate ends gate failed", async () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          { id: "check", gate: { command: "exit 1" } },
+        ],
+      };
+      writeFileSync(join(dir, "test.json"), JSON.stringify(w));
+      const result = await runWorkflow({
+        root,
+        name: "test",
+        task: "my task",
+        base: "https://example.com",
+        key: "test-key",
+        model: "test-model",
+        mode: "ask",
+        settings: {},
+        profile: {},
+        ask: async (q, d) => d || "",
+        log: (s) => {},
+        fetchImpl: fakeFetch,
+      });
+      expect(result.status).toBe("gate failed");
+    });
+
+    it("validate catches a missing prompt", async () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          { id: "step1", agent: { name: "worker" } },
+        ],
+      };
+      writeFileSync(join(dir, "test.json"), JSON.stringify(w));
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step step1 agent has no prompt");
+    });
+
+    it("validate catches a duplicate id", async () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          { id: "same", agent: { name: "worker", prompt: "do" } },
+          { id: "same", agent: { name: "worker", prompt: "do" } },
+        ],
+      };
+      writeFileSync(join(dir, "test.json"), JSON.stringify(w));
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("duplicate step id: same");
+    });
+
+    it("validate catches loop max 6", async () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          {
+            id: "build",
+            loop: {
+              max: 6,
+              body: { agent: { name: "worker", prompt: "build" }, reviewers: [{ agent: { name: "reviewer", prompt: "review" } }] },
+            },
+          },
+        ],
+      };
+      writeFileSync(join(dir, "test.json"), JSON.stringify(w));
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step build loop max must be between 1 and 5");
+    });
+
+    it("validate catches 5 reviewers", async () => {
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const w = {
+        name: "test",
+        description: "a test workflow",
+        steps: [
+          {
+            id: "build",
+            loop: {
+              max: 2,
+              body: { agent: { name: "worker", prompt: "build" }, reviewers: [{ agent: { name: "reviewer", prompt: "review" } }, { agent: { name: "reviewer", prompt: "review" } }, { agent: { name: "reviewer", prompt: "review" } }, { agent: { name: "reviewer", prompt: "review" } }, { agent: { name: "reviewer", prompt: "review" } }] },
+            },
+          },
+        ],
+      };
+      writeFileSync(join(dir, "test.json"), JSON.stringify(w));
+      const errors = validateWorkflow("test", w);
+      expect(errors).toContain("step build loop has more than 4 reviewers (max 4)");
+    });
+
+    it("project file beats home file", async () => {
+      const home = tmpDir();
+      const homeDir = join(home, ".syok/workflows");
+      mkdirSync(homeDir, { recursive: true });
+      const homeW = {
+        name: "same",
+        description: "home",
+        steps: [
+          { id: "step1", agent: { name: "worker", prompt: "home" } },
+        ],
+      };
+      writeFileSync(join(homeDir, "same.json"), JSON.stringify(homeW));
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const projectW = {
+        name: "same",
+        description: "project",
+        steps: [
+          { id: "step1", agent: { name: "worker", prompt: "project" } },
+        ],
+      };
+      writeFileSync(join(dir, "same.json"), JSON.stringify(projectW));
+      const map = loadWorkflows(root, home);
+      expect(map.get("same")?.description).toBe("project");
+      rmSync(home, { recursive: true, force: true });
     });
   });
 });
