@@ -3,9 +3,35 @@
 // The workflow only holds the cron timetable and the name; it never holds the prompt text.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { parse as yamlParse, stringify as yamlStringify } from "yaml";
 import { SECRET_LIKE } from "./perm.ts";
 import { WORKFLOW_PATH } from "./action.ts";
+
+// Shortcut parsing: --hourly, --daily HH:MM, --weekly mon HH:MM.
+export function parseShortcut(shortcut: string): string[] {
+  const s = shortcut.trim().toLowerCase();
+  if (s === "--hourly") return ["0", "*", "*", "*", "*"];
+  if (s.startsWith("--daily ")) {
+    const time = s.slice(8).trim();
+    if (!/^\d{2}:\d{2}$/.test(time)) throw new Error(`--daily must be followed by HH:MM (with leading zeros), got "${time}".`);
+    const [hour, minute] = time.split(":").map(Number);
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) throw new Error(`--daily time must be HH:MM with 0-23 hours and 0-59 minutes, got "${time}".`);
+    return [String(minute), String(hour), "*", "*", "*"];
+  }
+  if (s.startsWith("--weekly ")) {
+    const rest = s.slice(9).trim();
+    const parts = rest.split(/\s+/);
+    if (parts.length !== 2) throw new Error(`--weekly must be followed by "day HH:MM", got "${rest}".`);
+    const day = parts[0].toLowerCase();
+    const time = parts[1];
+    const dayOfWeek = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(day);
+    if (dayOfWeek === -1) throw new Error(`--weekly day must be one of sun, mon, tue, wed, thu, fri, sat, got "${day}".`);
+    if (!/^\d{2}:\d{2}$/.test(time)) throw new Error(`--weekly time must be HH:MM (with leading zeros), got "${time}".`);
+    const [hour, minute] = time.split(":").map(Number);
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) throw new Error(`--weekly time must be HH:MM with 0-23 hours and 0-59 minutes, got "${time}".`);
+    return [String(minute), String(hour), "*", "*", String(dayOfWeek)];
+  }
+  throw new Error(`Unknown shortcut "${shortcut}". Use --hourly, --daily HH:MM, or --weekly day HH:MM.`);
+}
 
 export interface Schedule {
   name: string;
@@ -17,67 +43,63 @@ const SCHEDULES_DIR = ".syok/schedules";
 const SCHEDULE_FILE = (name: string) => join(SCHEDULES_DIR, name + ".md");
 const WORKFLOW_FILE = (name: string) => join(".github/workflows", "syok-schedule-" + name + ".yml");
 
-// Cron validation: 5 fields, minute must be a single number (0-59), hour may be *, */n, a list or a number.
-// Refuse anything more often than once an hour.
+// Cron validation: 5 fields, minute must be a single number (0-59), hour may be *, */n (n 1-23), a comma list of 0-23, or a single number.
+// Day of month, month, day of week accept *, numbers, lists and */n within range (day of week 0-7).
+// Refuse anything that would run more than once an hour.
 export function validateCron(cron: string): { ok: boolean; message: string } {
   const parts = cron.trim().split(/\s+/);
   if (parts.length !== 5) return { ok: false, message: `Cron must have 5 fields, got ${parts.length}.` };
   const [minute, hour, dayOfMonth, month, dayOfWeek] = parts;
-  // Minute must be a single number (0-59), not *, */n, or a list.
+  // Minute must be a single number (0-59).
   if (!/^\d{1,2}$/.test(minute)) return { ok: false, message: `Minute field must be a single number (0-59), got "${minute}".` };
-  if (Number(minute) > 59) return { ok: false, message: `Minute field must be between 0 and 59, got ${minute}.` };
-  // Hour may be *, */n, a list, or a number.
-  if (!/^[*]?$|^[*]?\d+$|^[*]?\d+\/\d+$|^[*]?\d+(,\s*\d+)+$/.test(hour)) return { ok: false, message: `Hour field must be *, */n, a list, or a number, got "${hour}".` };
-  // Allow */n in hour field.
-  if (/^\*\/\d+$/.test(hour)) return { ok: true, message: "" };
-  // Check hour range (only if it's a number).
+  const minuteNum = parseInt(minute, 10);
+  if (minuteNum > 59) return { ok: false, message: `Minute field must be between 0 and 59, got ${minute}.` };
+  // Hour may be *, */n (n 1-23), a comma list of 0-23, or a single number.
+  if (!/^[*]$|^[*]\/\d+$|^\d+$|^\d+(,\s*\d+)+$/.test(hour)) return { ok: false, message: `Hour field must be *, */n (n 1-23), a list of 0-23, or a number, got "${hour}".` };
   if (/^\d+$/.test(hour)) {
     const hourNum = parseInt(hour, 10);
     if (hourNum > 23) return { ok: false, message: `Hour field must be between 0 and 23, got ${hourNum}.` };
   }
-  // Check hour range for lists (e.g., "0,25").
   if (/^\d+(,\s*\d+)+$/.test(hour)) {
     const parts = hour.split(",").map((h) => parseInt(h.trim(), 10));
     if (parts.some((h) => h > 23)) return { ok: false, message: `Hour field must be between 0 and 23, got ${hour}.` };
   }
-  // Day of month may be *, */n, a list, or a number.
-  if (!/^[*]?$|^[*]?\d+$|^[*]?\d+\/\d+$|^[*]?\d+(,\s*\d+)+$/.test(dayOfMonth)) return { ok: false, message: `Day of month field must be *, */n, a list, or a number, got "${dayOfMonth}".` };
-  // Check day of month range (only if it's a number).
+  // Day of month may be *, */n (n 1-31), a list of 1-31, or a number.
+  if (!/^[*]$|^[*]\/\d+$|^\d+$|^\d+(,\s*\d+)+$/.test(dayOfMonth)) return { ok: false, message: `Day of month field must be *, */n (n 1-31), a list of 1-31, or a number, got "${dayOfMonth}".` };
   if (/^\d+$/.test(dayOfMonth)) {
     const domNum = parseInt(dayOfMonth, 10);
     if (domNum > 31) return { ok: false, message: `Day of month field must be between 1 and 31, got ${domNum}.` };
   }
-  // Check day of month range for lists (e.g., "1,32").
   if (/^\d+(,\s*\d+)+$/.test(dayOfMonth)) {
     const parts = dayOfMonth.split(",").map((d) => parseInt(d.trim(), 10));
     if (parts.some((d) => d > 31)) return { ok: false, message: `Day of month field must be between 1 and 31, got ${dayOfMonth}.` };
   }
-  // Month may be *, */n, a list, or a number.
-  if (!/^[*]?$|^[*]?\d+$|^[*]?\d+\/\d+$|^[*]?\d+(,\s*\d+)+$/.test(month)) return { ok: false, message: `Month field must be *, */n, a list, or a number, got "${month}".` };
-  // Check month range (only if it's a number).
+  // Month may be *, */n (n 1-12), a list of 1-12, or a number.
+  if (!/^[*]$|^[*]\/\d+$|^\d+$|^\d+(,\s*\d+)+$/.test(month)) return { ok: false, message: `Month field must be *, */n (n 1-12), a list of 1-12, or a number, got "${month}".` };
   if (/^\d+$/.test(month)) {
     const monthNum = parseInt(month, 10);
     if (monthNum > 12) return { ok: false, message: `Month field must be between 1 and 12, got ${monthNum}.` };
   }
-  // Check month range for lists (e.g., "1,13").
   if (/^\d+(,\s*\d+)+$/.test(month)) {
     const parts = month.split(",").map((m) => parseInt(m.trim(), 10));
     if (parts.some((m) => m > 12)) return { ok: false, message: `Month field must be between 1 and 12, got ${month}.` };
   }
-  // Day of week may be *, */n, a list, or a number.
-  if (!/^[*]?$|^[*]?\d+$|^[*]?\d+\/\d+$|^[*]?\d+(,\s*\d+)+$/.test(dayOfWeek)) return { ok: false, message: `Day of week field must be *, */n, a list, or a number, got "${dayOfWeek}".` };
-  // Check day of week range (only if it's a number).
+  // Day of week may be *, */n (n 0-7), a list of 0-7, or a number.
+  if (!/^[*]$|^[*]\/\d+$|^\d+$|^\d+(,\s*\d+)+$/.test(dayOfWeek)) return { ok: false, message: `Day of week field must be *, */n (n 0-7), a list of 0-7, or a number, got "${dayOfWeek}".` };
   if (/^\d+$/.test(dayOfWeek)) {
     const dowNum = parseInt(dayOfWeek, 10);
     if (dowNum > 7) return { ok: false, message: `Day of week field must be between 0 and 7, got ${dowNum}.` };
   }
-  // Check day of week range for lists (e.g., "0,8").
   if (/^\d+(,\s*\d+)+$/.test(dayOfWeek)) {
     const parts = dayOfWeek.split(",").map((d) => parseInt(d.trim(), 10));
     if (parts.some((d) => d > 7)) return { ok: false, message: `Day of week field must be between 0 and 7, got ${dayOfWeek}.` };
   }
-  // Refuse anything more often than once an hour (minute must be a single number, not 0 or */1).
-  if (minute === "0" && hour === "*") return { ok: false, message: "Cron cannot run more often than once an hour (minute must be a single number, not 0 or */1)." };
+  // Refuse anything that would run more than once an hour.
+  // Hourly cron "0 * * * *" is allowed (once per hour).
+  if (hour === "*") {
+    if (minuteNum === 0) return { ok: true, message: "" };
+    return { ok: false, message: `Hourly cron must have minute 0, got ${minute}.` };
+  }
   return { ok: true, message: "" };
 }
 
@@ -111,57 +133,58 @@ export function parseShortcut(shortcut: string): string[] {
 // Generate the next 3 run times in UTC from a cron expression.
 export function nextRunTimes(cron: string): string[] {
   const parts = cron.trim().split(/\s+/);
-  const [minute, hour, dayOfMonth, month, dayOfWeek] = parts;
+  const [minuteStr, hourStr, dayOfMonthStr, monthStr, dayOfWeekStr] = parts;
+  const minute = parseField(minuteStr, 0, 59);
+  const hour = parseField(hourStr, 0, 23);
+  const dayOfMonth = parseField(dayOfMonthStr, 1, 31);
+  const month = parseField(monthStr, 1, 12);
+  const dayOfWeek = parseField(dayOfWeekStr, 0, 7);
   const now = new Date();
   const times: string[] = [];
-  for (let i = 0; i < 3; i++) {
-    let d = new Date(now);
-    d.setMinutes(minute === "*" ? now.getMinutes() : +minute);
-    d.setHours(hour === "*" ? now.getHours() : +hour);
-    d.setSeconds(0);
-    d.setMilliseconds(0);
-    // Adjust for day of month.
-    if (dayOfMonth !== "*") {
-      const dom = +dayOfMonth;
-      if (d.getDate() !== dom) {
-        d.setDate(dom);
-        if (d.getDate() !== dom) d.setDate(1); // Invalid day, reset to 1.
-      }
+  const maxDays = 400;
+  const maxMinutes = maxDays * 24 * 60;
+  let minutesAhead = 0;
+  while (times.length < 3 && minutesAhead < maxMinutes) {
+    const d = new Date(now.getTime() + minutesAhead * 60 * 1000);
+    const dMin = d.getUTCMinutes();
+    const dHour = d.getUTCHours();
+    const dDom = d.getUTCDate();
+    const dMonth = d.getUTCMonth() + 1;
+    const dDow = d.getUTCDay();
+    if (minute.includes(dMin) && hour.includes(dHour) && dayOfMonth.includes(dDom) && month.includes(dMonth) && dayOfWeek.includes(dDow)) {
+      times.push(d.toISOString().replace("T", " ").slice(0, 19) + " UTC");
     }
-    // Adjust for day of week.
-    if (dayOfWeek !== "*") {
-      const dow = +dayOfWeek;
-      const currentDow = d.getDay();
-      const diff = dow - currentDow;
-      d.setDate(d.getDate() + (diff >= 0 ? diff : 7 + diff));
-    }
-    // Adjust for month.
-    if (month !== "*") {
-      const m = +month;
-      if (d.getMonth() + 1 !== m) {
-        d.setMonth(m - 1);
-        if (d.getMonth() + 1 !== m) d.setMonth(0); // Invalid month, reset to January.
-      }
-    }
-    // If the time is in the past, move to the next occurrence.
-    if (d <= now) {
-      d.setDate(d.getDate() + 7); // Move to next week.
-    }
-    // If the date is invalid (e.g., February 30), skip to the next week.
-    if (isNaN(d.getTime())) {
-      d.setDate(d.getDate() + 7);
-    }
-    // If the date is still invalid, skip to the next week again.
-    if (isNaN(d.getTime())) {
-      d.setDate(d.getDate() + 7);
-    }
-    // If the date is still invalid, skip to the next week again.
-    if (isNaN(d.getTime())) {
-      d.setDate(d.getDate() + 7);
-    }
-    times.push(d.toISOString().replace("T", " ").slice(0, 19) + " UTC");
+    minutesAhead++;
   }
   return times;
+}
+
+// Parse a cron field into an array of allowed values.
+function parseField(field: string, min: number, max: number): number[] {
+  if (field === "*") {
+    const arr: number[] = [];
+    for (let i = min; i <= max; i++) arr.push(i);
+    return arr;
+  }
+  if (field.startsWith("*")) {
+    const step = parseInt(field.slice(2), 10);
+    if (isNaN(step) || step < 1) throw new Error(`Invalid step in field "${field}"`);
+    const arr: number[] = [];
+    for (let i = min; i <= max; i += step) arr.push(i);
+    return arr;
+  }
+  if (field.includes(",")) {
+    const arr: number[] = [];
+    for (const part of field.split(",")) {
+      const num = parseInt(part.trim(), 10);
+      if (isNaN(num) || num < min || num > max) throw new Error(`Invalid value in field "${field}"`);
+      arr.push(num);
+    }
+    return arr;
+  }
+  const num = parseInt(field, 10);
+  if (isNaN(num) || num < min || num > max) throw new Error(`Invalid value in field "${field}"`);
+  return [num];
 }
 
 // Validate schedule name: lowercase letters, digits, dashes, at most 40 characters.
@@ -268,8 +291,8 @@ export function listSchedules(): { ok: boolean; message: string } {
   const lines = schedules.map((s) => {
     const cronStr = s.cron.join(" ");
     const nextTimes = nextRunTimes(cronStr);
-    const firstLine = s.prompt.split("\n")[0].slice(0, 60).replace(/\s+/g, " ");
-    const displayLine = firstLine.trim() || "(no prompt text)";
+    const first60 = s.prompt.slice(0, 60).replace(/\s+/g, " ");
+    const displayLine = first60.trim() || "(no prompt text)";
     return `  ${s.name} - ${cronStr} - ${displayLine}... (next: ${nextTimes[0]})`;
   });
   return { ok: true, message: "Schedules:\n" + lines.join("\n") };
@@ -323,14 +346,13 @@ export function runSchedule(name: string): { ok: boolean; message: string } {
   if (!nameOk.ok) return { ok: false, message: nameOk.message };
   const workflowFile = WORKFLOW_FILE(name);
   if (!existsSync(workflowFile)) return { ok: false, message: `Schedule "${name}" workflow file does not exist yet. Run "syok schedule add ${name}" first.` };
-  // Check if gh is available.
-  const gh = require("node:child_process").execSync("gh --version", { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
-  if (!gh) return { ok: false, message: "GitHub CLI (gh) is not installed. Install it from https://cli.github.com and sign in with: gh auth login." };
-  // Run the workflow.
-  try {
-    const output = require("node:child_process").execSync(`gh workflow run "${workflowFile}"`, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
-    return { ok: true, message: `Started schedule "${name}".\n${output}` };
-  } catch (e: any) {
-    return { ok: false, message: `Failed to run schedule "${name}": ${e.message}` };
-  }
+  return {
+    ok: true,
+    message: [
+      `To run schedule "${name}" by hand, use GitHub CLI:`,
+      `  gh workflow run "${workflowFile}"`,
+      "",
+      "Or in a browser: go to Actions > Workflows > syok-schedule-" + name + " > Run workflow."
+    ].join("\n")
+  };
 }

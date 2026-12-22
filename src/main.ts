@@ -26,6 +26,7 @@ import { runJobRunner, describeJobs, jobLog, stopJob } from "./jobs.ts";
 import { selfUpdate, sha256 } from "./update.ts";
 import { cleanupParallel } from "./parallel.ts";
 import { renderTodos } from "./todo.ts";
+import { addSchedule, listSchedules, removeSchedule, runSchedule, validateScheduleName } from "./schedule.ts";
 
 // A failure that reaches the top (a refused AI call, a dropped connection) ends in one plain line and exit code 1: never a page of
 // minified source, a stack trace or Bun's crash notes (seen live on a Syok Bot computer, 4 Dec 2026). SYOK_DEBUG=1 keeps the stack.
@@ -689,6 +690,43 @@ for (;;) {
   if (sm && !found) { console.log(`No skill named "${skName}". Your skills:\n` + listSkills()); continue; }
   if (found) {
     try { const r = await runSkill(found, skRest, history); history = r.messages; lastSummary = r.summary || lastSummary; persist(); console.log("\n" + r.summary + "\n" + skillReport(found, r)); } catch (e: any) { console.log("Error: " + e.message); }
+    continue;
+  }
+  const sc = /^\/schedule(?=\s|$)\s*(.*)$/.exec(line);
+  if (sc) {
+    const sToks = words(sc[1]);
+    if (sToks.length === 0) { console.log("Usage: syok schedule add|list|remove|run <name> [--force]"); continue; }
+    const sub = sToks[0];
+    if (sub === "add") {
+      if (sToks.length < 3) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
+      const name = sToks[1];
+      const prompt = sToks.slice(2).join(" ");
+      const cron = parseShortcut(prompt);
+      const r = addSchedule(name, prompt, cron);
+      console.log(r.message);
+      continue;
+    }
+    if (sub === "list") {
+      const r = listSchedules();
+      console.log(r.message);
+      continue;
+    }
+    if (sub === "remove") {
+      if (sToks.length < 2) { console.log("Usage: syok schedule remove <name> [--yes]"); continue; }
+      const name = sToks[1];
+      const yes = sToks.includes("--yes");
+      const r = removeSchedule(name, yes);
+      console.log(r.message);
+      continue;
+    }
+    if (sub === "run") {
+      if (sToks.length < 2) { console.log("Usage: syok schedule run <name>"); continue; }
+      const name = sToks[1];
+      const r = runSchedule(name);
+      console.log(r.message);
+      continue;
+    }
+    console.log("Usage: syok schedule add|list|remove|run <name> [--force]");
     continue;
   }
   await turn(line);

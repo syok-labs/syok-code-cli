@@ -22,8 +22,8 @@ test("cron validation: good cron", () => {
   expect(validateCron("0 0,6,12,18 * * *")).toEqual({ ok: true, message: "" });
 });
 
-test("cron validation: too frequent (hourly)", () => {
-  expect(validateCron("0 * * * *")).toEqual({ ok: false, message: expect.stringContaining("more often than once an hour") });
+test("cron validation: hourly cron is allowed", () => {
+  expect(validateCron("0 * * * *")).toEqual({ ok: true, message: "" });
 });
 
 test("cron validation: wrong field count", () => {
@@ -41,6 +41,14 @@ test("cron validation: hour not valid", () => {
   expect(validateCron("0 25 * * 1")).toEqual({ ok: false, message: expect.stringContaining("between 0 and 23") });
 });
 
+test("cron validation: hour list is valid", () => {
+  expect(validateCron("0 0,6,12,18 * * *")).toEqual({ ok: true, message: "" });
+});
+
+test("cron validation: minute 60 is invalid", () => {
+  expect(validateCron("60 9 * * 1")).toEqual({ ok: false, message: expect.stringContaining("between 0 and 59") });
+});
+
 test("cron validation: more than 5 entries", () => {
   expect(validateCron("0 9 * * 1 2")).toEqual({ ok: false, message: expect.stringContaining("5 fields") });
 });
@@ -51,6 +59,7 @@ test("shortcuts: --hourly", () => {
 
 test("shortcuts: --daily HH:MM", () => {
   expect(parseShortcut("--daily 09:00")).toEqual(["0", "9", "*", "*", "*"]);
+  expect(parseShortcut("--daily 09:30")).toEqual(["30", "9", "*", "*", "*"]);
   expect(parseShortcut("--daily 23:59")).toEqual(["59", "23", "*", "*", "*"]);
   expect(() => parseShortcut("--daily 25:00")).toThrow();
   expect(() => parseShortcut("--daily 9:00")).toThrow();
@@ -76,6 +85,25 @@ test("workflow YAML has no issue_comment/issues triggers", () => {
   expect(yaml).not.toContain("issues:");
   expect(yaml).toContain("schedule:");
   expect(yaml).toContain("workflow_dispatch:");
+});
+
+test("workflow YAML contains cron and workflow_dispatch", () => {
+  const yaml = workflowYaml("test-schedule", ["0 9 * * 1"]);
+  expect(yaml).toContain('cron: "0 9 * * 1"');
+  expect(yaml).toContain("workflow_dispatch:");
+});
+
+test("workflow YAML has no prompt text or shell commands", () => {
+  const yaml = workflowYaml("test-schedule", ["0 9 * * 1"]);
+  expect(yaml).not.toContain("prompt");
+  expect(yaml).not.toContain("fix the bug");
+  expect(yaml).not.toContain("$(");
+});
+
+test("workflow YAML rejects prompt with quotes and $(...)", () => {
+  const yaml = workflowYaml("test-schedule", ["0 9 * * 1"]);
+  expect(yaml).not.toContain('"Hello $(whoami)"');
+  expect(yaml).not.toContain("'Hello $(whoami)'");
 });
 
 test("schedule name validation: good names", () => {
@@ -268,7 +296,13 @@ test("nextRunTimes: hourly cron", () => {
   expect(times[2]).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/);
 });
 
-test("runSchedule: missing gh", () => {
+test("nextRunTimes: fixed date", () => {
+  const times = nextRunTimes("0 9 28 12 1");
+  expect(times).toHaveLength(1);
+  expect(times[0]).toMatch(/\d{4}-12-28 09:00:\d{2} UTC/);
+});
+
+test("runSchedule: prints instructions", () => {
   cleanup();
   const testDir = tmpDir("test");
   mkdirSync(join(testDir, ".github/workflows"), { recursive: true });
@@ -277,8 +311,8 @@ test("runSchedule: missing gh", () => {
   try {
     writeFileSync(workflowFile("test-schedule"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
     const r = runSchedule("test-schedule");
-    expect(r.ok).toBe(false);
-    expect(r.message).toContain("gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable");
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain("gh workflow run");
   } finally {
     process.chdir(oldCwd);
   }
@@ -289,4 +323,68 @@ test("runSchedule: workflow file not exists", () => {
   const r = runSchedule("nonexistent");
   expect(r.ok).toBe(false);
   expect(r.message).toContain("does not exist yet");
+});
+
+test("schedule add: CLI command", () => {
+  cleanup();
+  const oldCwd = process.cwd();
+  process.chdir(tmpdir());
+  try {
+    const r = addSchedule("cli-test", "test prompt", ["0 9 * * 1"]);
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain("Added schedule \"cli-test\"");
+  } finally {
+    process.chdir(oldCwd);
+  }
+});
+
+test("schedule list: CLI command", () => {
+  cleanup();
+  const oldCwd = process.cwd();
+  process.chdir(tmpdir());
+  try {
+    mkdirSync(join(".syok/schedules"), { recursive: true });
+    writeFileSync(join(".syok/schedules", "cli-test.md"), "test prompt");
+    mkdirSync(join(".github/workflows"), { recursive: true });
+    writeFileSync(join(".github/workflows", "syok-schedule-cli-test.yml"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
+    const r = listSchedules();
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain("cli-test");
+    expect(r.message).toContain("0 9 * * 1");
+  } finally {
+    process.chdir(oldCwd);
+  }
+});
+
+test("schedule remove: CLI command", () => {
+  cleanup();
+  const oldCwd = process.cwd();
+  process.chdir(tmpdir());
+  try {
+    mkdirSync(join(".syok/schedules"), { recursive: true });
+    writeFileSync(join(".syok/schedules", "cli-test.md"), "test prompt");
+    mkdirSync(join(".github/workflows"), { recursive: true });
+    writeFileSync(join(".github/workflows", "syok-schedule-cli-test.yml"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
+    const r = removeSchedule("cli-test", true);
+    expect(r.ok).toBe(true);
+    expect(existsSync(join(".syok/schedules", "cli-test.md"))).toBe(false);
+    expect(existsSync(join(".github/workflows", "syok-schedule-cli-test.yml"))).toBe(false);
+  } finally {
+    process.chdir(oldCwd);
+  }
+});
+
+test("schedule run: CLI command", () => {
+  cleanup();
+  const oldCwd = process.cwd();
+  process.chdir(tmpdir());
+  try {
+    mkdirSync(join(".github/workflows"), { recursive: true });
+    writeFileSync(join(".github/workflows", "syok-schedule-cli-test.yml"), "name: test\non:\n  schedule:\n    - cron: \"0 9 * * 1\"\njobs:\n  syok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi");
+    const r = runSchedule("cli-test");
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain("gh workflow run");
+  } finally {
+    process.chdir(oldCwd);
+  }
 });
