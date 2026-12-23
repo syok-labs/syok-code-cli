@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Syok Code: Session</title>
+<meta name="description" content="AI coding workspace on your own AI provider keys: three-member council vote, file-reference check, security ship gate, repository health score, pull requests with CI and one-click revert, MCP server for Codex, Claude Code and Cursor." />
+<link rel="canonical" href="https://syok-ai.com/syok-code/app" />
+<meta name="robots" content="index,follow" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Syok AI" />
+<meta property="og:title" content="Syok Code: Session" />
+<meta property="og:description" content="AI coding workspace on your own AI provider keys: three-member council vote, file-reference check, security ship gate, repository health score, pull requests with CI and one-click revert, MCP server for Codex, Claude Code and Cursor." />
+<meta property="og:url" content="https://syok-ai.com/syok-code/app" />
+<meta name="twitter:card" content="summary" />
+<meta name="theme-color" content="#0b0b10" />
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Syok Code","url":"https://syok-ai.com/syok-code/app","applicationCategory":"DeveloperApplication","operatingSystem":"Web","description":"AI coding workspace on your own AI provider keys: three-member council vote, file-reference check, security ship gate, repository health score, pull requests with CI and one-click revert, MCP server for Codex, Claude Code and Cursor.","isPartOf":{"@type":"SoftwareApplication","name":"Syok AI","url":"https://syok-ai.com/"}}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c3aed'/%3E%3Cpath d='M12 9l-5 7 5 7M20 9l5 7-5 7' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/syok-code/site.css" />
+<link rel="stylesheet" href="/syok-code/app.css" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+<div class="wrap nav-in">
+<a class="brand" href="/syok-code/" aria-label="Syok Code, back to home"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
+<nav aria-label="Main">
+<ul class="links">
+<li><a href="/syok-code/">Home</a></li>
+<li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li>
+</ul>
+</nav>
+<div class="nav-r">
+<button class="icon-btn" id="theme" type="button" aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="currentColor"/></svg></button>
+</div>
+</div>
+</header>
+
+<main id="main">
+<div class="app-wrap">
+<button class="icon-btn sidebar-toggle" type="button" aria-label="Toggle sidebar" aria-expanded="true"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" fill="currentColor"/></svg></button>
+<div class="app-sidebar">
+<div class="sidebar-header">
+<div class="brand"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</div>
+<button class="icon-btn new-session" type="button" aria-label="New session"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" fill="currentColor"/></svg></button>
+</div>
+<h2>SESSIONS</h2>
+<div class="session-list" id="session-list">
+<div class="session-loading">Loading sessions...</div>
+</div>
+<div class="sidebar-footer">
+<nav aria-label="Sidebar navigation">
+<ul class="links">
+<li><a href="#">Schedule</a></li>
+<li><a href="#">Agent Config</a></li>
+<li><a href="#">Settings</a></li>
+</ul>
+</nav>
+<div class="account-row">
+<div class="avatar" aria-hidden="true">SC</div>
+<span class="account-name">Account</span>
+</div>
+</div>
+</div>
+<div class="app-main">
+<div class="main-header">
+<h1 id="session-title">Select a session</h1>
+<div class="main-actions">
+<button class="icon-btn" type="button" aria-label="Refresh session"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14 1.78L13 11h7V4l-2.35 2.35z" fill="currentColor"/></svg></button>
+<button class="icon-btn" type="button" aria-label="Copy session link"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z" fill="currentColor"/></svg></button>
+<button class="icon-btn right-panel-toggle" type="button" aria-label="Toggle right panel" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" fill="currentColor"/></svg></button>
+</div>
+</div>
+<div class="transcript" id="transcript">
+<div class="empty-state">Select a session from the sidebar to view its transcript</div>
+</div>
+<div class="composer">
+<textarea id="composer-input" placeholder="Ask a question or describe a task..." rows="1"></textarea>
+<div class="composer-footer">
+<div class="composer-chip">syok-labs/syok-code-cli</div>
+<div class="composer-model">Auto</div>
+<button class="btn primary send" type="button">Send</button>
+</div>
+</div>
+</div>
+<div class="app-right-panel" id="right-panel">
+<div class="panel-tabs">
+<button role="tab" type="button" aria-selected="true" aria-controls="panel-spec">Spec</button>
+<button role="tab" type="button" aria-selected="false" aria-controls="panel-steering" tabindex="-1">Steering</button>
+<button role="tab" type="button" aria-selected="false" aria-controls="panel-hooks" tabindex="-1">Hooks</button>
+<button role="tab" type="button" aria-selected="false" aria-controls="panel-mcp" tabindex="-1">MCP</button>
+</div>
+<div class="panel-content">
+<div class="panel" role="tabpanel" id="panel-spec" aria-labelledby="tab-spec" tabindex="0">
+<h3>Requirements</h3>
+<p>Select a session to view its requirements.</p>
+</div>
+<div class="panel" role="tabpanel" id="panel-steering" aria-labelledby="tab-steering" tabindex="0" hidden>
+<h3>Steering</h3>
+<p>Select a session to view its steering information.</p>
+</div>
+<div class="panel" role="tabpanel" id="panel-hooks" aria-labelledby="tab-hooks" tabindex="0" hidden>
+<h3>Hooks</h3>
+<p>Select a session to view its hooks configuration.</p>
+</div>
+<div class="panel" role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" tabindex="0" hidden>
+<h3>MCP</h3>
+<p>Select a session to view its MCP configuration.</p>
+</div>
+</div>
+</div>
+</div>
+</main>
+
+<footer>
+<div class="wrap foot">
+<div class="foot-b"><a class="brand" href="/syok-code/"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a><p>The AI engineer that runs on your own keys.</p></div>
+<div><h3>Product</h3><ul><li><a href="/syok-code/">Home</a></li><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li></ul></div>
+<div><h3>Legal</h3><ul><li><a href="/terms-of-service">Terms</a></li><li><a href="/privacy-policy">Privacy</a></li><li><a href="/acceptable-use">Acceptable use</a></li></ul></div>
+</div>
+<div class="wrap foot-end"><p>Syok Code is MIT licensed. Part of Syok AI.</p></div>
+</footer>
+<script src="/syok-code/site.js"></script>
+<script src="/syok-code/app.js"></script>
+</body>
+</html>
