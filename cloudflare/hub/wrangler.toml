@@ -27,3 +27,9 @@ GITHUB_REPOS = "your-owner/your-repo"
 #   DISCORD_PUBLIC_KEY, ALLOWED_DISCORD_USERS           POST /discord/interactions
 #   TELEGRAM_WEBHOOK_SECRET, ALLOWED_TELEGRAM_USERS,    POST /telegram/webhook  (TELEGRAM_BOT_TOKEN optional: lets the hub answer)
 #   TEAMS_SECURITY_TOKEN, ALLOWED_TEAMS_USERS           POST /teams/webhook
+#
+# GitLab note webhook (POST /gitlab; off, route 404, until the token is set; default deny):
+#   GITLAB_WEBHOOK_TOKEN   The "Secret token" you type in GitLab > Settings > Webhooks.
+#   ALLOWED_GITLAB_USERS   Comma list of GitLab user IDs or usernames. Empty = nobody.
+#
+# Answers in the chat are posted by the GitHub job, not by this Worker: see "Chat entrances" in README.md.
