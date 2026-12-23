@@ -3,6 +3,7 @@
 # never the AI's own claim. The plugins are installed the real way, by name, from a list served on this computer.
 # Needs SYOK_BASE_URL and SYOK_API_KEY. Usage: plugins-live.sh <path to main.ts or syok.js>
 set -u
+export SYOK_TRUST=1   # every folder used here is a throwaway one this script makes; trust applies to this run only
 export SYOK_USAGE_DIR="$(mktemp -d)"   # the usage history of every real task below, checked at the end
 SYOK="$1"; MODEL="${MODEL:-syok-coder}"; fails=0; W="$(mktemp -d)"; HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 ok() { echo "PASS $1"; }; bad() { echo "FAIL $1"; fails=$((fails+1)); }
