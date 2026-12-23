@@ -1,0 +1,35 @@
+{
+  "display_information": {
+    "name": "Syok Code",
+    "description": "Start a Syok Code job on GitHub from Slack."
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "Syok Code",
+      "always_online": false
+    },
+    "slash_commands": [
+      {
+        "command": "/syok",
+        "url": "https://YOUR-WORKER.workers.dev/slack/commands",
+        "description": "Start a Syok Code job",
+        "usage_hint": "[owner/repo] what to do",
+        "should_escape": false
+      }
+    ]
+  },
+  "oauth_config": {
+    "scopes": {
+      "bot": ["commands", "app_mentions:read", "chat:write"]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "request_url": "https://YOUR-WORKER.workers.dev/slack/events",
+      "bot_events": ["app_mention"]
+    },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": false,
+    "token_rotation_enabled": false
+  }
+}
