@@ -1,4 +1,5 @@
 import { recordCall } from "./usage.ts";
+import { policyStop, recordTeamSpend } from "./policy.ts";
 import { effortBody, effortFromEnv } from "./effort.ts";
 import { toMessagesRequest, fromMessagesResponse, readMessagesSSE } from "./anthropic.ts";
 import { foldMessages, isTooManyMessages } from "./fold.ts";
@@ -523,6 +524,20 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     tokens += r.tokens; mergeUsage(usage, r.usage);
     return clip(`(${role} finished in ${r.steps} steps, ${r.stopped})\n${r.summary}`, 6000);
   };
+  // A "prompt" hook runs here: a read-only helper, at most `maxTurns` steps, stopped by a timeout, with hooks switched off inside it
+  // (so it cannot trigger itself or another hook) and only one at a time.
+  let promptBusy = false;
+  const runPrompt = async (task: string, maxTurns: number, ms: number): Promise<string> => {
+    if (promptBusy) throw new Error("a prompt hook is already running");
+    promptBusy = true; const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), ms); const onAbort = () => ac.abort(); o.signal?.addEventListener("abort", onAbort);
+    try {
+      const child: Ctx = { ...ctx, depth: ctx.depth + 1, allowed: READONLY, images: [], pty: undefined, settings: { ...ctx.settings, hooks: {} } };
+      const r = await runAgent({ root: ctx.root, task, base: o.base, key: o.key, model, mode: ctx.mode, ask: ctx.ask, settings: child.settings, profile: { ...profile, maxSteps: maxTurns }, fetchImpl: f, log: (s) => log("  [hook] " + s), ctx: child, system: EXPLORER, signal: ac.signal, deadline: o.deadline, now: o.now, message: o.message });
+      tokens += r.tokens; mergeUsage(usage, r.usage);
+      if (ac.signal.aborted) throw new Error(`timed out after ${Math.round(ms / 1000)} seconds`);
+      return r.summary || "";
+    } finally { clearTimeout(timer); o.signal?.removeEventListener("abort", onAbort); promptBusy = false; }
+  };
   // Several workers at once, each in its own copy of the project (see parallel.ts). Asked first, unless the mode is auto.
   const parallelEdit = async (args: any): Promise<string> => {
     const problem = requestProblem(ctx, args?.tasks); if (problem) return problem;
@@ -548,7 +563,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   const parallelOk = (r: string) => r === "explorer" || !!ctx.agents?.find((x) => x.name === r)?.readOnly;
   const stopGate = async (): Promise<boolean> => {
     if (ctx.depth > 0 || !hooks.Stop?.length || stopTries >= 2) return false;
-    const h = await runHooks(hooks.Stop, "Stop", { cwd: ctx.root, touched: [...ctx.touched] }, ctx.root);
+    const h = await runHooks(hooks.Stop, "Stop", { cwd: ctx.root, touched: [...ctx.touched] }, ctx.root, "", { runPrompt });
     if (h.notice) log("[hook] " + h.notice);
     if (!h.block) { if (h.message) log("[hook] " + h.message); if (h.context) { stopTries++; messages.push({ role: "user", content: "A Stop hook adds:\n" + h.context + "\nIf this changes anything, do it, then finish again." }); return true; } return false; }
     stopTries++; messages.push({ role: "user", content: "A Stop hook says the work is not done yet:\n" + h.message + "\nFix this, then finish again." }); log("[hook blocked finishing] " + h.message); return true;
@@ -630,6 +645,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     if (paused > 0) paused--;
     if (o.deadline && clock() >= o.deadline) { stopped = "time_limit"; summary = `Stopped: the time limit for this job is near (after ${steps} steps). The work so far is kept so the next job can continue it.`; break; }
     if (ctx.aiBudget && ctx.aiBudget.used >= ctx.aiBudget.limit) { stopped = BUDGET_END; summary = budgetSummary(ctx.aiBudget.limit); break; }
+    { const why = policyStop({ model, calls: usage.steps, cost: (pr) => estimateCost(usage, pr), settingsPrices: ctx.settings.prices }); if (why) { stopped = BUDGET_END; summary = why; break; } } // the organization's policy: model, team budget, cost cap (managed settings)
     if (ctx.costCap) {
       const cost = estimateCost(usage, ctx.costCap.prices);
       if (cost === null) { if (!ctx.costCap.warned) { ctx.costCap.warned = true; log(`maxCostUsd cannot be checked: no price listed for ${model}`); } }
@@ -659,7 +675,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     if (res.__route) routes.push(res.__route);
     addUsage(usage, res.usage, res.__route);
     if (ctx.aiBudget) ctx.aiBudget.used++;
-    recordCall(res.usage, res.__route, model); // the usage history ("syok usage"); token counts only
+    recordTeamSpend(recordCall(res.usage, res.__route, model), { settingsPrices: ctx.settings.prices }); // the usage history ("syok usage"); token counts only. A team budget also gets the money (managed settings)
     // Say so when a different provider answers than the step before: this is Syok switching for you.
     const prov = res.__route?.provider || "";
     if (prov && ctx.depth === 0) { if (lastProvider && prov !== lastProvider) { st.providerSwitches++; log(describeSwitch(lastProvider, res.__route)); } lastProvider = prov; }
@@ -727,18 +743,26 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       } else {
         if (name === "run_command" && near >= NEAR_REPEAT_NOTE) { st.nearRepeats++; log(`> run_command (near-repeat ${near} since the last edit)`); }
         if (name !== "todo") log(`> ${name} ${JSON.stringify(args).slice(0, 140)}`);
-        const pre = await runHooks(hooks.PreToolUse, "PreToolUse", { tool: name, args, cwd: ctx.root }, ctx.root, name);
+        const pre = await runHooks(hooks.PreToolUse, "PreToolUse", { tool: name, args, cwd: ctx.root }, ctx.root, name, { runPrompt });
         if (pre.notice) log("[hook] " + pre.notice);
         if (pre.block) out = "Blocked by a hook: " + (pre.message || "no reason given") + (pre.context ? "\n[hook] " + pre.context : "");
         else {
           o.onToolCall?.(tc.id, name, args, "in_progress");
           out = await runTool(ctx, name, args); fresh = true;
           if (ctx.todoChanged) { ctx.todoChanged = false; log(renderTodos(ctx.todos || [])); }
-          const post = await runHooks(hooks.PostToolUse, "PostToolUse", { tool: name, args, result: out.slice(0, 2000), cwd: ctx.root }, ctx.root, name, { result: out });
+          const post = await runHooks(hooks.PostToolUse, "PostToolUse", { tool: name, args, result: out.slice(0, 2000), cwd: ctx.root }, ctx.root, name, { result: out, runPrompt });
           if (post.notice) log("[hook] " + post.notice);
           if (post.message) out += "\n[hook] " + post.message;
           if (pre.context) out += "\n[hook] " + pre.context;
           if (post.context) out += "\n[hook] " + post.context;
+          // FileSaved: the file is already written, so nothing here can block; what the hooks say goes back to the AI with the result.
+          if ((name === "edit_file" || name === "write_file") && !/^Error/.test(out.trimStart()) && hooks.FileSaved?.length && args?.path) {
+            const rel = relative(ctx.root, resolve(ctx.root, String(args.path))).split(sep).join("/");
+            const fs = await runHooks(hooks.FileSaved, "FileSaved", { tool: name, path: rel, abs_path: resolve(ctx.root, rel), cwd: ctx.root }, ctx.root, name, { runPrompt });
+            if (fs.notice) log("[hook] " + fs.notice);
+            if (fs.message) out += "\n[hook] " + fs.message;
+            if (fs.context) out += "\n[hook] " + fs.context;
+          }
         }
         if (name === "run_command" && near >= NEAR_REPEAT_NOTE) out += "\n" + NEAR_REPEAT_TEXT;
       }
