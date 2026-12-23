@@ -12,7 +12,7 @@ import { startMcp } from "./mcp.ts";
 import { buildTask, KINDS, type Kind } from "./tasks.ts";
 import { READONLY, syncSandbox } from "./tools.ts";
 import { pickProfile } from "./profiles.ts";
-import { MODES, type Mode } from "./perm.ts";
+import { MODES, type Mode, SECRET_LIKE } from "./perm.ts";
 import { loadSkills, addSkill, preview, buildSkillTask, uniqueSkills, skillLabel, type Skill } from "./skills.ts";
 import { currentShell } from "./shell.ts";
 import { newSessionId, saveSession, loadSession, describeSessions } from "./session.ts";
@@ -35,13 +35,23 @@ const SPEC_DIR = ".syok/specs";
 
 // A failure that reaches the top (a refused AI call, a dropped connection) ends in one plain line and exit code 1: never a page of
 // minified source, a stack trace or Bun's crash notes (seen live on a Syok Bot computer, 4 Dec 2026). SYOK_DEBUG=1 keeps the stack.
-const plainFail = (e: any) => { if (process.env.SYOK_DEBUG === "1") console.error(e); else console.error("error: " + String(e?.message ?? e).split("\n")[0]); process.exit(1); };
+const plainFail = (e: any) => { if (streamOpen && !streamDone) { try { emit({ type: "result", text: "", stats: null, exit: 1 }); } catch {} streamDone = true; } _plainFail(e); };
+const _plainFail = (e: any) => { if (process.env.SYOK_DEBUG === "1") console.error(e); else console.error("error: " + String(e?.message ?? e).split("\n")[0]); process.exit(1); };
 process.on("uncaughtException", plainFail);
 process.on("unhandledRejection", plainFail);
 
 function arg(n: string, d = "") { const i = process.argv.indexOf(n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; }
 const has = (n: string) => process.argv.includes(n);
-const JSON_OUT = has("--json") || arg("--output-format") === "json";
+const OUT_FORMAT = arg("--output-format", "text");
+if (!["text", "json", "stream-json"].includes(OUT_FORMAT)) { console.error(`Unknown --output-format "${OUT_FORMAT}". Use text, json or stream-json.`); process.exit(2); }
+const JSON_OUT = has("--json") || OUT_FORMAT === "json";
+// stream-json: one JSON object per line on stdout while the run happens; every human line goes to stderr instead.
+const STREAM = has("--stream-json") || OUT_FORMAT === "stream-json";
+const emitRaw = process.stdout.write.bind(process.stdout);
+if (STREAM) { console.log = (...a: any[]) => console.error(...a); }
+let streamOpen = false, streamDone = false;
+const redactStream = (v: any): any => { const key = process.env.SYOK_API_KEY || ""; const f = (s: string) => { let t = s.replace(new RegExp(SECRET_LIKE.source, "g"), "[redacted]"); if (key.length >= 8) t = t.split(key).join("[redacted]"); return t; }; const walk = (x: any): any => typeof x === "string" ? f(x) : Array.isArray(x) ? x.map(walk) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y)])) : x; return walk(v); };
+const emit = (o: any) => { if (STREAM && !streamDone) emitRaw(JSON.stringify(redactStream(o)) + "\n"); };
 function readJson(p: string) { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return {}; } }
 const HELP = `Syok Code (command line)
 First time? Run: syok login   (signs in through your browser: nothing to copy or paste), then syok setup for your everyday choices
@@ -166,6 +176,7 @@ Options:
   --max-steps <n>       stop after n steps
   --stop-by <time>      stop on its own at this time (seconds since 1970; or set SYOK_STOP_BY), keeping the work so far:
                         a job in GitHub Actions uses it to hand over before the runner's time limit
+  --effort <level>      how hard the AI thinks: low, medium, high or max (also SYOK_EFFORT, or "effort" in settings; unset sends nothing)
   --stats-file <path>   write the run log (tool calls, refused re-reads, compactions, failed edits, test runs, end reason) there as JSON
   --workers <n>         parallel editing: how many workers may change the project at once, each in its own copy (default 2, at most 8, 0 = off).
                         Needs a git project. You are asked before they start; their changes are joined into your folder and /undo takes them back.
@@ -177,9 +188,11 @@ Options:
   --max-timeout <sec>   the most one command may run (default 600, up to 86400); longer work belongs in a saved job
   --no-stream           wait for the full answer instead of showing it as it is written
   --json                print the result as JSON (for tests and scripts)
+  --output-format <text|json|stream-json>   text is the default; json = --json; stream-json (or --stream-json) prints one JSON event per line
+                        while the run happens (start, text, tool_call, tool_result, result); all human text goes to stderr
 Setup: run "syok setup". (Or set SYOK_BASE_URL, the Base URL from Syok, Work, API Keys, and SYOK_API_KEY, a syk_ key made on that page;
 or put {"base":"...","key":"..."} in ~/.syok/config.json.)
-In chat: /skills  /skill <name> <task>  (or /<name> <task>)  /gen /translate /debug /explain /test (same as above)  /diff (show every change so far)  /undo  /mode <m>  /model <m>  /jobs  /usage (tokens and providers this session)  /help  /exit
+In chat: /skills  /skill <name> <task>  (or /<name> <task>)  /gen /translate /debug /explain /test (same as above)  /diff (show every change so far)  /undo  /mode <m>  /model <m>  /effort [level]  /jobs  /usage (tokens and providers this session)  /help  /exit
 Extras (in <project>/.syok/settings.json):
   "hooks": { "PreToolUse": [{"match":"edit_file|write_file","command":"./check.sh"}], "PostToolUse": [...], "Stop": [{"command":"npm test"}] }
       your command gets the event as JSON on its input; exit code 2 blocks the action (or sends the message back to the AI for Stop)
@@ -567,6 +580,13 @@ const settings = applyDefaults(pluginSettings(root, readJson(join(root, ".syok",
   const own = (await import("./setup.ts")).withOwnServers(settings.mcpServers, cfg.mcpServers);
   if (Object.keys(own.servers).length > 0) { settings.mcpServers = own.servers; for (const n of own.notes) console.error(`(${n})`); }
 }
+{ // reasoning effort: --effort flag, then SYOK_EFFORT, then "effort" in settings (yours or the project's). The result is kept in SYOK_EFFORT so every request, helpers included, uses it.
+  const { resolveEffort } = await import("./effort.ts");
+  const eff = resolveEffort({ flag: arg("--effort", ""), env: process.env.SYOK_EFFORT, setting: settings.effort });
+  if (eff.invalid.some((b) => b.from === "flag")) { console.error(`Unknown --effort "${arg("--effort", "")}". Use low, medium, high or max.`); process.exit(2); }
+  for (const b of eff.invalid) console.error(`Ignoring effort "${b.value}" from ${b.from === "flag" ? "--effort" : b.from === "env" ? "SYOK_EFFORT" : "settings"}: use low, medium, high or max.`);
+  if (eff.effort) process.env.SYOK_EFFORT = eff.effort; else delete process.env.SYOK_EFFORT;
+}
 if (has("--general")) settings.general = true;
 if (arg("--timeout")) settings.timeout_sec = +arg("--timeout");
 if (arg("--max-timeout")) settings.max_timeout_sec = +arg("--max-timeout");
@@ -679,7 +699,13 @@ if (process.argv[2] === "workflow") {
 if (settings.mcpServers) ctx.mcp = await startMcp(settings.mcpServers, root, (s) => console.error(s));
 const cleanup = () => { ctx.bg.stopAll(); ctx.pty?.stopAll(); ctx.mcp.forEach((x) => x.stop()); ctx.lsp?.stopAll(); cleanupParallel(); };
 process.on("exit", cleanup); process.on("SIGINT", () => { cleanup(); process.exit(130); });
-const onToken = !JSON_OUT && !has("--no-stream") ? (s: string) => process.stdout.write(s) : undefined;
+const onToken = STREAM ? (s: string) => { if (s.trim()) emit({ type: "text", text: s }); } : !JSON_OUT && !has("--no-stream") ? (s: string) => process.stdout.write(s) : undefined;
+const onText = STREAM ? (s: string) => { if (s.trim()) emit({ type: "text", text: s }); } : undefined;
+const calledIds = new Set<string>();
+const onToolCall = STREAM ? (id: string, name: string, args: any, status: string, result?: string) => {
+  if (status === "in_progress") { calledIds.add(id); emit({ type: "tool_call", id, name, input: args }); }
+  else if (status === "completed" || status === "failed") { if (!calledIds.has(id)) { calledIds.add(id); emit({ type: "tool_call", id, name, input: args }); } emit({ type: "tool_result", id, ok: status === "completed", preview: String(result ?? "").slice(0, 500) }); }
+} : undefined;
 ctx.web = { base, key, exaKey: process.env.EXA_API_KEY || undefined, state: {} };
 if (has("--no-web")) settings.web = false;
 if (has("--no-memory")) settings.memory = false;
@@ -732,7 +758,7 @@ async function turn(text: string) {
   } catch (e: any) { console.log("Error: " + e.message); }
 }
 async function readStdin(): Promise<string> { const ch: Buffer[] = []; for await (const c of process.stdin) ch.push(c as Buffer); return Buffer.concat(ch).toString("utf8").trim(); }
-const VALUE_FLAGS = new Set(["--lang", "--to", "--out", "--cwd", "--model", "--mode", "--profile", "--max-steps", "-p", "--task-file", "--stop-by", "--stats-file"]);
+const VALUE_FLAGS = new Set(["--lang", "--to", "--out", "--cwd", "--model", "--mode", "--profile", "--max-steps", "-p", "--task-file", "--stop-by", "--stats-file", "--output-format", "--effort"]);
 function words(s: string) { return (s.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^(['"])(.*)\1$/, "$2")); }
 function modeTask(kind: Kind, toks: string[]) {
   const pos: string[] = []; const f: Record<string, string> = {};
@@ -825,13 +851,15 @@ if (prompt) {
   if (readOnlyRun) ctx.allowed = READONLY;
   const im = extractImages(root, prompt); im.notes.forEach((n) => console.error("(" + n + ")"));
   const stopBy = stopByOf(arg("--stop-by", "") || process.env.SYOK_STOP_BY || "");
-  const r = await runAgent({ root, task: im.text, images: im.images, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, deadline: stopBy || undefined, message: prompt });
+  if (STREAM) { streamOpen = true; emit({ type: "start", model, cwd: root, version: VERSION }); }
+  const r = await runAgent({ root, task: im.text, images: im.images, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, onText, onToolCall, deadline: stopBy || undefined, message: prompt });
   if (r.stats) {
     const sf = arg("--stats-file", ""); if (sf) { try { writeFileSync(resolve(sf), JSON.stringify(r.stats, null, 2) + "\n"); } catch (e: any) { console.error("Could not write the run log to " + sf + ": " + e.message); } }
     const { writeJobSummary } = await import("./action.ts"); writeJobSummary(process.env, r.stats);
   }
   history = r.messages; lastSummary = r.summary || lastSummary; persist();
-  if (JSON_OUT) console.log(JSON.stringify({ summary: r.summary, session: sessionId, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, ranTests: r.ranTests, commands: r.commands, declined: r.declined, usage: r.usage, check: r.check ?? null, todos: ctx.todos || [], stats: r.stats ?? null }));
+  if (STREAM) { const code = r.stopped === "finished" || r.stopped === "answered" ? 0 : 1; emit({ type: "result", text: r.summary, stats: r.stats ?? null, exit: code }); streamDone = true; }
+  else if (JSON_OUT) console.log(JSON.stringify({ summary: r.summary, session: sessionId, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, ranTests: r.ranTests, commands: r.commands, declined: r.declined, usage: r.usage, check: r.check ?? null, todos: ctx.todos || [], stats: r.stats ?? null }));
   else console.log("\n" + r.summary + "\n" + report(r));
   if (!stay) { rl?.close(); process.exit(r.stopped === "finished" || r.stopped === "answered" ? 0 : 1); }
   ctx.allowed = undefined;
@@ -951,7 +979,8 @@ for (;;) {
   const cm = /^\/([\w:-]+)(?=\s|$)\s*(.*)$/.exec(line);
   const custom = cm ? loadCommands(root).get(cm[1].toLowerCase()) : undefined;
   if (cm && (cm[1] === "init" || cm[1] === "image" || custom)) { await turn(cm[1] === "init" ? INIT_TASK : cm[1] === "image" ? cm[2] : renderCommand(custom!, cm[2])); continue; }
-  if (line === "/usage" || line === "/cost") { console.log("This session so far: " + describeUsage(sessionUsage, settings.prices) + (settings.prices ? "" : "\n(No money amount: Syok cannot know each provider's price. Add \"prices\" to .syok/settings.json to get an estimate.)")); continue; }
+  if (line === "/effort" || line.startsWith("/effort ")) { const E = await import("./effort.ts"); const r = E.effortCommand(E.effortFromEnv(), line.slice(7)); if (r.set) process.env.SYOK_EFFORT = r.set; else if (r.set === null) delete process.env.SYOK_EFFORT; console.log(r.text); continue; }
+  if (line === "/usage" || line === "/cost") { console.log("This session so far: " + describeUsage(sessionUsage, settings.prices) + (process.env.SYOK_EFFORT ? " | effort: " + process.env.SYOK_EFFORT : "") + (settings.prices ? "" : "\n(No money amount: Syok cannot know each provider's price. Add \"prices\" to .syok/settings.json to get an estimate.)")); continue; }
   if (line === "/workflow" || line.startsWith("/workflow ")) {
     const args = line.slice(9).trim().split(/\s+/);
     const cmd = args[0] || "list";
