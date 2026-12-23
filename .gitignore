@@ -4,3 +4,4 @@ bench/results/
 bench/swebench/out/
 node_modules/
 .test-scratch/
+.syok/workflows/runs/

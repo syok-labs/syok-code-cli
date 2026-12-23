@@ -475,7 +475,7 @@ if (process.argv[2] === "workflow") {
         task,
         base: base,
         key: key,
-        model: mine.model || "syok-coder",
+        model: model,
         mode,
         settings,
         profile,
@@ -755,7 +755,7 @@ for (;;) {
       const w = workflows.get(args[1]);
       if (!w) {
         console.error(`Workflow "${args[1]}" not found.`);
-        process.exit(1);
+        continue;
       } else {
         const errors = validateWorkflow(args[1], w);
         if (errors.length === 0) {
@@ -763,7 +763,7 @@ for (;;) {
         } else {
           console.error("Workflow validation errors:");
           errors.forEach((e) => console.error(`  ${e}`));
-          process.exit(1);
+          continue;
         }
       }
     } else if (cmd === "run" && args[1]) {
@@ -782,7 +782,7 @@ for (;;) {
       if (errors.length > 0) {
         console.error("Workflow validation errors:");
         errors.forEach((e) => console.error(`  ${e}`));
-        process.exit(1);
+        continue;
       }
       try {
         const result = await runWorkflow({

@@ -669,7 +669,34 @@ describe("workflow", () => {
   });
 
   describe("workflow command (integration)", () => {
-    // Integration tests are disabled because they require copying all 54 source files to a temp folder,
-    // which is slow and error-prone. The unit tests cover the same logic.
+    it("validate of a broken file exits 1", () => {
+      const root = tmpProject({});
+      const dir = join(root, ".syok/workflows");
+      mkdirSync(dir, { recursive: true });
+      const w = {
+        name: "broken",
+        description: "a broken workflow",
+        steps: [
+          { id: "step1", agent: { name: "worker" } },
+        ],
+      };
+      writeFileSync(join(dir, "broken.json"), JSON.stringify(w));
+      const result = spawnSync("bun", ["src/main.ts", "workflow", "validate", "broken"], {
+        cwd: root,
+        env: { ...process.env, SYOK_API_KEY: "fake" },
+      });
+      expect(result.status).toBe(1);
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it("run of an unknown name exits 1", () => {
+      const root = tmpProject({});
+      const result = spawnSync("bun", ["src/main.ts", "workflow", "run", "unknown", "do something"], {
+        cwd: root,
+        env: { ...process.env, SYOK_API_KEY: "fake" },
+      });
+      expect(result.status).toBe(1);
+      rmSync(root, { recursive: true, force: true });
+    });
   });
 });
