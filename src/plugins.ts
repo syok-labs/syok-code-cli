@@ -100,13 +100,14 @@ export function pluginSettings(root: string, base: Settings, home = homedir(), p
   }
   return s;
 }
-export function describePlugins(list: Plugin[]): string {
-  if (!list.length) return "No plugins yet. Add one:  syok plugin browse   (the Syok list), or  syok plugin add owner/repo   (a GitHub plugin or a Claude Code marketplace)";
+export function describePlugins(list: Plugin[], blocked: Array<{ name: string; why: string }> = []): string {
+  const off = blocked.length ? (list.length ? "\n" : "") + blocked.map((b) => `  ${b.name}  [BLOCKED by your organization's policy] - ${b.why}`).join("\n") : "";
+  if (!list.length) return off ? off.replace(/^\n/, "") : "No plugins yet. Add one:  syok plugin browse   (the Syok list), or  syok plugin add owner/repo   (a GitHub plugin or a Claude Code marketplace)";
   return list.map((p) => {
     const j = readJson(join(p.dir, "plugin.json"));
     const hooks = existsSync(join(p.dir, "settings.json")) ? "  [hooks on]" : existsSync(join(p.dir, "claude-hooks.off.json")) ? "  [hooks off: syok plugin hooks " + p.name + " on]" : "";
     return "  " + p.name + (p.scope === "home" ? "  (yours, all projects)" : "") + " - " + p.skills + " skills, " + p.commands + " commands" + hooks + (j.from ? "  (from " + String(j.from).slice(0, 80) + ")" : "") + (p.description ? " - " + p.description.slice(0, 160) : "");
-  }).join("\n");
+  }).join("\n") + off;
 }
 export function removePlugin(root: string, name: string): boolean {
   const d = join(root, ".syok", "plugins", clean(name));
