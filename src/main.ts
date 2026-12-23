@@ -711,7 +711,7 @@ for (;;) {
   const sc = /^\/schedule(?=\s|$)\s*(.*)$/.exec(line);
   if (sc) {
     const sToks = words(sc[1]);
-    if (sToks.length === 0) { console.log("Usage: syok schedule add|list|remove|run <name> [--force]"); continue; }
+    if (sToks.length === 0) { console.log("Usage: syok schedule add|list|remove|run <name> [--force]"); i++; continue; }
     const sub = sToks[0];
     if (sub === "add") {
       if (sToks.length < 3) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
@@ -738,19 +738,31 @@ for (;;) {
           i += 3;
         } else if (tok === "--cron") {
           if (i + 1 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
-          const cronArg = sToks[i + 1];
-          cron.push(parseShortcut(`--cron ${cronArg.replace(/^(["'])(.*)\1$/, "$2")}`));
-          i += 2;
-        } else if (tok === "--prompt") {
-          if (i + 1 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
-          prompt = sToks[i + 1];
+          let cronArg = sToks[i + 1];
+          // If the cron argument is quoted, join all remaining tokens until the closing quote
+          if (cronArg.startsWith('"') || cronArg.startsWith("'")) {
+            const quote = cronArg[0];
+            let rest = cronArg.slice(1);
+            while (i + 1 < sToks.length) {
+              const nextTok = sToks[i + 1];
+              if (nextTok.endsWith(quote)) {
+                rest += " " + nextTok.slice(0, -1);
+                i++;
+                break;
+              }
+              rest += " " + nextTok;
+              i++;
+            }
+            cronArg = rest;
+          }
+          cron.push(...parseShortcut(`--cron ${cronArg.replace(/^(["'])(.*)\1$/, "$2")}`));
           i += 2;
         } else {
           console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue;
         }
       }
-      if (!prompt) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
-      if (cron.length === 0) { console.log("At least one timetable flag is required: --cron, --hourly, --daily, or --weekly."); continue; }
+      if (!prompt) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); i++; continue; }
+      if (cron.length === 0) { console.log("At least one timetable flag is required: --cron, --hourly, --daily, or --weekly."); i++; continue; }
       try {
         const r = addSchedule(name, prompt, cron, false, process.cwd());
         console.log(r.message);

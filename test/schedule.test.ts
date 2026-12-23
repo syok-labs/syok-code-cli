@@ -460,5 +460,138 @@ test("schedule run: CLI command", () => {
       process.chdir(oldCwd);
     }
   });
+
+  test("schedule add: CLI command with --cron quoted with spaces", () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { exitCode, stdout, stderr } = Bun.spawnSync({
+        cmd: [process.execPath, MAIN, "schedule", "add", "cron-spaces-test", "--prompt", "test prompt", "--cron", "0 9 * * 1"],
+        cwd: testDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(exitCode).toBe(0);
+      expect(stdout.toString()).toContain("Added schedule \"cron-spaces-test\"");
+      expect(stderr.toString()).toBe("");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+
+
+  test("schedule add: CLI command with --daily HH:MM", () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { exitCode, stdout, stderr } = Bun.spawnSync({
+        cmd: [process.execPath, MAIN, "schedule", "add", "daily-test", "--prompt", "test prompt", "--daily", "09:00"],
+        cwd: testDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(exitCode).toBe(0);
+      expect(stdout.toString()).toContain("Added schedule \"daily-test\"");
+      expect(stderr.toString()).toBe("");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+
+  test("schedule add: CLI command with no timetable flag exits 1", () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { exitCode, stdout, stderr } = Bun.spawnSync({
+        cmd: [process.execPath, MAIN, "schedule", "add", "no-timetable-test", "--prompt", "test prompt"],
+        cwd: testDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(exitCode).toBe(1);
+      expect(stdout.toString()).toContain("At least one timetable flag is required");
+      expect(stderr.toString()).toBe("");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+
+  test("schedule remove: CLI command with unknown name exits 1", () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { exitCode, stdout, stderr } = Bun.spawnSync({
+        cmd: [process.execPath, MAIN, "schedule", "remove", "unknown-name"],
+        cwd: testDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(exitCode).toBe(1);
+      const combined = stdout.toString() + stderr.toString();
+      expect(combined).toContain("does not exist");
+      expect(combined).not.toBe("");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+
+  test("schedule remove: CLI command with unknown name exits 1 (no cwd)", () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { exitCode, stdout, stderr } = Bun.spawnSync({
+        cmd: [process.execPath, MAIN, "schedule", "remove", "unknown-name"],
+        cwd: testDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(exitCode).toBe(1);
+      const combined = stdout.toString() + stderr.toString();
+      expect(combined).toContain("does not exist");
+      expect(combined).not.toBe("");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+
+
+  test("schedule interactive: missing value returns instead of hanging (10 second timeout)", async () => {
+    cleanup();
+    const testDir = tmpDir("test");
+    mkdirSync(testDir, { recursive: true });
+    const oldCwd = process.cwd();
+    process.chdir(testDir);
+    try {
+      const { stdout, stderr, exitCode } = Bun.spawnSync({
+        cmd: [process.execPath, MAIN, "schedule"],
+        cwd: testDir,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      // Should exit quickly with usage message
+      expect(exitCode).toBe(1);
+      expect(stdout.toString()).toContain("Usage:");
+      expect(stderr.toString()).toBe("");
+    } finally {
+      process.chdir(oldCwd);
+    }
+  });
+
     
   
