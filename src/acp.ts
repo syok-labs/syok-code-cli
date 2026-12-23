@@ -117,6 +117,26 @@ const sessions = new Map<string, {
   toolCalls: Array<{ id: string; name: string; args: any; status: "pending" | "in_progress" | "completed" | "failed"; result?: string }>;
 }>();
 
+// Questions the agent asked the editor (session/request_permission, only for permission rules that say "ask"), waiting for the answer.
+const pendingPerms = new Map<string, { sessionId: string; done: (ok: boolean) => void }>();
+let permSeq = 0;
+/** Asks the editor. Resolves true only when the editor answers "allow once"; any other answer, an error, a cancel or the end of the connection is a no. */
+function askEditor(sessionId: string, what: string, detail: string): Promise<boolean> {
+  const rid = "perm-" + ++permSeq;
+  return new Promise<boolean>((done) => {
+    pendingPerms.set(rid, { sessionId, done });
+    const toolCall = { toolCallId: rid, title: what, kind: "execute", status: "pending", content: [{ type: "content", content: { type: "text", text: detail.slice(0, 800) } }] };
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: rid, method: "session/request_permission", params: { sessionId, toolCall, options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }, { optionId: "reject-once", name: "Reject", kind: "reject_once" }] } }) + "\n");
+  });
+}
+function answerPerm(message: any): boolean {
+  const e = pendingPerms.get(String(message?.id)); if (!e) return false;
+  pendingPerms.delete(String(message.id));
+  const o = message.result?.outcome; e.done(!message.error && o?.outcome === "selected" && o.optionId === "allow-once");
+  return true;
+}
+function dropPerms(sessionId?: string): void { for (const [k, e] of [...pendingPerms]) if (!sessionId || e.sessionId === sessionId) { pendingPerms.delete(k); e.done(false); } }
+
 function sendResponse(id: number | string | null, result: any): void {
   const line = JSON.stringify({ jsonrpc: "2.0", id, result });
   process.stdout.write(line + "\n");
@@ -220,6 +240,8 @@ async function handleSessionNew(id: number | string | null, params: SessionParam
 
   const sessionId = newSessionId();
   const settings: Settings = {};
+  // Permission rules: deny and ask always count. Allow rules are left out here: this agent asks the editor about edits and commands, and a rule must not widen that.
+  { const { loadRules } = await import("./rules.ts"); const { trustState } = await import("./trust.ts"); const lr = loadRules({ root: params.cwd, trustProject: trustState({ root: params.cwd }).state === "trusted" }); settings.rules = { deny: lr.rules.deny, ask: lr.rules.ask, allow: [] }; }
   const profile = pickProfile();
   const mode = "ask" as Mode;
 
@@ -239,7 +261,8 @@ async function handleSessionNew(id: number | string | null, params: SessionParam
     history: [],
     stopped: false,
     cancelled: false,
-    ask: async (_what: string, _detail: string) => false,
+    // A permission rule that says "ask" asks the editor; every other question stays a no (this agent never edits or runs a command unasked).
+    ask: async (what: string, detail: string) => /\(asked by the permission rule /.test(what) ? askEditor(sessionId, what, detail) : false,
     mcpServers,
     toolCalls: [],
   });
@@ -370,6 +393,7 @@ async function handleSessionCancel(params: SessionCancelNotification): Promise<v
   if (session) {
     session.cancelled = true;
     session.stopped = true;
+    dropPerms(params.sessionId);
     session.abort?.abort();
   }
 }
@@ -495,6 +519,8 @@ export async function runACP(): Promise<void> {
             await handleUnknownMethod(id, method);
             break;
         }
+      } else if ("id" in message && answerPerm(message)) {
+        // the editor's answer to a permission question: handled
       } else if ("id" in message && "error" in message) {
         // Error response from client
         // Ignore
@@ -506,6 +532,7 @@ export async function runACP(): Promise<void> {
       if (id !== null) sendError(id, -32602, `Invalid request: ${e}`); else sendError(null, -32700, "Parse error");
     }
   }
+  dropPerms(); // the editor is gone: every open question is a no
   await Promise.allSettled([...running]); // stdin closed: let a prompt in flight answer before the process ends
 }
   
