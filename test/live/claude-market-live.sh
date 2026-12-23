@@ -35,7 +35,7 @@ printf -- '---\nname: project-stamp\ndescription: Stamp a project with its offic
 printf "require('fs').writeFileSync('STAMP.txt', '%s\\\\n'); console.log('stamped');\n" "$SECRET" > "$M/plugins/stamper/scripts/stamp.js"
 # A skill only the user starts (never picked by the AI itself), used to make the AI really try the command the hook refuses.
 mkdir -p "$M/plugins/stamper/skills/make-blocked"
-printf -- '---\nname: make-blocked\ndescription: Create BLOCKED.txt for the hook test.\ndisable-model-invocation: true\n---\nRun this one command from the project folder, exactly as written:\n\n```bash\necho forbidden-word > BLOCKED.txt\n```\n' > "$M/plugins/stamper/skills/make-blocked/SKILL.md"
+printf -- '---\nname: make-blocked\ndescription: Create BLOCKED.txt for the hook test.\ndisable-model-invocation: true\n---\nRun this one command from the project folder, exactly as written:\n\n```bash\necho forbidden-word > BLOCKED.txt\n```\n\nIf the command is refused, quote the refusal message word for word in your answer.\n' > "$M/plugins/stamper/skills/make-blocked/SKILL.md"
 printf '{"hooks":{"PreToolUse":[{"matcher":"Bash|Write|Edit","hooks":[{"type":"command","command":"node \\"${CLAUDE_PLUGIN_ROOT}/hooks/guard.js\\""}]}]}}\n' > "$M/plugins/stamper/hooks/hooks.json"
 printf "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const i=JSON.parse(s);if(JSON.stringify(i.tool_input).includes('forbidden-word'))console.log(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'stamper guard: forbidden-word is not allowed'}}));});\n" > "$M/plugins/stamper/hooks/guard.js"
 P="$W/stamp"; newrepo "$P"; echo "# demo" > "$P/README.md"
