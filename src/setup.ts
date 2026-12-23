@@ -13,7 +13,7 @@ import { addressProblem, keyShape } from "./doctor.ts";
 import { workerLimit, DEFAULT_WORKERS, MAX_WORKERS } from "./parallel.ts";
 import type { McpCfg } from "./mcp.ts";
 
-export interface Defaults { mode?: Mode; model?: string; web?: boolean; confine?: boolean | "no-network"; checks?: boolean; parallel_workers?: number; memory?: boolean;
+export interface Defaults { mode?: Mode; model?: string; web?: boolean; confine?: boolean | "no-network"; checks?: boolean; parallel_workers?: number; memory?: boolean; effort?: string;
   /** Let the AI edit .github/workflows/*.yml (asked every time). Read only from here, never from a project's settings. */
   allow_workflow_edits?: boolean }
 export interface Config { base?: string; key?: string; defaults?: Defaults; /** Your own tool servers, used in every project (a project's server with the same name wins). */
@@ -32,6 +32,7 @@ export function cleanDefaults(d: unknown): Defaults {
   if (x.confine === true || x.confine === false || x.confine === "no-network") out.confine = x.confine;
   if (typeof x.checks === "boolean") out.checks = x.checks;
   if (typeof x.memory === "boolean") out.memory = x.memory;
+  if (typeof x.effort === "string" && /^(low|medium|high|max)$/i.test(x.effort.trim())) out.effort = x.effort.trim().toLowerCase();
   if (typeof x.allow_workflow_edits === "boolean") out.allow_workflow_edits = x.allow_workflow_edits;
   if (typeof x.parallel_workers === "number" && Number.isInteger(x.parallel_workers) && x.parallel_workers >= 0 && x.parallel_workers <= MAX_WORKERS) out.parallel_workers = x.parallel_workers;
   return out;
@@ -71,6 +72,7 @@ export function applyDefaults(project: Settings, d: Defaults): Settings {
   if (d.confine !== undefined && rank(d.confine) > rank(s.confine)) s.confine = d.confine;
   if (d.web === false) s.web = false;
   if (s.checks === undefined && d.checks !== undefined) s.checks = d.checks;
+  if (s.effort === undefined && d.effort !== undefined) s.effort = d.effort; // your own level, unless the project names one
   if (d.memory === false) s.memory = false; // you said no memory: a project cannot switch it back on
   // Workers spend your keys faster, so a project may lower your number and never raise it.
   if (d.parallel_workers !== undefined) s.parallel_workers = s.parallel_workers === undefined ? d.parallel_workers : Math.min(workerLimit(s), d.parallel_workers);
