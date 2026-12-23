@@ -543,7 +543,7 @@ export async function runSpecBug(description: string, args: string[], root: stri
   const nameArg = args.find((a) => a.startsWith("--name=")) || args.find((a) => a.startsWith("--name "));
   const slug = nameArg ? nameArg.replace(/^--name[= ]?/, "") : slugify(description);
 
-  if (!isValidSlug(slug)) {
+  if (!isValidSlug(slug, root)) {
     console.error(`Invalid slug "${slug}". Use lowercase letters, numbers and hyphens.`);
     process.exit(1);
   }

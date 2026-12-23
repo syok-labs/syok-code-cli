@@ -1,0 +1,1 @@
+{"check_command": "bun test ./test", "action": {"model": "syok-glm-lite", "followUpModel": "syok-glm", "maxCostUsd": 20, "maxSteps": 100000, "testWorkflow": "ci.yml", "autoContinue": 10, "approveTests": true, "maxAiCalls": 1500}, "prices": {"glm-5.3": {"in": 1.4, "out": 4.4}, "glm-4.7-flash": {"in": 0.0605, "out": 0.4}}}
