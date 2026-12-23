@@ -104,8 +104,30 @@ function ruleHits(r: Rule, kind: Subject["kind"], alt: string): boolean {
   if (kind === "text") return reOf(r.pattern).test(alt);
   return false;
 }
+// Shell commands that only show a file's text. A deny or ask rule for read_file ("read_file:**/.env*") must catch these too,
+// or "cat .env" would walk round it. Only the files named after the command are looked at, so "cat README.md" is unaffected.
+const FILE_READERS = new Set(["cat", "tac", "less", "more", "head", "tail", "bat", "batcat", "nl", "strings", "xxd", "od", "hexdump", "grep", "egrep", "fgrep", "rg", "sed", "awk", "cut", "sort", "uniq", "tee", "cp", "base64", "view", "vi", "vim", "nano", "emacs"]);
+/** The file names a command line would show, with "<" redirects included. */
+export function filesReadBy(command: string): string[] {
+  const out: string[] = []; const unq = (x: string) => x.replace(/^(['"])(.*)\1$/, "$2");
+  for (const m of String(command).matchAll(/(?:^|[\s;&|(])<\s*(['"]?)([^\s'"<>;&|)]+)\1/g)) out.push(m[2]);
+  for (const part of splitCommand(command)) {
+    const words = part.match(/"[^"]*"|'[^']*'|\S+/g) || []; const prog = (words[0] || "").split("/").pop() || "";
+    if (!FILE_READERS.has(prog)) continue;
+    for (const w of words.slice(1)) { if (w.startsWith("-") || w === "--" || /^[<>|&;]/.test(w)) continue; const u = unq(w); if (u && !/^\d+$/.test(u)) out.push(u); }
+  }
+  return out;
+}
 /** What the rules say about one tool call. deny, ask and allow are looked at in that order. */
 export function evaluate(rules: RuleSet | undefined, tool: string, a: any, root: string): Verdict {
+  const own = evalCore(rules, tool, a, root);
+  if (!rules || !CMD_TOOLS.has(tool) || own.decision === "deny") return own;
+  // the files a reading command names ("cat .env") go through the deny and ask rules for read_file too
+  const noAllow: RuleSet = { deny: rules.deny, ask: rules.ask, allow: [] }; let ask: Verdict | null = null;
+  for (const f of filesReadBy(String(a?.command ?? ""))) { const v = evalCore(noAllow, "read_file", { path: f }, root); if (v.decision === "deny") return v; if (v.decision === "ask") ask ||= v; }
+  return ask && own.decision !== "ask" ? ask : own;
+}
+function evalCore(rules: RuleSet | undefined, tool: string, a: any, root: string): Verdict {
   if (!rules) return { decision: "none" };
   const sub = subjectOf(tool, a, root);
   for (const kind of ["deny", "ask"] as const) {
