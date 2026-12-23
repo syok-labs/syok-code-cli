@@ -203,7 +203,6 @@ function globMatch(pattern: string, path: string): boolean {
   }
   const regex = new RegExp("^" + r + "$");
   const matches = regex.test(path);
-  console.log("globMatch: pattern:", pattern, "path:", path, "r:", r, "regex:", "^" + r + "$", "matches:", matches);
   return matches;
 }
 
