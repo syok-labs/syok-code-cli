@@ -2,7 +2,7 @@
 
 Syok Code for your own computer: an AI coding agent that reads your project, edits files, runs your tests and fixes what it broke. It talks to **your own Syok AI key**, so automatic key switching (when one provider hits a limit) keeps working in the middle of a long task.
 
-Status: early (v0.25). Built for computers that are fast and stable.
+Status: early (v0.26). Built for computers that are fast and stable.
 
 ## Quick start
 1. Install (one line; you do not need to install anything else first):
@@ -83,6 +83,15 @@ The folder `vscode/` holds a small VS Code extension. It adds "Syok Code" comman
 3. Use it: `syok skill cli-anything-libreoffice "make a one-page report and export it as report.pdf"`.
 
 The workflow "cli-anything live test" does exactly this with a real AI and checks the PDF it made.
+
+## New in 0.26
+
+- **Permission rules and workspace trust.** `.syok/permissions.json` (and `~/.syok/permissions.json`) hold `deny`, `ask` and `allow` rules such as `run_command:rm *` or `edit_file:**/.env*`; deny beats ask beats allow, and a project can never loosen your own deny or ask. A project folder's hooks, tool servers and allow rules load only after `syok trust` (or `--trust` for one run).
+- **Hooks and workflows.** A `FileSaved` hook event, hooks that run a short read-only agent check (`"type": "prompt"`), and a workflow `wait` step (seconds, until a file exists, or until a command succeeds).
+- **Specs.** `depends:` lines in `tasks.md` make `syok spec run <slug> --all` run independent tasks in parallel waves; `syok spec props <slug>` writes property tests from the design's Correctness Properties.
+- **More ways in.** Label an issue `syok`, or comment `/syok`, `/syok fix` or `/syok all`; Discord, Telegram and Teams adapters in the hub (off until their secrets are set); `syok gitlab-ci` for GitLab; `syok hub init` copies the hub and a deploy-from-GitHub workflow into your project.
+- **Everyday.** `syok memory sync` (your own private git repo), `syok sessions` / `syok tabs` for several chats, `/voice` with a local recorder and whisper tool (audio is never uploaded).
+- **For teams.** A `managed-settings.json` policy that can only tighten: MCP, plugin and model allow-lists, a mode floor, a per-task cost cap, disabled tools, forced confinement and a monthly team budget file. `syok policy` shows what is in force. Single sign-on is not built in; the policy can require the key to come from the environment.
 
 ## New in 0.22
 - **Todo list for long tasks**: the AI keeps its own checklist with the `todo` tool (at most one step in progress at a time, up to 50 short steps). You see the checklist whenever it changes, and `/todo` in the chat shows it. It is saved with the chat, so `--continue` and `--resume` bring it back, and after the chat is shortened (automatically or with `/compact`) the list is put back word for word right after the summary, so the AI never loses its place. If the AI tries to finish with steps still open, it is sent back once; a second finish is accepted and the result says which steps were left open. `--json` output includes the final list (`todos`). Helpers (explorers and workers) do not get the tool.

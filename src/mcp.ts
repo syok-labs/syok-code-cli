@@ -10,6 +10,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { cleanEnv, SECRET_ENV } from "./shell.ts";
 import { passFor } from "./mcp-auth.ts";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "./image.ts";
+import { mcpProblem } from "./policy.ts";
 export interface McpCfg { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>;
   /** Only for a sign-in service that does not accept apps it does not know: the id (and secret) of an app you registered there. ${NAME} in the secret is read from the environment. */
   oauth?: { client_id?: string; client_secret?: string; scope?: string }
@@ -218,6 +219,7 @@ export async function startMcp(servers: Record<string, McpCfg> | undefined, cwd:
   for (const [name, cfg] of Object.entries(servers || {})) {
     const safe = name.replace(/[^\w-]/g, "_");
     if (!cfg || (!cfg.url && !cfg.command)) { log(`(tool server ${name} could not start: it needs a "command" or a "url")`); continue; }
+    { const why = mcpProblem(name, cfg); if (why) { log(`(tool server ${name} ${why})`); continue; } } // the organization's list of tool servers (managed settings)
     const to = callTimeoutOf(cfg); if (to.problem) log(`(tool server ${name}: ${to.problem})`);
     const c: ToolServer = cfg.url ? new HttpMcp(safe, cfg, fetchImpl) : new McpClient(safe, cfg, cwd);
     if (c instanceof HttpMcp) { c.shown = name; c.home = home; }

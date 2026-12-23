@@ -1,11 +1,15 @@
 // Syok hub: turns a signed Slack request (or any signed HTTP request) into a GitHub issue that starts with "@syok <task>".
 // The GitHub workflow does the work. This Worker only checks who is asking and creates the issue. Web APIs only, no packages.
-import { buildIssue, dedupeKey, isAllowed, parseEvent, parseRepos, parseSlashCommand, parseTask, verifyHookSignature, verifySlackSignature } from "./core.ts";
+import { buildIssue, dedupeKey, isAllowed, isAllowedId, parseEvent, parseRepos, parseSlashCommand, parseTask, verifyHookSignature, verifySlackSignature } from "./core.ts";
+import { discordDeferred, discordFollowupUrl, discordMessage, parseDiscordInteraction, verifyDiscordSignature } from "./discord.ts";
+import { parseTelegramUpdate, verifyTelegramSecret } from "./telegram.ts";
+import { parseTeamsMessage, teamsReply, verifyTeamsSignature } from "./teams.ts";
 
 interface KV { get(key: string): Promise<string | null>; put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void> }
 export interface Env {
   SLACK_SIGNING_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPOS?: string; ALLOWED_SLACK_USERS?: string; ALLOWED_CHANNELS?: string;
   SLACK_TEAM_ID?: string; SLACK_BOT_TOKEN?: string; HOOK_SECRET?: string; SEEN?: KV;
+  DISCORD_PUBLIC_KEY?: string; ALLOWED_DISCORD_USERS?: string; TELEGRAM_WEBHOOK_SECRET?: string; TELEGRAM_BOT_TOKEN?: string; ALLOWED_TELEGRAM_USERS?: string; TEAMS_SECURITY_TOKEN?: string; ALLOWED_TEAMS_USERS?: string;
 }
 interface Ctx { waitUntil(p: Promise<unknown>): void }
 
@@ -111,6 +115,60 @@ async function handleHook(req: Request, env: Env, raw: string): Promise<Response
   return url ? json({ ok: true, issue_url: url }) : json({ ok: false, error: "could not create the issue" }, 502);
 }
 
+async function discordJob(env: Env, c: { appId: string; token: string }, repo: string, task: string): Promise<void> {
+  const url = await createIssue(env, repo, buildIssue({ task, source: "Discord" }));
+  try { await fetch(discordFollowupUrl(c.appId, c.token), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: url ? `Started: ${url}` : FAILED, allowed_mentions: { parse: [] } }) }); } catch { /* nothing more to do */ }
+}
+
+async function handleDiscord(env: Env, ctx: Ctx, raw: string): Promise<Response> {
+  let payload: unknown;
+  try { payload = JSON.parse(raw); } catch { return new Response("Bad request", { status: 400 }); }
+  const p = parseDiscordInteraction(payload);
+  if (p.kind === "ping") return json({ type: 1 });
+  if (p.kind !== "command") return json(discordMessage("Syok does not know that command."));
+  if (!isAllowedId(p.userId, env.ALLOWED_DISCORD_USERS)) return json(discordMessage(DENIED));
+  const t = parseTask(p.text, { repos: parseRepos(env.GITHUB_REPOS) });
+  if ("error" in t) return json(discordMessage(t.error === "empty" ? "Tell Syok what to do, for example: /syok fix the login bug" : "That repository is not on the list Syok may use."));
+  if (!(await firstTime(env, p.interactionId ? `discord:${p.interactionId}` : null))) return json(discordDeferred());
+  ctx.waitUntil(discordJob(env, p, t.repo, t.task));
+  return json(discordDeferred());
+}
+
+async function telegramSend(env: Env, chatId: string, replyTo: number, text: string): Promise<void> {
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  try { await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chatId, text, ...(replyTo ? { reply_parameters: { message_id: replyTo } } : {}), link_preview_options: { is_disabled: true } }) }); } catch { /* nothing more to do */ }
+}
+async function telegramJob(env: Env, c: { chatId: string; messageId: number }, repo: string, task: string): Promise<void> {
+  const url = await createIssue(env, repo, buildIssue({ task, source: "Telegram" }));
+  await telegramSend(env, c.chatId, c.messageId, url ? `Started: ${url}` : FAILED);
+}
+async function handleTelegram(env: Env, ctx: Ctx, raw: string): Promise<Response> {
+  const ok = new Response("", { status: 200 });
+  let payload: unknown;
+  try { payload = JSON.parse(raw); } catch { return ok; }
+  const p = parseTelegramUpdate(payload);
+  if (p.kind !== "command") return ok;
+  if (!isAllowedId(p.userId, env.ALLOWED_TELEGRAM_USERS)) return ok; // default deny, and no answer to people who are not on the list
+  // /syok@Bot is also stripped from the task text by parseTelegramUpdate; parseTask handles an optional leading owner/name.
+  const t = parseTask(p.text, { repos: parseRepos(env.GITHUB_REPOS) });
+  if ("error" in t) { ctx.waitUntil(telegramSend(env, p.chatId, p.messageId, t.error === "empty" ? "Tell Syok what to do, for example: /syok fix the login bug" : "That repository is not on the list Syok may use.")); return ok; }
+  if (!(await firstTime(env, p.updateId || null))) return ok;
+  ctx.waitUntil(telegramJob(env, p, t.repo, t.task));
+  return ok;
+}
+
+async function handleTeams(env: Env, raw: string): Promise<Response> {
+  let payload: unknown;
+  try { payload = JSON.parse(raw); } catch { return json(teamsReply("Bad request.")); }
+  const p = parseTeamsMessage(payload);
+  if (p.kind !== "command") return json(teamsReply("Syok does not understand that message."));
+  if (!p.userIds.some((id) => isAllowedId(id, env.ALLOWED_TEAMS_USERS))) return json(teamsReply(DENIED));
+  const t = parseTask(p.text, { repos: parseRepos(env.GITHUB_REPOS) });
+  if ("error" in t) return json(teamsReply(t.error === "empty" ? "Tell Syok what to do, for example: @Syok fix the login bug" : "That repository is not on the list Syok may use."));
+  const url = await createIssue(env, t.repo, buildIssue({ task: t.task, source: "Teams" }));
+  return json(teamsReply(url ? `Started: ${url}` : FAILED));
+}
+
 export default {
   async fetch(req: Request, env: Env, ctx: Ctx): Promise<Response> {
     const path = new URL(req.url).pathname;
@@ -119,6 +177,22 @@ export default {
     if (path === "/hook") {
       if (!env.HOOK_SECRET) return new Response("Not found", { status: 404 });
       return handleHook(req, env, await req.text());
+    }
+    if (path === "/discord/interactions") {
+      if (!env.DISCORD_PUBLIC_KEY) return new Response("Not found", { status: 404 });
+      const raw = await req.text();
+      const good = await verifyDiscordSignature({ publicKey: env.DISCORD_PUBLIC_KEY, timestamp: req.headers.get("x-signature-timestamp"), signature: req.headers.get("x-signature-ed25519"), body: raw, now: nowSec() });
+      return good ? handleDiscord(env, ctx, raw) : new Response("Unauthorized", { status: 401 });
+    }
+    if (path === "/telegram/webhook") {
+      if (!env.TELEGRAM_WEBHOOK_SECRET) return new Response("Not found", { status: 404 });
+      if (!verifyTelegramSecret(env.TELEGRAM_WEBHOOK_SECRET, req.headers.get("x-telegram-bot-api-secret-token"))) return new Response("Unauthorized", { status: 401 });
+      return handleTelegram(env, ctx, await req.text());
+    }
+    if (path === "/teams/webhook") {
+      if (!env.TEAMS_SECURITY_TOKEN) return new Response("Not found", { status: 404 });
+      const raw = await req.text();
+      return (await verifyTeamsSignature({ securityToken: env.TEAMS_SECURITY_TOKEN, authorization: req.headers.get("authorization"), body: raw })) ? handleTeams(env, raw) : new Response("Unauthorized", { status: 401 });
     }
     if (path !== "/slack/commands" && path !== "/slack/events") return new Response("Not found", { status: 404 });
     const raw = await req.text();

@@ -20,14 +20,17 @@ export interface UsageLine {
 export const usageDir = (home = homedir(), env: Record<string, string | undefined> = process.env) => env.SYOK_USAGE_DIR || join(home, ".syok", "usage");
 
 let ctx: { session: string; project: string; on: boolean } = { session: "", project: "", on: true };
+let forced = false;
+/** Called by the managed policy (policy.ts) when a team budget counts on this log: the opt-outs below no longer apply. */
+export function forceUsageLog(on = true): void { forced = on; }
 /** Called once by the program: which chat and project the following calls belong to, and whether to write at all. */
 export function setUsageContext(c: { session?: string; project?: string; on?: boolean }): void { ctx = { ...ctx, ...c }; }
 
 /** Logging is on unless switched off. Inside the test runner it is off, unless a test names its own folder. */
 export function usageLogOn(env: Record<string, string | undefined> = process.env): boolean {
-  if (/^(0|false|off|no)$/i.test(env.SYOK_USAGE_LOG || "")) return false;
+  if (!forced && /^(0|false|off|no)$/i.test(env.SYOK_USAGE_LOG || "")) return false;
   if (env.NODE_ENV === "test" && !env.SYOK_USAGE_DIR) return false;
-  return ctx.on;
+  return forced || ctx.on;
 }
 
 const num = (x: any) => (Number.isFinite(Number(x)) ? Math.max(0, Math.round(Number(x))) : 0);

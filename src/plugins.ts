@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { Settings } from "./perm.ts";
+import { needsOrigin, pluginAddProblem, pluginNameProblem, pluginProblem } from "./policy.ts";
 /** Where a plugin may keep its own data between runs (Claude's ${CLAUDE_PLUGIN_DATA}). */
 export const pluginDataDir = (plugin: string, home = homedir()) => join(home, ".syok", "plugin-data", plugin.replace(/[^\w.-]+/g, "-") || "plugin");
 
@@ -29,7 +30,20 @@ export function listPlugins(root: string, home = homedir()): Plugin[] {
       const dir = join(r.dir, n);
       try { if (!statSync(dir).isDirectory()) continue; } catch { continue; }
       const j = readJson(join(dir, "plugin.json"));
+      if (pluginProblem(n, String(j.from || ""))) continue; // not allowed by the organization's policy (managed settings): inert, listed by "syok policy"
       out.push({ name: n, dir, description: String(j.description || ""), scope: r.scope, skills: count(join(dir, "skills"), (x) => existsSync(join(dir, "skills", x, "SKILL.md"))), commands: count(join(dir, "commands"), (x) => /\.md$/i.test(x)) });
+    }
+  }
+  return out;
+}
+/** Installed plugins the organization's policy switches off, and why (for "syok policy"). */
+export function blockedPlugins(root: string, home = homedir()): Array<{ name: string; why: string }> {
+  const out: Array<{ name: string; why: string }> = [];
+  for (const r of roots(root, home)) {
+    if (!existsSync(r.dir)) continue;
+    for (const n of readdirSync(r.dir)) {
+      const dir = join(r.dir, n); try { if (!statSync(dir).isDirectory()) continue; } catch { continue; }
+      const why = pluginProblem(n, String(readJson(join(dir, "plugin.json")).from || "")); if (why) out.push({ name: n, why });
     }
   }
   return out;
@@ -38,7 +52,7 @@ export const pluginDirs = (root: string, home = homedir()): string[] => listPlug
 /** The folder of an installed plugin by name: this project's first, then the home folder's. */
 export function pluginDir(name: string, root: string, home = homedir()): string | null {
   const n = clean(name); if (!n) return null;
-  for (const r of roots(root, home)) { const d = join(r.dir, n); if (existsSync(d) && statSync(d).isDirectory()) return d; }
+  for (const r of roots(root, home)) { const d = join(r.dir, n); if (existsSync(d) && statSync(d).isDirectory() && !pluginProblem(n, String(readJson(join(d, "plugin.json")).from || ""))) return d; }
   return null;
 }
 
@@ -75,9 +89,10 @@ function ensureShims(base: string, inProject = false): string | null {
 }
 
 /** Your settings plus the hooks and tool servers that installed plugins bring. */
-export function pluginSettings(root: string, base: Settings, home = homedir()): Settings {
+export function pluginSettings(root: string, base: Settings, home = homedir(), projectPlugins = true): Settings {
   const s: Settings = { ...base, hooks: { ...(base.hooks || {}) }, mcpServers: { ...(base.mcpServers || {}) } };
   for (const p of listPlugins(root, home)) {
+    if (!projectPlugins && p.scope === "project") continue; // an untrusted folder's plugins bring no hooks or tool servers (see trust.ts)
     const j = readJson(join(p.dir, "settings.json"));
     // Each hook knows its plugin's folder (${CLAUDE_PLUGIN_ROOT} for hooks that came from Claude Code plugins).
     for (const [ev, arr] of Object.entries(j.hooks || {})) s.hooks![ev] = [...(s.hooks![ev] || []), ...(Array.isArray(arr) ? arr : []).map((h: any) => ({ ...h, plugin: p.name, pluginRoot: p.dir }))];
@@ -100,6 +115,7 @@ export function removePlugin(root: string, name: string): boolean {
 }
 export async function addPlugin(root: string, ref: string, f: typeof fetch = fetch): Promise<{ ok: boolean; message: string; name?: string; claude?: boolean }> {
   let tmp = "", from = "", fallback = "";
+  { const why = pluginAddProblem(ref); if (why) return { ok: false, message: "Plugin " + why }; } // managed settings: allowed plugin sources
   try {
     const src = resolve(ref);
     if (ref.trim() && existsSync(src) && statSync(src).isDirectory()) { from = src; fallback = basename(src); }
@@ -119,9 +135,11 @@ export async function addPlugin(root: string, ref: string, f: typeof fetch = fet
     const claude = existsSync(join(from, ".claude-plugin", "plugin.json")) || existsSync(join(from, "hooks", "hooks.json"));
     if (!existsSync(join(from, "plugin.json")) && !existsSync(join(from, "skills")) && !existsSync(join(from, "commands")) && !existsSync(join(from, "agents")) && !claude) return { ok: false, message: "That folder has no plugin.json, skills folder or commands folder, so it is not a plugin." };
     const name = clean(String(readJson(join(from, "plugin.json")).name || readJson(join(from, ".claude-plugin", "plugin.json")).name || fallback)) || "plugin";
+    { const why = pluginNameProblem(name); if (why) return { ok: false, message: "Not added: " + why + "." }; } // managed settings: allowed plugin names
     const dest = join(root, ".syok", "plugins", name);
     rmSync(dest, { recursive: true, force: true }); mkdirSync(dirname(dest), { recursive: true });
     cpSync(from, dest, { recursive: true, filter: (p) => !/(^|[\\/])\.git([\\/]|$)/.test(p) && !lstatSync(p).isSymbolicLink() });
+    if (needsOrigin()) { const pj = join(dest, "plugin.json"); writeFileSync(pj, JSON.stringify({ ...readJson(pj), from: ref.trim() }, null, 2) + "\n"); } // the policy checks where a plugin came from
     const st = readJson(join(dest, "settings.json"));
     const risky = Object.keys(st.hooks || {}).length || Object.keys(st.mcpServers || {}).length;
     const p = listPlugins(root, join(root, ".nohome")).find((x) => x.name === name);

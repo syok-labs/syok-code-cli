@@ -22,3 +22,8 @@ GITHUB_REPOS = "your-owner/your-repo"
 #   SLACK_TEAM_ID         Optional. If set, only this workspace (T...) works.
 #   SLACK_BOT_TOKEN       Optional. Bot token (xoxb-...). Lets the hub answer in a Slack thread.
 #   HOOK_SECRET           Optional. Turns on POST /hook (signed requests from any tool). Unset = /hook returns 404.
+#
+# More chat entrances (each is off, route 404, until its first secret is set; all are default deny):
+#   DISCORD_PUBLIC_KEY, ALLOWED_DISCORD_USERS           POST /discord/interactions
+#   TELEGRAM_WEBHOOK_SECRET, ALLOWED_TELEGRAM_USERS,    POST /telegram/webhook  (TELEGRAM_BOT_TOKEN optional: lets the hub answer)
+#   TEAMS_SECURITY_TOKEN, ALLOWED_TEAMS_USERS           POST /teams/webhook

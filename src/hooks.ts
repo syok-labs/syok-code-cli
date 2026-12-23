@@ -1,7 +1,10 @@
 // Hooks: your own commands that run around the AI's actions. Configure in .syok/settings.json:
 //   { "hooks": { "PreToolUse": [{ "match": "edit_file|write_file", "command": "./check.sh" }],
 //                "PostToolUse": [{ "match": "edit_file", "command": "npx prettier --write ." }],
-//                "Stop": [{ "command": "npm test" }] } }
+//                "Stop": [{ "command": "npm test" }],
+//                "FileSaved": [{ "match": "edit_file|write_file", "command": "./after-save.sh" }] } }
+// FileSaved fires after the AI edited or wrote a file; the input has "path" (relative to the project), "abs_path" and "tool".
+// A hook with "type": "prompt" and a "prompt" runs a short read-only helper instead of a command (see runPromptHook).
 // The command gets the event as JSON on its input. Exit code 2 blocks (PreToolUse) or sends the message back to the AI (Stop).
 //
 // Hooks that came with a Claude Code plugin ("claude" holds their matcher) are run the way Claude Code runs them
@@ -17,6 +20,12 @@ import { pluginDataDir, pluginDir, pluginEnv } from "./plugins.ts";
 import { claudePaths } from "./skills.ts";
 export interface Hook {
   match?: string; command: string; timeout_sec?: number;
+  /** "prompt": run a short read-only helper with `prompt` instead of the shell command (`command` is then ignored). Default "command". */
+  type?: "command" | "prompt";
+  /** The helper's task, for type "prompt". {{event}}, {{tool}} and {{path}} are filled in. */
+  prompt?: string;
+  /** Most steps the helper may take (type "prompt"): 1 to 8, default 3. */
+  max_turns?: number;
   /** A Claude Code hook: its matcher, over Claude's tool names ("*" = every tool). */
   claude?: string;
   /** Claude's "async": run it in the background; nothing waits for it and its answer is not read. */
@@ -31,7 +40,11 @@ export interface HookResult {
   /** Something to show the user only. */
   notice?: string;
 }
-export interface HookInfo { tool?: string; args?: any; result?: string; prompt?: string; source?: string; sessionId?: string; touched?: string[] }
+export interface HookInfo { tool?: string; args?: any; result?: string; prompt?: string; source?: string; sessionId?: string; touched?: string[];
+  /** Runs one prompt hook's helper and returns its answer. Given by the agent loop; without it prompt hooks do nothing and say so. */
+  runPrompt?: (task: string, maxTurns: number, timeoutMs: number) => Promise<string>;
+}
+export const PROMPT_HOOK_MAX_TURNS = 8, PROMPT_HOOK_DEFAULT_TURNS = 3, PROMPT_HOOK_TIMEOUT_SEC = 120;
 
 /** Syok's tool names as Claude Code calls the same tools. */
 export const CLAUDE_TOOL: Record<string, string> = {
@@ -73,6 +86,15 @@ export async function runHooks(hooks: Hook[] | undefined, event: string, payload
   const out: string[] = [], ctx: string[] = [], notes: string[] = []; let block = false;
   const tool = info.tool ?? payload?.tool ?? toolName;
   for (const h of hooks || []) {
+    if (h.type === "prompt") {
+      if (h.claude !== undefined) continue; // plugin (Claude Code) hooks are commands only
+      if (h.match && (!toolName || !new RegExp("^(" + h.match + ")$").test(toolName))) continue;
+      const r = await runPromptHook(h, event, payload, info, tool);
+      if (r.block) { block = true; out.push(r.message || "A hook blocked this."); } else if (r.message) out.push(r.message);
+      if (r.context) ctx.push(r.context); if (r.notice) notes.push(r.notice);
+      continue;
+    }
+    if (event === "FileSaved" && h.claude !== undefined) continue; // not a Claude Code event
     if (h.claude !== undefined) {
       if (TOOL_EVENTS.has(event)) { if (!tool || !claudeMatches(h.claude, claudeToolName(tool))) continue; }
       else if (event === "SessionStart" && !claudeMatches(h.claude, info.source || "startup")) continue;
@@ -88,6 +110,31 @@ export async function runHooks(hooks: Hook[] | undefined, event: string, payload
     if (r.code === 2) { block = true; out.push(r.text || "A hook blocked this."); } else if (r.text) out.push(r.text);
   }
   return { block, message: out.join("\n").slice(0, 4000), ...(ctx.length ? { context: ctx.join("\n").slice(0, 8000) } : {}), ...(notes.length ? { notice: notes.join("\n").slice(0, 2000) } : {}) };
+}
+
+/**
+ * A "prompt" hook: a short read-only helper answers the hook's prompt (bounded: 1-8 steps, a timeout, no helpers of its own,
+ * and hooks are off inside it, so it can never trigger itself). Its answer goes back like a Stop hook's: "OK" = nothing to say;
+ * "BLOCK: why" = block (PreToolUse, Stop) or a message (other events); any other text = context for the AI.
+ */
+async function runPromptHook(h: Hook, event: string, payload: any, info: HookInfo, tool: string): Promise<HookResult> {
+  const none: HookResult = { block: false, message: "" };
+  const text = typeof h.prompt === "string" ? h.prompt.trim() : "";
+  if (!text) return { ...none, notice: `prompt hook for ${event} has no "prompt"; skipped` };
+  if (!info.runPrompt) return { ...none, notice: `prompt hooks do not run for ${event}; skipped` };
+  const path = String(payload?.path ?? "");
+  const task = text.replace(/\{\{event\}\}/g, event).replace(/\{\{tool\}\}/g, tool).replace(/\{\{path\}\}/g, path)
+    + "\n\nEvent details (JSON):\n" + JSON.stringify({ event, tool, path, ...(Array.isArray(payload?.touched) ? { touched: payload.touched.slice(0, 50) } : {}) })
+    + "\n\nAnswer with the single word OK if nothing needs doing. Otherwise answer BLOCK: <reason> if the work must not go on, or give short notes for the AI.";
+  const turns = Math.min(PROMPT_HOOK_MAX_TURNS, Math.max(1, Math.floor(Number(h.max_turns) || PROMPT_HOOK_DEFAULT_TURNS)));
+  const secs = Math.min(600, Math.max(1, Number(h.timeout_sec) || PROMPT_HOOK_TIMEOUT_SEC));
+  let ans = "";
+  try { ans = String(await info.runPrompt(task, turns, secs * 1000) ?? "").trim(); }
+  catch (e: any) { return { ...none, notice: `prompt hook failed: ${String(e?.message || e).slice(0, 300)}` }; }
+  if (!ans || /^ok\b[.!\s]*$/i.test(ans)) return none;
+  const b = /^block\b:?\s*([\s\S]*)$/i.exec(ans);
+  if (b) return { block: true, message: (b[1].trim() || "A prompt hook said no.").slice(0, 2000) };
+  return { ...none, context: ans.slice(0, 4000) };
 }
 
 async function runClaude(h: Hook, event: string, root: string, tool: string, args: any, result: string | undefined, info: HookInfo): Promise<HookResult> {

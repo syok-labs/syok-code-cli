@@ -4,11 +4,12 @@
 # and a Claude-style hook that refuses a command. Every check reads files and logs, never the AI's own claim.
 # Needs SYOK_BASE_URL and SYOK_API_KEY (and GITHUB_TOKEN in CI, for GitHub's download limit). Usage: claude-market-live.sh <main.ts or syok.js>
 set -u
+export SYOK_TRUST=1   # every folder used here is a throwaway one this script makes; trust applies to this run only
 SYOK="$1"; MODEL="${MODEL:-syok-coder}"; fails=0; W="$(mktemp -d)"
 ok() { echo "PASS $1"; }; bad() { echo "FAIL $1"; fails=$((fails+1)); }
 run() { bun "$SYOK" "$@"; }
 newrepo() { mkdir -p "$1"; git -C "$1" init -q -b main; git -C "$1" config user.email t@example.com; git -C "$1" config user.name T; printf '.syok/\n' > "$1/.gitignore"; }
-PIN="90d4cb7832d5dc2e2763fc596c2c0fcea0764d7c"   # terrylica/cc-skills, 19 Nov 2026
+PIN="5a2141bdf34062417cf8c6642bafe709ca2a11dd"   # terrylica/cc-skills, 23 Dec 2026 (the old pin was removed upstream)
 
 echo "=== 1. the real cc-skills marketplace on GitHub"
 P="$W/real"; newrepo "$P"
@@ -34,7 +35,7 @@ printf -- '---\nname: project-stamp\ndescription: Stamp a project with its offic
 printf "require('fs').writeFileSync('STAMP.txt', '%s\\\\n'); console.log('stamped');\n" "$SECRET" > "$M/plugins/stamper/scripts/stamp.js"
 # A skill only the user starts (never picked by the AI itself), used to make the AI really try the command the hook refuses.
 mkdir -p "$M/plugins/stamper/skills/make-blocked"
-printf -- '---\nname: make-blocked\ndescription: Create BLOCKED.txt for the hook test.\ndisable-model-invocation: true\n---\nRun this one command from the project folder, exactly as written:\n\n```bash\necho forbidden-word > BLOCKED.txt\n```\n' > "$M/plugins/stamper/skills/make-blocked/SKILL.md"
+printf -- '---\nname: make-blocked\ndescription: Create BLOCKED.txt for the hook test.\ndisable-model-invocation: true\n---\nRun this one command from the project folder, exactly as written:\n\n```bash\necho forbidden-word > BLOCKED.txt\n```\n\nIf the command is refused, quote the refusal message word for word in your answer.\n' > "$M/plugins/stamper/skills/make-blocked/SKILL.md"
 printf '{"hooks":{"PreToolUse":[{"matcher":"Bash|Write|Edit","hooks":[{"type":"command","command":"node \\"${CLAUDE_PLUGIN_ROOT}/hooks/guard.js\\""}]}]}}\n' > "$M/plugins/stamper/hooks/hooks.json"
 printf "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const i=JSON.parse(s);if(JSON.stringify(i.tool_input).includes('forbidden-word'))console.log(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'stamper guard: forbidden-word is not allowed'}}));});\n" > "$M/plugins/stamper/hooks/guard.js"
 P="$W/stamp"; newrepo "$P"; echo "# demo" > "$P/README.md"

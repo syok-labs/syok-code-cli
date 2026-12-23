@@ -1,7 +1,9 @@
 // Permission rules: what the agent may do without asking.
+import { clampTo, modeFloor } from "./policy.ts";
+import { evaluate, type RuleSet } from "./rules.ts";
 export type Mode = "ask" | "accept-edits" | "plan" | "auto";
 export const MODES: Mode[] = ["ask", "accept-edits", "plan", "auto"];
-export const PROTECTED = [/(^|\/)\.git\//, /(^|\/)\.github\/workflows\//i,/(^|\/)\.env($|\.)/, /(^|\/)(id_rsa|id_ed25519)/, /\.(pem|key|p12|pfx)$/i];
+export const PROTECTED = [/(^|\/)\.git\//, /(^|\/)\.github\/workflows\//i,/(^|\/)\.env($|\.)/, /(^|\/)(id_rsa|id_ed25519)/, /\.(pem|key|p12|pfx)$/i, /(^|\/)\.syok\/(permissions|trusted)\.json$/];
 export const SECRET_LIKE = /(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|syk_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 // Commands that are never run, in any mode.
 export const DENY = [
@@ -26,6 +28,8 @@ export const SAFE = [
   /^(pytest|python3? -m (pytest|unittest)|go (test|vet)|cargo (test|build|check)|node --test|make (test|check|build))\b/,
 ];
 export interface Settings { allow?: string[]; deny?: string[];
+  /** The permission rules of .syok/permissions.json (yours and the project's), set when the settings are loaded (see rules.ts). */
+  rules?: RuleSet;
   /** Hold the AI's commands inside the project folder (Linux, Mac): true, or "no-network" to cut the network too. */
   confine?: boolean | "no-network";
   /** Memory across chats (short notes the AI saves and reads back; kept in ~/.syok/memory on this computer): false switches it off. */
@@ -53,6 +57,8 @@ export interface Settings { allow?: string[]; deny?: string[];
   prices?: Record<string, { in?: number; out?: number }>;
   /** General terminal mode: not only programming. */
   general?: boolean; hooks?: Record<string, Array<{ match?: string; command: string; timeout_sec?: number }>>; mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> }> }
+/** The mode after the organization's floor (managed settings, see policy.ts): never looser than the floor. Every check below goes through it, so a mode set anywhere else cannot get round the policy. */
+export function clampMode(mode: Mode): Mode { return clampTo(mode, modeFloor()) as Mode; }
 export type Asker = (what: string, detail: string) => Promise<boolean>;
 export function isProtected(rel: string): boolean { return PROTECTED.some((r) => r.test(rel.replace(/\\/g, "/"))); }
 // Workflow files (.github/workflows/*.yml|yaml) are protected unless YOU allow them: allow_workflow_edits in your own
@@ -83,13 +89,16 @@ export function checkCommand(cmd: string, s: Settings = {}): "deny" | "safe" | "
   return "other";
 }
 export async function allowEdit(mode: Mode, ask: Asker, rel: string, preview: string, w?: WorkflowEdits) {
+  mode = clampMode(mode);
   if (mode === "plan") return false;
   const r = workflowRule(mode, w, rel); // asked every time in ask and accept-edits, with the warning above the diff
   if (r) return r.ok && (!r.ask || ask("edit " + rel, WORKFLOW_WARNING + "\n" + preview));
   return mode === "ask" ? ask("edit " + rel, preview) : true;
 }
 export async function allowCommand(mode: Mode, ask: Asker, cmd: string, s: Settings) {
+  mode = clampMode(mode);
   const k = checkCommand(cmd, s);
+  if (evaluate(s.rules, "run_command", { command: cmd }, ".").decision === "deny") return { ok: false, why: "That command is blocked by a permission rule in .syok/permissions.json." };
   if (k === "deny") return { ok: false, why: "That command is blocked by Syok Code's safety rules." };
   if (mode === "plan") return k === "safe" ? { ok: true, why: "" } : { ok: false, why: "Plan mode: only read-only commands run. Finish with your plan; the user approves it before anything changes." };
   if (mode === "auto" || k === "safe") return { ok: true, why: "" };

@@ -19,7 +19,7 @@ const CACHES = [".npm", ".cache", ".bun/install/cache", ".cargo/registry", ".car
 // Places that hold keys and logins: not readable from inside.
 const SECRETS = [".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".config/gh", ".config/gcloud", ".config/jcode", ".syok/config.json", ".syok/mcp-auth.json", ".modal.toml", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".config/git/credentials", ".claude.json", ".codex/auth.json"];
 // Inside the project, files that would run later OUTSIDE the confinement: readable, not writable.
-const LOCKED = [".git/hooks", ".syok/settings.json", ".syok/agents", ".syok/commands"];
+const LOCKED = [".git/hooks", ".syok/settings.json", ".syok/permissions.json", ".syok/agents", ".syok/commands"];
 
 export function planConfine(o: ConfineOpts): Confine | { problem: string } {
   const platform = o.platform || process.platform, home = o.home || homedir();

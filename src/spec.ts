@@ -1,10 +1,13 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { basename, join, resolve } from "node:path";
 import { runAgent, makeCtx, type Msg } from "./agent.ts";
 import { sessionDiff } from "./tools.ts";
+import { runParallel, describeParallel, workerLimit, isGitProject, type ParallelTask } from "./parallel.ts";
+import { pickProfile } from "./profiles.ts";
+import { detectProject, type Lang } from "./langs.ts";
 
 const SPEC_DIR = ".syok/specs";
 const SLUG_REGEX = /^[a-z0-9-]+$/;
@@ -653,6 +656,11 @@ export async function runSpecRun(slug: string, args: string[], root: string, bas
   const tasks = parseTasks(tasksText);
 
   if (all) {
+    // Tasks that name what they wait for ("depends: 1.1, 2") run in waves; without any, the old one-after-another run stays.
+    if (args.includes("--waves") || (!args.includes("--sequential") && hasDependencies(tasksText))) {
+      await runSpecWaves(slug, args, root, base, key);
+      return;
+    }
     for (const task of tasks) {
       if (task.done) continue;
         await runOneTask(task, slug, root, base, key);
@@ -672,17 +680,8 @@ export async function runSpecRun(slug: string, args: string[], root: string, bas
   }
 }
 
-export async function runOneTask(task: Task, slug: string, root: string, base: string, key: string): Promise<void> {
-    const specDir = join(root, SPEC_DIR, slug);
-  const requirementsPath = join(specDir, "requirements.md");
-  const designPath = join(specDir, "design.md");
-  const tasksPath = join(specDir, "tasks.md");
-
-  const requirementsText = existsSync(requirementsPath) ? readFileSync(requirementsPath, "utf8") : "";
-  const designText = existsSync(designPath) ? readFileSync(designPath, "utf8") : "";
-  const tasksText = existsSync(tasksPath) ? readFileSync(tasksPath, "utf8") : "";
-
-  const taskText = `You are implementing a task for a spec.
+function specTaskPrompt(task: Task, requirementsText: string, designText: string, tasksText: string, extra = ""): string {
+  return `You are implementing a task for a spec.
 
 Task: ${task.title}
 Requirements: ${task.requirements?.join(", ") || "none"}
@@ -696,7 +695,20 @@ ${designText}
 Tasks document:
 ${tasksText}
 
-Please implement this task. You may write files anywhere in the project, but make sure to update the tasks.md file to mark this task as complete when done.`;
+Please implement this task. You may write files anywhere in the project, but make sure to update the tasks.md file to mark this task as complete when done.${extra}`;
+}
+
+export async function runOneTask(task: Task, slug: string, root: string, base: string, key: string): Promise<void> {
+    const specDir = join(root, SPEC_DIR, slug);
+  const requirementsPath = join(specDir, "requirements.md");
+  const designPath = join(specDir, "design.md");
+  const tasksPath = join(specDir, "tasks.md");
+
+  const requirementsText = existsSync(requirementsPath) ? readFileSync(requirementsPath, "utf8") : "";
+  const designText = existsSync(designPath) ? readFileSync(designPath, "utf8") : "";
+  const tasksText = existsSync(tasksPath) ? readFileSync(tasksPath, "utf8") : "";
+
+  const taskText = specTaskPrompt(task, requirementsText, designText, tasksText);
   const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
 
   if (result.stopped !== "error") {
@@ -849,3 +861,269 @@ function checkWritesOnlyInsideSpec(specDir: string, touched: string[]): void {
 }
 
 
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Task waves: tasks.md may say what a task waits for ("depends: 1.1, 2", on the task line or on an indented line under
+// it). Tasks that wait for nothing unfinished form wave 1, the ones that wait only for wave 1 form wave 2, and so on.
+// The tasks of one wave run side by side, each in its own copy of the project; their results are joined before the next wave.
+// ---------------------------------------------------------------------------------------------------------------------
+const TASK_LINE = /^(\s*)-\s+\[([ xX])\]\s*(?:\*\s*)?(\d+(?:\.\d+)*)?\s*(?:\.\s+|\s+)(\S.*)$/;
+const DEPENDS_INLINE = /\(?\bdepends(?:\s+on)?\s*:\s*([^)_]*)\)?/i;
+const DEPENDS_LINE = /^\s*[_*]?\s*depends(?:\s+on)?\s*:\s*(.*?)\s*[_*]?\s*$/i;
+
+export interface WaveTask { id: string; title: string; done: boolean; deps: string[] }
+export interface WavePlan { waves: WaveTask[][]; unnumbered: number }
+interface TaskLine { id: string; title: string; done: boolean; indent: number; line: number; parent?: string; deps: string[]; optional: boolean; children: string[] }
+
+function splitDepends(owner: string, raw: string): string[] {
+  const out: string[] = [];
+  for (const part of raw.split(/[,;\s]+/)) {
+    const id = part.trim().replace(/^task$/i, "").replace(/\.+$/, "");
+    if (!id) continue;
+    if (!/^\d+(\.\d+)*$/.test(id)) throw new Error(`Task ${owner} has a bad depends entry "${part.trim()}". Use task numbers, for example: depends: 1.1, 2`);
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
+}
+function readTaskLines(text: string): { tasks: TaskLine[]; unnumbered: number } {
+  const lines = text.split("\n"); const tasks: TaskLine[] = []; const stack: TaskLine[] = []; let unnumbered = 0; let last: TaskLine | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const m = TASK_LINE.exec(lines[i].replace(/\r$/, ""));
+    if (!m) {
+      const d = last && DEPENDS_LINE.exec(lines[i]);
+      if (last && d && /^\s/.test(lines[i])) last.deps.push(...splitDepends(last.id, d[1]).filter((x) => !last!.deps.includes(x)));
+      continue;
+    }
+    const indent = m[1].length; const id = m[3] || ""; const optional = /\]\s*\*/.test(lines[i]);
+    const t: TaskLine = { id, title: m[4].trim(), done: m[2] !== " ", indent, line: i, deps: [], optional, children: [] };
+    while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
+    if (id) { const inl = DEPENDS_INLINE.exec(t.title); if (inl) { t.deps = splitDepends(id, inl[1]); t.title = t.title.replace(DEPENDS_INLINE, "").replace(/\s+$/, "").trim() || t.title; } }
+    const parent = stack[stack.length - 1]; if (parent && parent.id && id) { t.parent = parent.id; parent.children.push(id); }
+    stack.push(t); last = t;
+    if (!id) { unnumbered++; last = undefined; continue; }
+    tasks.push(t);
+  }
+  return { tasks, unnumbered };
+}
+/** True when any task of tasks.md names something it waits for. */
+export function hasDependencies(text: string): boolean {
+  try { return readTaskLines(text).tasks.some((t) => t.deps.length > 0); } catch { return true; } // a bad entry is reported by the wave planner
+}
+/** The waves (topological layers) of the unfinished tasks. Only tasks without sub-tasks are run; a task that waits for a parent waits for all of its sub-tasks. */
+export function planWaves(text: string): WavePlan {
+  const { tasks, unnumbered } = readTaskLines(text);
+  const byId = new Map<string, TaskLine>();
+  for (const t of tasks) { if (byId.has(t.id)) throw new Error(`Task number ${t.id} appears twice in tasks.md. Give every task its own number.`); byId.set(t.id, t); }
+  const leavesOf = (id: string): string[] => { const t = byId.get(id)!; return t.children.length ? t.children.flatMap(leavesOf) : [id]; };
+  for (const t of tasks) for (const d of t.deps) if (!byId.has(d)) throw new Error(`Task ${t.id} depends on ${d}, but there is no task ${d} in tasks.md.`);
+  const todo = tasks.filter((t) => !t.children.length && !t.done);
+  const need = new Map<string, Set<string>>();
+  for (const t of todo) {
+    const set = new Set<string>();
+    // A task also waits for what its parents wait for.
+    for (let p: TaskLine | undefined = t; p; p = p.parent ? byId.get(p.parent) : undefined) for (const d of p.deps) for (const l of leavesOf(d)) if (!byId.get(l)!.done) set.add(l);
+    need.set(t.id, set);
+  }
+  const waves: WaveTask[][] = []; const left = new Set(todo.map((t) => t.id));
+  while (left.size) {
+    const ready = todo.filter((t) => left.has(t.id) && [...need.get(t.id)!].every((d) => !left.has(d)));
+    if (!ready.length) throw new Error("Dependency cycle in tasks.md: " + findCycle(need, left).join(" -> "));
+    waves.push(ready.map((t) => ({ id: t.id, title: t.title, done: false, deps: [...need.get(t.id)!] })));
+    for (const t of ready) left.delete(t.id);
+  }
+  return { waves, unnumbered };
+}
+function findCycle(need: Map<string, Set<string>>, left: Set<string>): string[] {
+  const seen = new Set<string>(); const path: string[] = [];
+  const visit = (id: string): string[] | null => {
+    const at = path.indexOf(id); if (at >= 0) return [...path.slice(at), id];
+    if (seen.has(id)) return null; seen.add(id); path.push(id);
+    for (const d of need.get(id) || []) if (left.has(d)) { const c = visit(d); if (c) return c; }
+    path.pop(); return null;
+  };
+  for (const id of left) { const c = visit(id); if (c) return c; }
+  return [...left];
+}
+/** The plan in words, printed before anything runs. */
+export function describeWaves(slug: string, plan: WavePlan): string {
+  const n = plan.waves.reduce((a, w) => a + w.length, 0);
+  const L = [`Wave plan for ${slug}: ${n} task${n === 1 ? "" : "s"} in ${plan.waves.length} wave${plan.waves.length === 1 ? "" : "s"}`];
+  plan.waves.forEach((w, i) => L.push(`  Wave ${i + 1} (${w.length > 1 ? "in parallel, " + w.length : "1"} task${w.length === 1 ? "" : "s"}): ` + w.map((t) => `${t.id} ${t.title}` + (t.deps.length ? ` [after ${t.deps.join(", ")}]` : "")).join("; ")));
+  if (plan.unnumbered) L.push(`  (${plan.unnumbered} task${plan.unnumbered === 1 ? " has" : "s have"} no number and cannot be run in waves; they are skipped.)`);
+  return L.join("\n");
+}
+/** Ticks one task (and a parent whose sub-tasks are all done) by changing only the checkbox. Never reopens, never rewrites other lines. */
+export function markTaskDone(text: string, id: string): string {
+  const { tasks } = readTaskLines(text); const byId = new Map(tasks.map((t) => [t.id, t])); const lines = text.split("\n");
+  const tick = (t: TaskLine) => { lines[t.line] = lines[t.line].replace(/\[ \]/, "[x]"); t.done = true; };
+  const t = byId.get(id); if (!t) throw new Error(`Task ${id} not found`);
+  if (!t.done) tick(t);
+  for (let p = t.parent ? byId.get(t.parent) : undefined; p; p = p.parent ? byId.get(p.parent) : undefined) {
+    const kids = p.children.map((c) => byId.get(c)!);
+    if (!p.done && kids.every((k) => k.done) && !kids.every((k) => k.optional)) tick(p); else break;
+  }
+  return lines.join("\n");
+}
+/** `--name value` or `--name=value`; undefined when absent. */
+function flagValue(args: string[], name: string): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i].startsWith(name + "=")) return args[i].slice(name.length + 1);
+    if (args[i] === name) { const v = args[i + 1]; return v && !v.startsWith("--") ? v : undefined; }
+  }
+  return undefined;
+}
+function readSettingsFile(root: string): Record<string, unknown> { try { return JSON.parse(readFileSync(join(root, ".syok", "settings.json"), "utf8")) || {}; } catch { return {}; } }
+const WAVE_NOTE = "\n\nYou are one of several workers running at the same time, each in its own copy of the project. Do only this task. Do NOT edit tasks.md: the program ticks finished tasks itself. Other tasks are done by other workers.";
+
+export async function runSpecWaves(slug: string, args: string[], root: string, base: string, key: string): Promise<void> {
+  const specDir = join(root, SPEC_DIR, slug); const tasksPath = join(specDir, "tasks.md");
+  let plan: WavePlan;
+  try { plan = planWaves(readFileSync(tasksPath, "utf8")); } catch (e: any) { console.error(String(e?.message ?? e)); process.exit(1); }
+  console.log(describeWaves(slug, plan));
+  if (!plan.waves.length) { console.log("Nothing to run: every task is done."); return; }
+  if (args.includes("--dry-run")) return;
+  const mode = (flagValue(args, "--mode") || "ask") as "ask" | "accept-edits" | "plan" | "auto";
+  const settings: Record<string, any> = readSettingsFile(root);
+  const w = flagValue(args, "--workers"); if (w !== undefined) settings.parallel_workers = Math.floor(+w) || 0;
+  const limit = workerLimit(settings); const git = isGitProject(root);
+  const model = "syok-coder"; const profile = pickProfile(model);
+  const read = (f: string) => { const p = join(specDir, f); return existsSync(p) ? readFileSync(p, "utf8") : ""; };
+  const tick = (id: string) => writeFileSync(tasksPath, markTaskDone(readFileSync(tasksPath, "utf8"), id));
+  const fail = (m: string): never => { console.error(m); process.exit(1); };
+  for (let wi = 0; wi < plan.waves.length; wi++) {
+    const wave = plan.waves[wi]; const label = `Wave ${wi + 1}/${plan.waves.length}`;
+    const mk = (t: WaveTask, extra: string) => { const now = read("tasks.md"); return specTaskPrompt({ id: t.id, title: t.title, done: false, optional: false, requirements: findTask(parseTasks(now), t.id)?.requirements }, read("requirements.md"), read("design.md"), now, extra); };
+    if (wave.length === 1 || limit < 2 || !git) {
+      if (wave.length > 1) console.log(`${label}: running ${wave.length} tasks one after another (${!git ? "this folder is not a git repository" : "parallel_workers is below 2"}).`);
+      for (const t of wave) {
+        console.log(`${label}: task ${t.id} ${t.title}`);
+        const r = await runAgent({ root, task: mk(t, ""), mode, base, key });
+        if (r.stopped === "error") fail(`Task "${t.title}" failed.`);
+        tick(t.id);
+      }
+      continue;
+    }
+    console.log(`${label}: running ${wave.length} tasks in parallel (up to ${Math.min(limit, wave.length)} at once), each in its own copy.`);
+    const ctx = makeCtx(root, mode, async () => false, settings, profile);
+    const tasks: ParallelTask[] = wave.map((t) => ({ name: "t" + t.id.replace(/\./g, "-"), task: mk(t, WAVE_NOTE) }));
+    const res = await runParallel({ ctx, tasks, limit, log: (s) => console.log("  " + s), runWorker: async (copy, t) => {
+      const child = makeCtx(copy, mode, async () => false, settings, profile); child.depth = 1;
+      try {
+        const r = await runAgent({ root: copy, task: t.task, base, key, model, mode, settings, profile, ctx: child });
+        if (r.stopped === "error") throw new Error("the worker stopped with an error");
+        return { summary: r.summary, steps: r.steps, stopped: r.stopped };
+      } finally { child.bg.stopAll(); child.pty?.stopAll(); child.lsp?.stopAll(); }
+    } });
+    if (!res.ok) fail("Could not run the wave in parallel: " + res.problem);
+    // Joined or unchanged tasks are done; anything else stops the run before the next wave could build on it.
+    const bad: string[] = [];
+    res.outcomes.forEach((o, i) => { if (o.status === "applied" || o.status === "no-changes") tick(wave[i].id); else bad.push(`${wave[i].id} ${wave[i].title}: ${o.status === "conflict" ? "its change overlaps with an earlier task of this wave (" + o.detail + ")" : "failed (" + o.detail + ")"}`); });
+    console.log(describeParallel(res).split("\n")[0]);
+    if (bad.length) fail(`${label} did not finish. Not done:\n  ` + bad.join("\n  ") + "\nThe tasks that joined are ticked; fix the rest and run the command again.");
+  }
+  console.log("All waves finished.");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Property tests: every property in design.md's "Correctness Properties" gets a test that carries the marker
+// "spec-property: <slug> P<n>". `syok spec props <slug>` asks the AI for the missing ones; --check only lists them.
+// ---------------------------------------------------------------------------------------------------------------------
+export interface SpecProperty { id: string; title: string; text: string }
+const PROP_MARK = /^(?:#{3,6}\s*|[-*]\s+|\d+[.)]\s+)?[*_]*\s*Property\s+(\d+)\s*[:.\-–—]?\s*[*_]*\s*(.*)$/i;
+export function parseCorrectnessProperties(design: string): SpecProperty[] {
+  const head = /^##\s*Correctness Properties\s*$/m.exec(design); if (!head) return [];
+  let body = design.slice(head.index + head[0].length).replace(/^\r?\n/, "");
+  const next = /^##\s(?!#)/m.exec(body); if (next) body = body.slice(0, next.index);
+  const lines = body.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => !/^\s*<!--.*-->\s*$/.test(l));
+  const clean = (s: string) => s.replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
+  const make = (id: string, first: string, rest: string[]): SpecProperty => { const text = [first, ...rest].join("\n").trim(); const title = clean(first) || clean(rest.find((r) => r.trim()) || ""); return { id, title: title.slice(0, 160), text }; };
+  const groups: Array<{ n?: string; first: string; rest: string[] }> = [];
+  if (lines.some((l) => PROP_MARK.test(l))) {
+    for (const l of lines) { const m = PROP_MARK.exec(l); if (m) groups.push({ n: m[1], first: m[2], rest: [] }); else if (groups.length) groups[groups.length - 1].rest.push(l); }
+  } else if (lines.some((l) => /^(?:[-*]|\d+[.)])\s+\S/.test(l))) {
+    for (const l of lines) { const m = /^(?:[-*]|\d+[.)])\s+(\S.*)$/.exec(l); if (m) groups.push({ first: m[1], rest: [] }); else if (groups.length) groups[groups.length - 1].rest.push(l); }
+  } else {
+    for (const para of body.split(/\n\s*\n/)) { const p = para.trim(); if (p) groups.push({ first: p.split("\n")[0], rest: p.split("\n").slice(1) }); }
+  }
+  const used = new Set<string>(); const out: SpecProperty[] = [];
+  groups.forEach((g, i) => { let id = "P" + (g.n ?? i + 1); while (used.has(id)) id += "b"; used.add(id); out.push(make(id, g.first, g.rest)); });
+  return out;
+}
+export interface PropsTarget { dir: string; lang: Lang | undefined; langName: string; ext: string; fastCheck: boolean; file: (slug: string, n: number) => string; comment: string }
+export function detectPropsTarget(root: string): PropsTarget {
+  const lang = detectProject(root)[0]; const id = lang?.id || "typescript"; const ext = lang?.ext[0] || "ts";
+  const dirs = ["test", "tests", "__tests__", "spec"]; const have = dirs.find((d) => existsSync(join(root, d)));
+  const dir = id === "go" ? "." : have || (id === "python" || id === "rust" ? "tests" : "test");
+  let fastCheck = false;
+  if (id === "typescript" || id === "javascript") {
+    try { const pj = JSON.parse(readFileSync(join(root, "package.json"), "utf8")); fastCheck = !!(pj.dependencies?.["fast-check"] || pj.devDependencies?.["fast-check"]); } catch {}
+    if (existsSync(join(root, "node_modules", "fast-check"))) fastCheck = true;
+  }
+  const sfx = (n: number) => (n > 1 ? "-" + n : ""); const us = (n: number) => (n > 1 ? "_" + n : "");
+  const file = (slug: string, n: number) => id === "python" ? `test_spec_${slug.replace(/-/g, "_")}_props${us(n)}.py` : id === "rust" ? `spec_${slug.replace(/-/g, "_")}_props${us(n)}.rs` : id === "go" ? `spec_${slug.replace(/-/g, "_")}_props${us(n)}_test.go` : `spec-${slug}-props${sfx(n)}.test.${ext}`;
+  return { dir, lang, langName: lang?.name || "TypeScript", ext, fastCheck, file, comment: id === "python" || id === "ruby" || id === "bash" ? "#" : "//" };
+}
+const SKIP = new Set(["node_modules", ".git", ".venv", "venv", "target", "dist", "build"]);
+function* walk(dir: string, depth = 0): Generator<string> {
+  if (depth > 6 || !existsSync(dir)) return;
+  for (const e of readdirSync(dir, { withFileTypes: true })) { if (SKIP.has(e.name)) continue; const p = join(dir, e.name); if (e.isDirectory()) yield* walk(p, depth + 1); else yield p; }
+}
+/** Which properties already have a test: the first file under the test folder carrying "spec-property: <slug> <id>". */
+export function findPropertyTests(root: string, slug: string, target: PropsTarget, props: SpecProperty[]): Map<string, string> {
+  const found = new Map<string, string>(); const re = new RegExp(`spec-property:\\s*${slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+(P\\d+b*)\\b`, "g");
+  const base = resolve(root, target.dir);
+  for (const f of walk(base)) {
+    let text: string; try { if (statSize(f) > 1_000_000) continue; text = readFileSync(f, "utf8"); } catch { continue; }
+    for (const m of text.matchAll(re)) if (props.some((p) => p.id === m[1]) && !found.has(m[1])) found.set(m[1], f.slice(resolve(root).length + 1).split("\\").join("/"));
+  }
+  return found;
+}
+function statSize(f: string): number { return statSync(f).size; }
+
+export async function runSpecProps(slug: string, args: string[], root: string, base: string, key: string): Promise<void> {
+  const specDir = join(root, SPEC_DIR, slug);
+  if (!isValidSlug(slug, root) || !existsSync(specDir)) { console.error(`Spec "${slug}" does not exist.`); process.exit(1); }
+  const designPath = join(specDir, "design.md");
+  if (!existsSync(designPath)) { console.error(`Spec "${slug}" has no design.md.`); process.exit(1); }
+  const design = readFileSync(designPath, "utf8"); const props = parseCorrectnessProperties(design);
+  if (!props.length) { console.error(`design.md of "${slug}" has no properties under "## Correctness Properties".`); process.exit(1); }
+  const target = detectPropsTarget(root); const have = findPropertyTests(root, slug, target, props);
+  const missing = props.filter((p) => !have.has(p.id));
+  console.log(`Correctness properties of ${slug}: ${props.length}`);
+  for (const p of props) console.log(`  ${p.id}  ${have.has(p.id) ? "covered  " + have.get(p.id) : "MISSING"}  ${p.title}`);
+  console.log(missing.length ? `${missing.length} of ${props.length} properties have no test.` : "Every property has a test.");
+  if (args.includes("--check") || !missing.length) return;
+
+  const n = (() => { let i = 1; while (existsSync(join(root, target.dir, target.file(slug, i)))) i++; return i; })();
+  const fileName = target.file(slug, n); const rel = (target.dir === "." ? "" : target.dir + "/") + fileName;
+  const style = target.fastCheck
+    ? "The project has fast-check: write each property with fc.assert(fc.property(...)) and sensible arbitraries."
+    : `Do not add any library: write each property as a plain loop of at least 100 randomized cases in ${target.langName}, using a small seeded random generator, and put the seed and the failing input in the failure message so a failure can be repeated.`;
+  const text = `You are writing property-based tests for the spec "${slug}".
+
+Language: ${target.langName}${target.lang?.test ? " (test command: " + target.lang.test + ")" : ""}. The test file will be saved as ${rel}.
+${style}
+
+Write one test per property below. Put this exact marker in a ${target.comment} comment right above each test, so the tests can be found again: ${target.comment} spec-property: ${slug} <ID>   (for example: ${target.comment} spec-property: ${slug} ${missing[0].id})
+Read the project's real code first (you may only read) and import the real functions; never test a copy. Never weaken a property to make it pass: if the code breaks a property, the test should fail.
+
+Properties to cover:
+${missing.map((p) => `### ${p.id}\n${p.text}`).join("\n\n")}
+
+Design document, for context:
+${design.slice(0, 20000)}
+
+Reply with ONE fenced code block that holds the whole test file, and nothing that must be saved outside it.`;
+  const r = await runAgent({ root, task: text, mode: "plan", base, key });
+  if (r.stopped === "error") { console.error("Could not generate the property tests: the AI service failed."); process.exit(1); }
+  const blocks = [...r.summary.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((m) => m[1]).sort((a, b) => b.length - a.length);
+  if (!blocks.length || !blocks[0].trim()) { console.error("The AI did not return a test file in a code block. Nothing was written."); process.exit(1); }
+  const code = blocks[0].replace(/\s+$/, "") + "\n";
+  const got = missing.filter((p) => new RegExp(`spec-property:\\s*${slug}\\s+${p.id}\\b`).test(code));
+  if (!got.length) { console.error("The test file has no spec-property markers, so it could not be matched to the properties. Nothing was written."); process.exit(1); }
+  mkdirSync(join(root, target.dir), { recursive: true }); writeFileSync(join(root, target.dir, fileName), code);
+  console.log(`Wrote ${rel} with tests for: ${got.map((p) => p.id).join(", ")}.`);
+  const lacking = missing.filter((p) => !got.includes(p));
+  if (lacking.length) console.log(`Still without a test: ${lacking.map((p) => p.id).join(", ")}. Run the command again.`);
+  if (target.lang?.test) console.log(`Run them with: ${target.lang.test}`);
+}
