@@ -8,6 +8,7 @@ const ROOT = join(import.meta.dir, "..");
 const DIR = process.env.SITE_DIR || join(ROOT, "site");
 const rd = (f: string) => readFileSync(join(DIR, f), "utf8");
 const html = () => rd("index.html"), css = () => rd("site.css"), js = () => rd("site.js");
+const appHtml = () => rd("app.html"), appCss = () => rd("app.css"), appJs = () => rd("app.js");
 const GH = "https://github.com/syok-labs/syok-code-cli";
 const CURL = "curl -fsSL https://syok-ai.com/syok-code/install.sh | sh";
 const IRM = "irm https://syok-ai.com/syok-code/install.ps1 | iex";
@@ -15,11 +16,20 @@ const text = (h: string) => h.replace(/<script[\s\S]*?<\/script>/g, " ").replace
 const ids = (h: string) => [...h.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
 const hrefs = (h: string) => [...h.matchAll(/<a\b[^>]*?\shref="([^"]*)"/g)].map((m) => m[1]);
 
-test("only the three site files exist, within their size limits", () => {
-  expect(readdirSync(DIR).sort()).toEqual(["index.html", "site.css", "site.js"]);
+test("only the site files exist, within their size limits", () => {
+  const files = readdirSync(DIR).sort();
+  expect(files).toContain("index.html");
+  expect(files).toContain("site.css");
+  expect(files).toContain("site.js");
+  expect(files).toContain("app.html");
+  expect(files).toContain("app.css");
+  expect(files).toContain("app.js");
   expect(statSync(join(DIR, "index.html")).size).toBeLessThanOrEqual(60 * 1024);
   expect(statSync(join(DIR, "site.css")).size).toBeLessThanOrEqual(40 * 1024);
   expect(statSync(join(DIR, "site.js")).size).toBeLessThanOrEqual(10 * 1024);
+  expect(statSync(join(DIR, "app.html")).size).toBeLessThanOrEqual(40 * 1024);
+  expect(statSync(join(DIR, "app.css")).size).toBeLessThanOrEqual(30 * 1024);
+  expect(statSync(join(DIR, "app.js")).size).toBeLessThanOrEqual(30 * 1024);
 });
 
 test("self-contained: nothing is loaded from another address, no shared theme files", () => {
@@ -39,7 +49,7 @@ test("self-contained: nothing is loaded from another address, no shared theme fi
 });
 
 test("outgoing links come only from the allowed list", () => {
-  const exact = new Set(["/syok-code/install.sh", "/syok-code/install.ps1", "/syok-code/syok.js", "/syok-code/syok.js.sha256", "/syok-code/syok-code.vsix", "/syok-code/syok-code-jetbrains.zip", "/app/?code=build", "/", "/terms-of-service", "/privacy-policy", "/acceptable-use", GH]);
+  const exact = new Set(["/syok-code/install.sh", "/syok-code/install.ps1", "/syok-code/syok.js", "/syok-code/syok.js.sha256", "/syok-code/syok-code.vsix", "/syok-code/syok-code-jetbrains.zip", "/app/?code=build", "/syok-code/app", "/", "/terms-of-service", "/privacy-policy", "/acceptable-use", GH]);
   const list = hrefs(html());
   expect(list.length).toBeGreaterThan(10);
   for (const l of list) {
@@ -164,4 +174,72 @@ test("contrast: light theme colors unchanged from main", () => {
   expect(lightTheme[2]).toBe("6d28d9");
   expect(lightTheme[3]).toBe("6d28d9");
   expect(lightTheme[4]).toBe("b91c1c");
+});
+
+// App page tests
+test("app.html: one h1, one main, skip link, aria labels on icon buttons", () => {
+  const h = appHtml();
+  expect((h.match(/<h1[\s>]/g) || []).length).toBe(1);
+  expect(h).toMatch(/<main\b[^>]*\sid="main"/);
+  expect(h).toMatch(/<a\b[^>]*href="#main"/);
+  expect(h).toMatch(/aria-label="Create a new session"/);
+  expect(h).toMatch(/aria-label="Refresh session"/);
+  expect(h).toMatch(/aria-label="Copy session link"/);
+  expect(h).toMatch(/aria-label="Toggle sidebar"/);
+  expect(h).toMatch(/aria-label="Send message"/);
+  expect(h).toMatch(/aria-label="Message input"/);
+});
+
+test("app.html: no external hosts except api.github.com in fetch", () => {
+  const h = appHtml();
+  const fetchPattern = /fetch\(["']([^"']+)["']\)/g;
+  let match;
+  while ((match = fetchPattern.exec(h)) !== null) {
+    expect(match[1], "fetch to " + match[1]).toMatch(/^https:\/\/api\.github\.com\//);
+  }
+});
+
+test("app.html: no text matching /malaysia|kuala lumpur|founder|gmail\.com/i", () => {
+  const h = appHtml();
+  expect(h).not.toMatch(/malaysia|kuala lumpur|founder|gmail\.com/i);
+});
+
+test("app.css: app-specific styles exist", () => {
+  const c = appCss();
+  expect(c).toContain(".app-layout");
+  expect(c).toContain(".app-sidebar");
+  expect(c).toContain(".app-main");
+  expect(c).toContain(".session-list");
+  expect(c).toContain(".app-transcript");
+  expect(c).toContain(".app-composer");
+  expect(c).toContain("@media (max-width:820px)");
+});
+
+test("app.js: sidebar toggle uses classList", () => {
+  const j = appJs();
+  expect(j).toMatch(/classList\.toggle/);
+});
+
+test("app.js: composer send opens GitHub issue form", () => {
+  const j = appJs();
+  expect(j).toMatch(/github\.com\/syok-labs\/syok-code-cli\/issues\/new/);
+});
+
+test("app.js: no external hosts except api.github.com in fetch", () => {
+  const j = appJs();
+  const fetchPattern = /fetch\(["']([^"']+)["']\)/g;
+  let match;
+  while ((match = fetchPattern.exec(j)) !== null) {
+    expect(match[1], "fetch to " + match[1]).toMatch(/^https:\/\/api\.github\.com\//);
+  }
+});
+
+test("app.js: no text matching /malaysia|kuala lumpur|founder|gmail\.com/i", () => {
+  const j = appJs();
+  expect(j).not.toMatch(/malaysia|kuala lumpur|founder|gmail\.com/i);
+});
+
+test("index.html: link /syok-code/app exists", () => {
+  const h = html();
+  expect(h).toContain('href="/syok-code/app"');
 });

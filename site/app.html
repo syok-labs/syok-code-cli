@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Syok Code: session</title>
+<link rel="stylesheet" href="/syok-code/site.css" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+<div class="wrap nav-in">
+<a class="brand" href="/syok-code/" aria-label="Syok Code, back to landing page"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
+<nav aria-label="Main">
+<ul class="links">
+<li><a href="/syok-code/">Home</a></li>
+</ul>
+</nav>
+</div>
+</header>
+
+<main id="main">
+<div class="app-layout">
+<div class="app-sidebar" id="sidebar">
+<div class="sidebar-header">
+<div class="brand">Syok Code</div>
+<div class="sidebar-heading">SESSIONS</div>
+<button class="icon-btn" id="new-session" type="button" aria-label="Create a new session">+</button>
+</div>
+<div class="session-list" id="session-list">
+<div class="session-item loading">Loading sessions...</div>
+</div>
+<div class="sidebar-footer">
+<div class="sidebar-links">
+<a href="#" class="sidebar-link">Schedule</a>
+<a href="#" class="sidebar-link">Agent Config</a>
+<a href="#" class="sidebar-link">Settings</a>
+</div>
+<div class="account-row">
+<div class="account-avatar"></div>
+<div class="account-name">Guest</div>
+</div>
+</div>
+</div>
+
+<div class="app-main">
+<div class="app-header">
+<h1 id="session-title">Select a session</h1>
+<div class="app-actions">
+<button class="icon-btn" id="refresh" type="button" aria-label="Refresh session">↻</button>
+<button class="icon-btn" id="copy-link" type="button" aria-label="Copy session link">🔗</button>
+<button class="icon-btn" id="toggle-sidebar" type="button" aria-label="Toggle sidebar">☰</button>
+</div>
+</div>
+
+<div class="app-transcript" id="transcript">
+<div class="empty-state">
+<p>No session selected</p>
+<p>Choose a session from the sidebar or create a new one.</p>
+</div>
+</div>
+
+<div class="app-composer">
+<div class="composer-input-wrapper">
+<textarea id="composer" placeholder="Ask a question or describe a task..." aria-label="Message input"></textarea>
+<div class="composer-actions">
+<button class="icon-btn" id="send" type="button" aria-label="Send message">→</button>
+</div>
+</div>
+<div class="composer-meta">
+<span class="composer-repo">syok-labs/syok-code-cli</span>
+<span class="composer-model">Auto</span>
+</div>
+</div>
+</div>
+</div>
+</main>
+
+<script src="/syok-code/site.js"></script>
+<script src="/syok-code/app.js"></script>
+</body>
+</html>
