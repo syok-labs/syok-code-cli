@@ -5,7 +5,9 @@ import { workerLimit, isGitProject } from "./parallel.ts";
 import { resolve, relative, dirname, join, sep, isAbsolute } from "node:path";
 import { spawnSync } from "node:child_process";
 import { spawnCommand, killTree, cleanEnv } from "./shell.ts";
-import { editBlocked, SECRET_LIKE, allowEdit, allowCommand, checkCommand, type Mode, type Asker, type Settings, type WorkflowEdits } from "./perm.ts";
+import { toolDisabled } from "./policy.ts";
+import { evaluate, describeRule } from "./rules.ts";
+import { editBlocked, clampMode, SECRET_LIKE, allowEdit, allowCommand, checkCommand, WORKFLOW_WARNING, type Mode, type Asker, type Settings, type WorkflowEdits } from "./perm.ts";
 import type { Profile } from "./profiles.ts";
 import { unifiedDiff } from "./diff.ts";
 import { Bg } from "./bg.ts";
@@ -95,7 +97,8 @@ export function toolDefs(c: Ctx): any[] {
   if (!c.skillsOn) t = t.filter((x) => x.function.name !== "skill");
   if (c.depth > 0) t = t.filter((x) => x.function.name !== "todo"); // the main agent's own plan; helpers report back instead
   if (c.mode === "plan" || c.sandbox || !ptySupported()) t = t.filter((x) => !PTY_TOOLS.has(x.function.name));
-  return c.allowed ? t : [...t, ...c.mcp.flatMap((m) => m.defs())];
+  t = c.allowed ? t : [...t, ...c.mcp.flatMap((m) => m.defs())];
+  return t.filter((x) => !toolDisabled(x.function.name)); // tools the organization's policy switches off (managed settings)
 }
 /** Everything changed in this session, as a unified diff (for /diff). */
 export function sessionDiff(c: Ctx): string {
@@ -109,7 +112,7 @@ export function sessionDiff(c: Ctx): string {
 }
 export interface Ctx { /** Where memory notes are kept, when not the usual place (tests). */ memoryDir?: string; /** Language helpers started for this project, if any. */ lsp?: LspSet; agents?: Agent[]; root: string; mode: Mode; ask: Asker; settings: Settings; profile: Profile; snapshots: Map<string, string | null>; touched: Set<string>; ran: { tests: boolean; commands: number; declined: number }; bg: Bg; /** Interactive terminals (made on first use). */ pty?: Pty; mcp: McpClient[]; depth: number; allowed?: Set<string>; web?: WebDeps; webOk?: { hosts: Set<string>; search: boolean }; sandbox?: (cmd: string, secs: number) => Promise<string>; sandboxPut?: (rel: string, content: string | null) => Promise<string>; /** The user has skills the AI may open by itself (the skill tool). */ skillsOn?: boolean; /** The main agent's todo list (saved with the chat). */ todos?: TodoItem[]; /** Set when the todo tool changed the list, so the loop can show it. */ todoChanged?: boolean; /** Workflow-file edits the user allowed (never from a project's settings); unset = blocked. */ workflowEdits?: WorkflowEdits; /** Pictures from view_image and tool servers, waiting to be shown to the AI after this step's tool results. */ images?: { label: string; url: string }[]; /** This job's budget of AI calls (action.maxAiCalls): one shared counter for the whole job, helpers included. */ aiBudget?: { limit: number; used: number }; /** This job's spend cap (action.maxCostUsd): one shared estimate in US dollars for the whole job, helpers included; `warned` stops the no-price warning after one line. */ costCap?: { limit: number; prices: Record<string, { in?: number; out?: number }>; warned: boolean } }
 export function makeCtx(root: string, mode: Mode, ask: Asker, settings: Settings, profile: Profile): Ctx {
-  return { root: resolve(root), mode, ask, settings, profile, snapshots: new Map(), touched: new Set(), ran: { tests: false, commands: 0, declined: 0 }, bg: new Bg(), mcp: [], depth: 0, webOk: { hosts: new Set(), search: false }, agents: settings.agents === false ? [] : loadAgents(resolve(root)) };
+  return { root: resolve(root), mode: clampMode(mode), ask, settings, profile, snapshots: new Map(), touched: new Set(), ran: { tests: false, commands: 0, declined: 0 }, bg: new Bg(), mcp: [], depth: 0, webOk: { hosts: new Set(), search: false }, agents: settings.agents === false ? [] : loadAgents(resolve(root)) };
 }
 /** .syokignore / ~/.syok/ignore: the error text when this path is off limits to the file tools, else null. */
 function offLimits(c: Ctx, abs: string): string | null {
@@ -210,9 +213,27 @@ export function reindentToFile(fileLines: string[], oldLines: string[], newText:
   return out.join("\n");
 }
 
+/** The permission rules (.syok/permissions.json) in front of every tool: deny stops it, ask asks even in auto mode, allow skips the usual question. */
 export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
+  const v = c.settings.rules ? evaluate(c.settings.rules, name, a, c.root) : null;
+  if (!v || v.decision === "none") return runToolInner(c, name, a);
+  const why = describeRule(v.rule!);
+  if (v.decision === "deny") return `Error: ${name} was blocked by the permission rule ${why}. Do not try to get around it; choose another way or tell the user.`;
+  let ok = v.decision === "allow";
+  if (v.decision === "ask") {
+    if (c.mode === "plan") return `Error: plan mode: ${name} needs the user's approval (permission rule ${why}).`;
+    ok = await c.ask(`${name} (asked by the permission rule ${v.rule!.raw})`, JSON.stringify(a ?? {}).slice(0, 800));
+    if (!ok) return `The user did not allow this (permission rule ${why}).`;
+  }
+  if (!ok || c.mode === "plan") return runToolInner(c, name, a);
+  const orig = c.ask; // allowed (or just approved): the usual question is skipped, except the workflow-file warning, which is always asked
+  c.ask = async (w, d) => (d.includes(WORKFLOW_WARNING) ? orig(w, d) : true);
+  try { return await runToolInner(c, name, a); } finally { c.ask = orig; }
+}
+async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
   try {
     if (c.allowed && !c.allowed.has(name)) return `Error: ${name} is not available to this helper.`;
+    if (toolDisabled(name)) return `Error: ${name} is switched off by your organization's policy.`;
     if (name.startsWith("mcp__")) {
       const [, srv, ...rest] = name.split("__");
       const m = c.mcp.find((x) => x.name === srv);
