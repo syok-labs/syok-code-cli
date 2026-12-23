@@ -138,7 +138,8 @@ test("the workflow file: written once, asks for the right permissions, and passe
   expect(WORKFLOW).toContain("contents: write"); expect(WORKFLOW).toContain("pull-requests: write"); expect(WORKFLOW).toContain("issues: write");
   expect(WORKFLOW).toContain("curl -fsSL https://syok-ai.com/syok-code/install.sh | sh"); expect(WORKFLOW).toContain("run: syok action");
   // No user-written text is ever pasted into a shell line (that would let a comment run commands): expressions appear only in if:, env: and concurrency:.
-  for (const line of WORKFLOW.split("\n")) if (line.includes("${{")) expect(/^\s*(if:|group:|SYOK_BASE_URL:|SYOK_API_KEY:|GH_TOKEN:)/.test(line), line).toBe(true);
+  for (const line of WORKFLOW.split("\n")) if (line.includes("${{")) expect(/^\s*(if:|group:|SYOK_BASE_URL:|SYOK_API_KEY:|GH_TOKEN:|SLACK_BOT_TOKEN:|SLACK_CHANNELS:)/.test(line), line).toBe(true);
+  expect(WORKFLOW).toContain("SLACK_CHANNELS: ${{ vars.SLACK_CHANNELS }}"); // the channel list the job reads comes from a repository variable
   expect(WORKFLOW).not.toMatch(/pull_request_target/);
 });
 
@@ -365,4 +366,15 @@ test("cc-a4: an issue without required files or rules gets no completion check",
   let got: any = "unset";
   const h = harness(comment("@syok set the value to 2"), "issue_comment", async (t, o: any, work) => { got = o.completion; return edit("a.js", "module.exports = 2;\n")(t, o, work); });
   await h.go(); expect(got).toBeUndefined(); expect(h.bodies.at(-1)).not.toContain("NOT DONE"); expect(h.bodies.at(-1)).not.toContain("not checked by Syok Code");
+});
+
+test("github-action --minutes: default keeps 30/25, 120 gives 120/115, bad values write nothing", () => {
+  expect(WORKFLOW).toContain("timeout-minutes: 30\n"); expect(WORKFLOW).toContain("+ 25 * 60 ))");
+  const main = join(import.meta.dir, "..", "src", "main.ts");
+  const go = (...a: string[]) => { const d = tmpProject({}); const r = spawnSync("bun", [main, "github-action", "--cwd", d, ...a], { encoding: "utf8", env: { ...process.env, HOME: d } }); return { r, file: join(d, WORKFLOW_PATH) }; };
+  const ok = go(); expect(ok.r.status).toBe(0); expect(readFileSync(ok.file, "utf8")).toBe(WORKFLOW); expect(ok.r.stdout).not.toContain("GitHub Actions minutes: free");
+  const long = go("--minutes", "120"); expect(long.r.status).toBe(0);
+  const y = readFileSync(long.file, "utf8"); expect(y).toContain("timeout-minutes: 120\n"); expect(y).toContain("+ 115 * 60 ))"); expect(long.r.stdout).toContain("120 minutes"); expect(long.r.stdout).toContain("free on public repositories");
+  for (const bad of ["9", "351", "abc", "30.5", ""]) { const b = go("--minutes", bad); expect(b.r.status, bad).toBe(2); expect(existsSync(b.file), bad).toBe(false); expect(b.r.stderr).toContain("--minutes"); }
+  expect(writeWorkflow(tmpProject({}), false, 5).ok).toBe(false);
 });
