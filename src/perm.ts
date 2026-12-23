@@ -35,6 +35,8 @@ export interface Settings { allow?: string[]; deny?: string[];
   lsp?: false | Record<string, { command: string; args?: string[] } | false>;
   /** Parallel editing: how many workers may change the project at the same time, each in its own copy (default 2, at most 8). 0 or false switches it off. */
   parallel_workers?: number | boolean;
+  /** Reasoning effort: low, medium, high or max. Unset sends nothing. The --effort flag and SYOK_EFFORT win over this. */
+  effort?: string;
   /** The usage history in ~/.syok/usage (token counts per AI call, never the text): false switches it off. */
   usage_log?: boolean;
   /** Skills the AI may open by itself (it is shown their names and descriptions): false switches that off; /<skill> still works. */

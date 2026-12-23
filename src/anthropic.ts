@@ -1,5 +1,6 @@
 /** Pure functions to translate between OpenAI-style and Anthropic Messages API. No network. */
 import { maxTokensFromEnv } from "./agent.ts";
+import { effortFromEnv, thinkingBody } from "./effort.ts";
 
 /** The OpenAI-style body that chat() already builds. */
 export interface OpenAIBody {
@@ -92,6 +93,9 @@ export function toMessagesRequest(body: OpenAIBody, env: Record<string, string |
     max_tokens: finalMaxTokens,
     messages: anthropicMessages,
   };
+
+  // Reasoning effort (SYOK_EFFORT): extended thinking with a budget; max_tokens stays above it. Anthropic needs temperature left out then (it is never sent here).
+  Object.assign(request, thinkingBody(effortFromEnv(env), finalMaxTokens));
 
   if (systemBlocks.length > 0) request.system = systemBlocks;
   if (anthropicTools.length > 0) request.tools = anthropicTools;

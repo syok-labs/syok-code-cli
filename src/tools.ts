@@ -20,6 +20,7 @@ import { findSymbol, describeSymbol, outline as symbolOutline, describeOutline, 
 import { applyTodo, TODO_MAX_ITEMS, TODO_MAX_TEXT, type TodoItem } from "./todo.ts";
 import { peekFile, PEEK_MODES } from "./peek.ts";
 import { loadImage } from "./image.ts";
+import { loadIgnore, ignoredOnDisk, commandTouchesIgnored, IGNORE_FILE, globalIgnorePath, type Ignore } from "./ignore.ts";
 
 /** Wait for a just-started job's first output: at least 700 ms, then keep checking every 100 ms while it prints nothing and still runs, at most 3000 ms in total. */
 export async function waitForFirstOutput(
@@ -110,6 +111,16 @@ export interface Ctx { /** Where memory notes are kept, when not the usual place
 export function makeCtx(root: string, mode: Mode, ask: Asker, settings: Settings, profile: Profile): Ctx {
   return { root: resolve(root), mode, ask, settings, profile, snapshots: new Map(), touched: new Set(), ran: { tests: false, commands: 0, declined: 0 }, bg: new Bg(), mcp: [], depth: 0, webOk: { hosts: new Set(), search: false }, agents: settings.agents === false ? [] : loadAgents(resolve(root)) };
 }
+/** .syokignore / ~/.syok/ignore: the error text when this path is off limits to the file tools, else null. */
+function offLimits(c: Ctx, abs: string): string | null {
+  const why = ignoredOnDisk(loadIgnore(c.root), abs);
+  return why ? `Error: ${relative(c.root, abs).split(sep).join("/") || "."} is listed in ${why}, so it is off limits.` : null;
+}
+/** The ignore files themselves cannot be edited by the AI (it could otherwise open its own gate). */
+function ignoreFileEdit(c: Ctx, abs: string): string | null {
+  const hit = abs === join(c.root, IGNORE_FILE) || abs === globalIgnorePath();
+  return hit ? `Error: ${relative(c.root, abs).split(sep).join("/")} is the ignore list. Only the user can change it.` : null;
+}
 function safePath(c: Ctx, p: string): { abs: string; rel: string } {
   const abs = resolve(c.root, p || ".");
   const rel = relative(c.root, abs).split(sep).join("/");
@@ -126,11 +137,13 @@ function globRe(g: string): RegExp {
   }
   return new RegExp("^" + r + "$");
 }
-function walk(dir: string, root: string, out: string[] = [], limit = 5000): string[] {
+function walk(dir: string, root: string, out: string[] = [], limit = 5000, ig?: Ignore): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (out.length >= limit) break;
-    if (e.isDirectory()) { if (!SKIP.has(e.name)) walk(join(dir, e.name), root, out, limit); }
-    else out.push(relative(root, join(dir, e.name)).split(sep).join("/"));
+    const rel = relative(root, join(dir, e.name)).split(sep).join("/");
+    if (ig && (ig.isIgnored(rel, e.isDirectory()) || (e.isSymbolicLink() && ignoredOnDisk(ig, join(dir, e.name))))) continue; // .syokignore: skipped without a word
+    if (e.isDirectory()) { if (!SKIP.has(e.name)) walk(join(dir, e.name), root, out, limit, ig); }
+    else out.push(rel);
   }
   return out;
 }
@@ -212,6 +225,7 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
     }
     switch (name) {
       case "view_image": {
+        { const off = offLimits(c, resolve(c.root, String(a.path || ""))); if (off) return off; }
         const r = loadImage(c.root, String(a.path || ""));
         if ("error" in r) return `Error: ${String(a.path || "")}: ${r.error}.`;
         (c.images ||= []).push({ label: r.rel, url: r.url });
@@ -219,11 +233,14 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "list_files": {
         const { abs, rel } = safePath(c, a.path);
-        const es = readdirSync(abs, { withFileTypes: true }).filter((e) => !SKIP.has(e.name)).map((e) => (e.isDirectory() ? e.name + "/" : e.name)).sort();
+        { const off = offLimits(c, abs); if (off) return off; }
+        const ig = loadIgnore(c.root);
+        const es = readdirSync(abs, { withFileTypes: true }).filter((e) => !SKIP.has(e.name) && !ig.isIgnored(join(abs, e.name), e.isDirectory()) && !(e.isSymbolicLink() && ignoredOnDisk(ig, join(abs, e.name)))).map((e) => (e.isDirectory() ? e.name + "/" : e.name)).sort();
         return es.length ? es.join("\n") : `(${rel} is empty)`;
       }
       case "read_file": {
         const { abs, rel } = safePath(c, a.path);
+        { const off = offLimits(c, abs); if (off) return off; }
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use list_files or find_files.`;
         if (statSync(abs).isDirectory()) return `Error: ${rel} is a folder. Use list_files.`;
         if (statSync(abs).size > 2_000_000) return "Error: file is larger than 2 MB. Use peek_file (summary, patterns, sample, around, columns) or search.";
@@ -234,9 +251,11 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "search": {
         const { abs } = safePath(c, a.path || ".");
+        { const off = offLimits(c, abs); if (off) return off; }
+        const ig = loadIgnore(c.root);
         let re: RegExp; try { re = new RegExp(a.pattern); } catch { return "Error: that is not a valid regular expression."; }
         const gre = a.glob ? globRe(a.glob.includes("/") ? a.glob : "**/" + a.glob) : null;
-        const files = statSync(abs).isDirectory() ? walk(abs, c.root) : [relative(c.root, abs)];
+        const files = statSync(abs).isDirectory() ? walk(abs, c.root, [], 5000, ig) : [relative(c.root, abs)];
         const out: string[] = [];
         for (const f of files) {
           if (gre && !gre.test(f)) continue;
@@ -251,7 +270,8 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
         const name = String(a.name || "").trim();
         if (!/^[A-Za-z_$][A-Za-z0-9_$]*[?!]?$/.test(name)) return "Error: give one name (letters, digits, _ or $), for example find_symbol name=parseConfig. For other text use search.";
         const { abs } = safePath(c, a.path || ".");
-        const files = statSync(abs).isDirectory() ? walk(abs, c.root) : [relative(c.root, abs).split(sep).join("/")];
+        { const off = offLimits(c, abs); if (off) return off; }
+        const files = statSync(abs).isDirectory() ? walk(abs, c.root, [], 5000, loadIgnore(c.root)) : [relative(c.root, abs).split(sep).join("/")];
         return cut(describeSymbol(name, findSymbol(name, files, readSmall(c.root)), a.show === "definition" || a.show === "usages" ? a.show : "both"), c.profile.maxToolChars);
       }
       case "remember": {
@@ -270,19 +290,22 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "lsp": {
         if (c.settings.lsp === false) return "Error: language helpers are switched off in the settings.";
+        if (a.path) { const off = offLimits(c, resolve(c.root, String(a.path))); if (off) return off; }
         const set = (c.lsp ||= new LspSet(c.root, c.settings.lsp));
         if (a.action === "rename") { try { return cut(await lspRename(c, set, a), c.profile.maxToolChars); } catch (e: any) { return "Error: " + String(e?.message || e).slice(0, 500); } }
-        try { return cut(await lspTool(set, c.root, a, [...c.touched].map((f) => join(c.root, f))), c.profile.maxToolChars); }
+        try { const ig = loadIgnore(c.root); const raw = await lspTool(set, c.root, a, [...c.touched].map((f) => join(c.root, f))); return cut(ig.empty ? raw : raw.split("\n").filter((l) => { const m = /^\s*([^\s:][^:]*?):\d+/.exec(l); return !(m && ignoredOnDisk(ig, resolve(c.root, m[1]))); }).join("\n"), c.profile.maxToolChars); }
         catch (e: any) { return "Error: " + String(e?.message || e).slice(0, 500); }
       }
       case "peek_file": {
         const { abs, rel } = safePath(c, a.path);
+        { const off = offLimits(c, abs); if (off) return off; }
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use list_files or find_files.`;
         const real = relative(realpathSync(c.root), realpathSync(abs)); if (real.startsWith("..") || isAbsolute(real)) return "Error: that file is a link to a place outside the project folder.";
         return cut(await peekFile(abs, rel, a), c.profile.maxToolChars || 12000);
       }
       case "outline": {
         const { abs, rel } = safePath(c, a.path);
+        { const off = offLimits(c, abs); if (off) return off; }
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use list_files or find_files.`;
         if (statSync(abs).isDirectory()) return `Error: ${rel} is a folder. Use list_files.`;
         const text = readSmall(c.root)(rel); if (text === null) return "Error: that file is too large or is not text.";
@@ -290,11 +313,12 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "find_files": {
         const re = globRe(a.pattern.includes("/") ? a.pattern : "**/" + a.pattern);
-        const out = walk(c.root, c.root).filter((f) => re.test(f)).slice(0, 200);
+        const out = walk(c.root, c.root, [], 5000, loadIgnore(c.root)).filter((f) => re.test(f)).slice(0, 200);
         return out.length ? out.join("\n") : "No files match.";
       }
       case "write_file": {
         const { abs, rel } = safePath(c, a.path);
+        { const off = ignoreFileEdit(c, abs) || offLimits(c, abs); if (off) return off; }
         const blocked = editBlocked(c.mode, c.workflowEdits, rel); if (blocked) return blocked;
         if (SECRET_LIKE.test(a.content || "")) return "Error: the content looks like a secret key or token. Not written.";
         if (!(await allowEdit(c.mode, c.ask, rel, existsSync(abs) ? unifiedDiff(readFileSync(abs, "utf8"), a.content ?? "", rel) : "new file " + rel + "\n" + (a.content || "").slice(0, 1200), c.workflowEdits))) return "The user did not allow this change.";
@@ -303,6 +327,7 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "edit_file": {
         const { abs, rel } = safePath(c, a.path);
+        { const off = ignoreFileEdit(c, abs) || offLimits(c, abs); if (off) return off; }
         const blocked = editBlocked(c.mode, c.workflowEdits, rel); if (blocked) return blocked;
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use write_file to create it.`;
         if (SECRET_LIKE.test(a.new_text || "")) return "Error: the new text looks like a secret key or token. Not written.";
@@ -323,6 +348,7 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "run_command": {
         const cmd = String(a.command || "");
+        { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
         const p = await allowCommand(c.mode, c.ask, cmd, c.settings);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
@@ -332,6 +358,7 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "bg_start": {
         const cmd = String(a.command || "");
+        { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
         const p = await allowCommand(c.mode, c.ask, cmd, c.settings);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
@@ -341,6 +368,7 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "job_start": {
         const cmd = String(a.command || "");
+        { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
         const p = await allowCommand(c.mode, c.ask, cmd, c.settings);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
@@ -357,6 +385,7 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
         if (c.mode === "plan") return "Not run. Plan mode: interactive terminals are not available. Finish with your plan; the user approves it before anything changes.";
         const cmd = String(a.command || "").trim();
         if (!cmd) return "Error: give the command to start.";
+        { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
         if (checkCommand(cmd, c.settings) === "deny") { c.ran.declined++; return "Not run. That command is blocked by Syok Code's safety rules."; }
         const bare = bareShell(cmd);
         if (bare) { c.ran.declined++; return `Not run. ${cmd.slice(0, 80)} would start ${bare}. A shell inside a terminal would let typed commands skip Syok Code's checks (and in ask mode, your approval of each command), so plain shells are refused. Run shell commands with run_command, and use pty_start for the program itself (for example: python3 -m pdb app.py).`; }
@@ -425,6 +454,7 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
 async function lspRename(c: Ctx, set: LspSet, a: any): Promise<string> {
   const plan = await planRename(set, c.root, a, [...c.touched].map((f) => join(c.root, f)));
   if (typeof plan === "string") return plan;
+  { const ig = loadIgnore(c.root); const off = plan.files.find((f) => ignoredOnDisk(ig, f.abs)); if (off) return `Error: the rename would change ${off.rel}, which is listed in ${ignoredOnDisk(ig, off.abs)}, so it is off limits. Nothing was changed.`; }
   const total = plan.files.reduce((n, f) => n + f.edits, 0); const what = `${plan.from ? `"${plan.from}" ` : ""}to "${plan.to}"`;
   const list = plan.files.map((f) => `  ${f.rel}: ${f.edits} change${f.edits === 1 ? "" : "s"}`).join("\n");
   const head = `${total} change${total === 1 ? "" : "s"} in ${plan.files.length} file${plan.files.length === 1 ? "" : "s"}`;
