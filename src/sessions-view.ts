@@ -4,6 +4,7 @@
 // file "<id>.run" beside its saved chat holding the process number; the marker counts only while that process is alive.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { listSessions, loadSession, newSessionId, type Session } from "./session.ts";
 
 const dirOf = (root: string) => join(root, ".syok", "sessions");
@@ -13,8 +14,27 @@ export const alive = (pid: number): boolean => { if (!Number.isInteger(pid) || p
 
 export function markRunning(root: string, id: string, pid = process.pid) { if (!SAFE_ID.test(id)) return; try { mkdirSync(dirOf(root), { recursive: true }); writeFileSync(runFile(root, id), JSON.stringify({ pid, at: new Date().toISOString() })); } catch {} }
 export function clearRunning(root: string, id: string, pid = process.pid) { try { const j = JSON.parse(readFileSync(runFile(root, id), "utf8")); if (j.pid === pid) rmSync(runFile(root, id), { force: true }); } catch {} }
-/** The process number of a chat that is open right now, or 0. */
-export function runningPid(root: string, id: string): number { try { const j = JSON.parse(readFileSync(runFile(root, id), "utf8")); return alive(j.pid) ? j.pid : 0; } catch { return 0; } }
+/** When a process started (ms since 1970), or 0 when this computer cannot tell (then the process is trusted as the owner). */
+export function startedAtMs(pid: number): number {
+  try {
+    if (process.platform === "linux") {
+      const st = readFileSync(`/proc/${pid}/stat`, "utf8"); const f = st.slice(st.lastIndexOf(")") + 2).split(" "); const ticks = Number(f[19]);
+      const bt = /^btime (\d+)/m.exec(readFileSync("/proc/stat", "utf8")); if (!bt || !Number.isFinite(ticks)) return 0;
+      return (Number(bt[1]) + ticks / 100) * 1000; // 100 ticks a second on every Linux Syok Code runs on
+    }
+    if (process.platform !== "win32") { const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 }); const t = Date.parse((r.stdout || "").trim()); return Number.isFinite(t) ? t : 0; }
+  } catch {}
+  return 0;
+}
+/** The process number of a chat that is open right now, or 0. A marker whose process is gone, or whose process number now belongs to
+ *  a program that started after the marker was written (the number was reused after a crash or SIGKILL), is stale: it is removed. */
+export function runningPid(root: string, id: string): number {
+  let j: any; try { j = JSON.parse(readFileSync(runFile(root, id), "utf8")); } catch { return 0; }
+  let ok = alive(j.pid);
+  if (ok) { const at = Date.parse(String(j.at || "")), started = startedAtMs(j.pid); if (Number.isFinite(at) && started && started > at + 5000) ok = false; }
+  if (!ok) { try { rmSync(runFile(root, id), { force: true }); } catch {} return 0; }
+  return j.pid;
+}
 
 export interface Row { n: number; id: string; title: string; updated: string; count: number; model: string; pid: number; mine: boolean }
 /** Every saved chat (newest first) and every chat that is open but not saved yet, with who has it open. */
