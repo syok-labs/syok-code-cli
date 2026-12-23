@@ -642,6 +642,13 @@ After writing, run the check to ensure no other files were changed.`;
   checkWritesOnlyInsideSpec(specDir, result.touched);
 }
 
+/** The permission mode of the workers of `spec run`. An explicit --mode always wins; --all (unattended workers) defaults to accept-edits, a single task to ask. */
+export function specRunMode(args: string[], all: boolean): "ask" | "accept-edits" | "plan" | "auto" {
+  const m = flagValue(args, "--mode");
+  if (m === "ask" || m === "accept-edits" || m === "plan" || m === "auto") return m;
+  return all ? "accept-edits" : "ask";
+}
+
 export async function runSpecRun(slug: string, args: string[], root: string, base: string, key: string): Promise<void> {
   const taskArg = parseTaskArg(args);
   const all = args.includes("--all");
@@ -663,7 +670,7 @@ export async function runSpecRun(slug: string, args: string[], root: string, bas
     }
     for (const task of tasks) {
       if (task.done) continue;
-        await runOneTask(task, slug, root, base, key);
+        await runOneTask(task, slug, root, base, key, specRunMode(args, true));
     }
   } else {
     const taskId = taskArg ?? tasks[0]?.id;
@@ -676,7 +683,7 @@ export async function runSpecRun(slug: string, args: string[], root: string, bas
       console.error(`Task "${taskId}" not found.`);
       process.exit(1);
     }
-      await runOneTask(task, slug, root, base, key);
+      await runOneTask(task, slug, root, base, key, specRunMode(args, false));
   }
 }
 
@@ -698,7 +705,7 @@ ${tasksText}
 Please implement this task. You may write files anywhere in the project, but make sure to update the tasks.md file to mark this task as complete when done.${extra}`;
 }
 
-export async function runOneTask(task: Task, slug: string, root: string, base: string, key: string): Promise<void> {
+export async function runOneTask(task: Task, slug: string, root: string, base: string, key: string, mode: "ask" | "accept-edits" | "plan" | "auto" = "ask"): Promise<void> {
     const specDir = join(root, SPEC_DIR, slug);
   const requirementsPath = join(specDir, "requirements.md");
   const designPath = join(specDir, "design.md");
@@ -709,7 +716,7 @@ export async function runOneTask(task: Task, slug: string, root: string, base: s
   const tasksText = existsSync(tasksPath) ? readFileSync(tasksPath, "utf8") : "";
 
   const taskText = specTaskPrompt(task, requirementsText, designText, tasksText);
-  const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
+  const result = await runAgent({ root, task: taskText, mode, base, key });
 
   if (result.stopped !== "error") {
     // Mark done only: never reopen a task that is already done (tickTask toggles).
@@ -982,7 +989,7 @@ export async function runSpecWaves(slug: string, args: string[], root: string, b
   console.log(describeWaves(slug, plan));
   if (!plan.waves.length) { console.log("Nothing to run: every task is done."); return; }
   if (args.includes("--dry-run")) return;
-  const mode = (flagValue(args, "--mode") || "ask") as "ask" | "accept-edits" | "plan" | "auto";
+  const mode = specRunMode(args, true);
   const settings: Record<string, any> = readSettingsFile(root);
   const w = flagValue(args, "--workers"); if (w !== undefined) settings.parallel_workers = Math.floor(+w) || 0;
   const limit = workerLimit(settings); const git = isGitProject(root);
@@ -1080,6 +1087,28 @@ export function findPropertyTests(root: string, slug: string, target: PropsTarge
 }
 function statSize(f: string): number { return statSync(f).size; }
 
+/** The requirement numbers a property says it validates ("**Validates: Requirements 1.2, 3**"). */
+export const propertyRequirements = (p: SpecProperty): string[] => { const m = /Validates:?\**\s*(?:Requirements?)?\s*([0-9][0-9.,\s]*(?:and\s+[0-9.]+)?)/i.exec(p.text); return m ? (m[1].match(/\d+(?:\.\d+)*/g) || []) : []; };
+/** --strict: the properties that must have a real test now. A property counts when a DONE task covers a requirement it validates
+ *  (task "1" covers "1.2"), or when it names no requirement at all and some task is done. Returns one line per problem. */
+export function strictPropertyProblems(props: SpecProperty[], have: Map<string, string>, tasksText: string): string[] {
+  // read straight from the lines: each "_Requirements: ..._" line belongs to the task line above it, whatever its depth
+  const tasks: Array<{ done: boolean; reqs: string[] }> = []; let cur: { done: boolean; reqs: string[] } | null = null;
+  for (const line of tasksText.split("\n")) {
+    const m = /^\s*-\s+\[([ x])\]/.exec(line); if (m) { cur = { done: m[1] === "x", reqs: [] }; tasks.push(cur); continue; }
+    const r = /^\s*_Requirements:\s*(.*?)_?\s*$/.exec(line); if (r && cur) cur.reqs.push(...(r[1].match(/\d+(?:\.\d+)*/g) || []));
+  }
+  const done = tasks.filter((t) => t.done); const out: string[] = [];
+  for (const p of props) {
+    const reqs = propertyRequirements(p);
+    const inDone = done.length > 0 && (reqs.length === 0 || done.some((t) => t.reqs.some((r) => reqs.some((q) => q === r || q.startsWith(r + ".") || r.startsWith(q + ".")))));
+    if (!inDone) continue;
+    if (!p.text.replace(/\*{0,2}Validates:[^\n]*/gi, "").replace(/[*_`#\s-]+/g, "").trim()) out.push(`${p.id}: the property is empty (no sentence under it in design.md)`);
+    if (!have.has(p.id)) out.push(`${p.id}: no test carries "spec-property: <slug> ${p.id}"${reqs.length ? ` although a finished task covers requirement ${reqs.join(", ")}` : " although a task is finished"}`);
+  }
+  return out;
+}
+
 export async function runSpecProps(slug: string, args: string[], root: string, base: string, key: string): Promise<void> {
   const specDir = join(root, SPEC_DIR, slug);
   if (!isValidSlug(slug, root) || !existsSync(specDir)) { console.error(`Spec "${slug}" does not exist.`); process.exit(1); }
@@ -1092,6 +1121,12 @@ export async function runSpecProps(slug: string, args: string[], root: string, b
   console.log(`Correctness properties of ${slug}: ${props.length}`);
   for (const p of props) console.log(`  ${p.id}  ${have.has(p.id) ? "covered  " + have.get(p.id) : "MISSING"}  ${p.title}`);
   console.log(missing.length ? `${missing.length} of ${props.length} properties have no test.` : "Every property has a test.");
+  if (args.includes("--strict")) {
+    if (!args.includes("--check")) { console.error("--strict goes with --check: syok spec props <slug> --check --strict"); process.exit(1); }
+    const tp = join(specDir, "tasks.md"); const bad = strictPropertyProblems(props, have, existsSync(tp) ? readFileSync(tp, "utf8") : "");
+    if (bad.length) { for (const b of bad) console.log("STRICT: " + b); console.log(`Strict check failed: ${bad.length} problem${bad.length === 1 ? "" : "s"}.`); process.exit(2); }
+    console.log("Strict check passed.");
+  }
   if (args.includes("--check") || !missing.length) return;
 
   const n = (() => { let i = 1; while (existsSync(join(root, target.dir, target.file(slug, i)))) i++; return i; })();
