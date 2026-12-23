@@ -796,6 +796,8 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   return { stats, summary, steps, tokens, touched: [...ctx.touched], stopped, messages, ranTests: ctx.ran.tests, routes, commands: ctx.ran.commands, declined: ctx.ran.declined, usage, check, todos: ctx.depth === 0 ? ctx.todos || [] : [], ...(cc && ccResult ? { completion: ccResult } : {}) };
 }
 
+export { makeCtx, undoAll };
+
 /** The human sentence in an error body: {"error":{"message"}} or {"error":"..."} or {"message"}; "" when there is none. */
 export function serverMessage(raw: string): string {
   try {
