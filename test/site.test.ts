@@ -15,11 +15,15 @@ const text = (h: string) => h.replace(/<script[\s\S]*?<\/script>/g, " ").replace
 const ids = (h: string) => [...h.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
 const hrefs = (h: string) => [...h.matchAll(/<a\b[^>]*?\shref="([^"]*)"/g)].map((m) => m[1]);
 
-test("only the three site files exist, within their size limits", () => {
-  expect(readdirSync(DIR).sort()).toEqual(["index.html", "site.css", "site.js"]);
+test("only the site files exist, within their size limits", () => {
+    const files = readdirSync(DIR).sort();
+    expect(files).toEqual(["app.css", "app.html", "app.js", "index.html", "site.css", "site.js"]);
   expect(statSync(join(DIR, "index.html")).size).toBeLessThanOrEqual(60 * 1024);
   expect(statSync(join(DIR, "site.css")).size).toBeLessThanOrEqual(40 * 1024);
   expect(statSync(join(DIR, "site.js")).size).toBeLessThanOrEqual(10 * 1024);
+    expect(statSync(join(DIR, "app.html")).size).toBeLessThanOrEqual(40 * 1024);
+    expect(statSync(join(DIR, "app.css")).size).toBeLessThanOrEqual(30 * 1024);
+    expect(statSync(join(DIR, "app.js")).size).toBeLessThanOrEqual(30 * 1024);
 });
 
 test("self-contained: nothing is loaded from another address, no shared theme files", () => {
@@ -39,7 +43,7 @@ test("self-contained: nothing is loaded from another address, no shared theme fi
 });
 
 test("outgoing links come only from the allowed list", () => {
-  const exact = new Set(["/syok-code/install.sh", "/syok-code/install.ps1", "/syok-code/syok.js", "/syok-code/syok.js.sha256", "/syok-code/syok-code.vsix", "/syok-code/syok-code-jetbrains.zip", "/app/?code=build", "/", "/terms-of-service", "/privacy-policy", "/acceptable-use", GH]);
+  const exact = new Set(["/syok-code/install.sh", "/syok-code/install.ps1", "/syok-code/syok.js", "/syok-code/syok.js.sha256", "/syok-code/syok-code.vsix", "/syok-code/syok-code-jetbrains.zip", "/syok-code/app", "/app/?code=build", "/", "/terms-of-service", "/privacy-policy", "/acceptable-use", GH]);
   const list = hrefs(html());
   expect(list.length).toBeGreaterThan(10);
   for (const l of list) {
@@ -165,3 +169,49 @@ test("contrast: light theme colors unchanged from main", () => {
   expect(lightTheme[3]).toBe("6d28d9");
   expect(lightTheme[4]).toBe("b91c1c");
 });
+
+test("app.html structure: one h1, one main, skip link, aria labels on icon buttons", () => {
+    const h = rd("app.html");
+    expect((h.match(/<h1[\s>]/g) || []).length).toBe(1);
+    expect(h).toMatch(/<main\b[^>]*\sid="main"/);
+    expect(h).toMatch(/<a\b[^>]*href="#main"/);
+    const iconBtns = [...h.matchAll(/<button\b[^>]*class="icon-btn"[^>]*>/g)];
+    expect(iconBtns.length).toBeGreaterThan(0);
+    for (const btn of iconBtns) {
+      expect(btn[0]).toMatch(/aria-label="[^"]*"/);
+    }
+  });
+
+test("app.html: sidebar toggle uses classList, no external hosts except api.github.com in fetch", () => {
+    const h = rd("app.html");
+    const scripts = [...h.matchAll(/<script[^>]*src="([^"]*)"/g)];
+    for (const s of scripts) {
+      expect(s[1]).not.toMatch(/^(https?:)?\/\//);
+    }
+    const fetchPattern = /fetch\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+    let match;
+    while ((match = fetchPattern.exec(h)) !== null) {
+      expect(match[1]).toBe("https://api.github.com/repos/syok-labs/syok-code-cli/issues?state=all&per_page=30");
+    }
+  });
+
+test("app.html: no forbidden text", () => {
+    const h = rd("app.html"), t = text(h);
+    for (const [name, re] of [["New in", /New in/], ["testimonial", /testimonial/i], ["em dash", /\u2014/], ["TODO", /\bTODO\b/], ["lorem", /lorem/i]] as const) {
+      expect(re.test(t), "forbidden: " + name).toBe(false);
+    }
+    expect(/\u2014/.test(rd("app.css")) || /\u2014/.test(rd("app.js"))).toBe(false);
+  });
+
+test("app.css and app.js are self-contained", () => {
+    const ac = rd("app.css"), aj = rd("app.js");
+    for (const m of ac.matchAll(/url\(\s*['"]?([^'")]+)/g)) expect(m[1], "app.css url()").not.toMatch(/^(https?:)?\/\//);
+    expect(ac).not.toMatch(/@import/);
+    expect(aj).not.toMatch(/\bimport\s*\(|importScripts|XMLHttpRequest/);
+    for (const bad of ["/theme.css", "/theme.js", "/icons/"]) { expect(ac).not.toContain(bad); expect(aj).not.toContain(bad); }
+  });
+
+test("landing page links to /syok-code/app", () => {
+    const h = html();
+    expect(h).toContain('href="/syok-code/app"');
+  });
