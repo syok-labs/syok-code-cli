@@ -90,3 +90,54 @@ test("a prompt that makes the AI read a file: tool_call then tool_call_update, w
     expect(done).toContain("completed");
   } finally { p.stdin.end(); p.kill(); }
 });
+
+// A running ACP process with every raw stdout line kept (so a test can check each one is JSON).
+function start(d: string, baseUrl: string) {
+  const p = Bun.spawn([process.execPath, main, "acp"], { cwd: d, stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, SYOK_BASE_URL: baseUrl, SYOK_API_KEY: "syk_test_key" } });
+  const raw: string[] = []; const lines: any[] = []; let buf = ""; const dec = new TextDecoder();
+  (async () => { for await (const c of p.stdout as any) { buf += dec.decode(c); let nl; while ((nl = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, nl); buf = buf.slice(nl + 1); if (l.trim()) { raw.push(l); try { lines.push(JSON.parse(l)); } catch {} } } } })();
+  const send = async (o: object) => { p.stdin.write(JSON.stringify(o) + "\n"); await p.stdin.flush(); };
+  const until = async (f: () => boolean, ms = 20000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error("timeout; got " + JSON.stringify(lines)); await new Promise((r) => setTimeout(r, 25)); } };
+  return { p, raw, lines, send, until };
+}
+
+test("session/cancel while a prompt is running ends it with stopReason cancelled, long before the AI answers", async () => {
+  const stall = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (req) => { await req.json(); await Bun.sleep(3000); return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "late" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { headers: { "content-type": "application/json" } }); } });
+  const d = tmpProject({});
+  const s = start(d, `http://127.0.0.1:${stall.port}`);
+  try {
+    await s.send({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: d, mcpServers: [] } });
+    await s.until(() => s.lines.some((l) => l.id === 2));
+    const sid = s.lines.find((l) => l.id === 2).result.sessionId;
+    const t0 = Date.now();
+    await s.send({ jsonrpc: "2.0", id: 3, method: "session/prompt", params: { sessionId: sid, prompt: [{ type: "text", text: "do something slow" }] } });
+    await Bun.sleep(500); // the prompt is now waiting on the stalled AI
+    // another request is still answered while the prompt runs
+    await s.send({ jsonrpc: "2.0", id: 4, method: "nope", params: {} });
+    await s.until(() => s.lines.some((l) => l.id === 4), 2000);
+    expect(s.lines.find((l) => l.id === 4).error.code).toBe(-32601);
+    expect(s.lines.some((l) => l.id === 3)).toBe(false);
+    await s.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: sid } });
+    await s.until(() => s.lines.some((l) => l.id === 3), 2500);
+    expect(s.lines.find((l) => l.id === 3).result.stopReason).toBe("cancelled");
+    expect(Date.now() - t0).toBeLessThan(2900);
+  } finally { s.p.stdin.end(); s.p.kill(); stall.stop(true); }
+});
+
+test("every line on stdout is a JSON message, even when a prompt reads files", async () => {
+  const d = tmpProject({ "a.txt": "hello\n", ".syok/steering/x.md": "---\ninclusion: fileMatch\nfileMatchPattern: \"*.txt\"\n---\nnote\n" });
+  const s = start(d, `http://127.0.0.1:${ai.port}`);
+  try {
+    await s.send(init);
+    await s.send({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: d, mcpServers: [] } });
+    await s.until(() => s.lines.some((l) => l.id === 2));
+    const sid = s.lines.find((l) => l.id === 2).result.sessionId;
+    i = 0; script = [call("read_file", { path: "a.txt" }), { role: "assistant", content: "It says hello." }];
+    await s.send({ jsonrpc: "2.0", id: 3, method: "session/prompt", params: { sessionId: sid, prompt: [{ type: "text", text: "read a.txt" }] } });
+    await s.until(() => s.lines.some((l) => l.id === 3));
+    await Bun.sleep(100);
+    expect(s.raw.length).toBeGreaterThan(3);
+    for (const l of s.raw) { expect(() => JSON.parse(l)).not.toThrow(); expect(JSON.parse(l).jsonrpc).toBe("2.0"); }
+    expect(s.raw.length).toBe(s.lines.length);
+  } finally { s.p.stdin.end(); s.p.kill(); }
+});
