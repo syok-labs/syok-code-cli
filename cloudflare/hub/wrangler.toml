@@ -1,0 +1,24 @@
+name = "syok-hub"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Dedupe (optional). Slack sometimes sends the same request twice; with this KV namespace the hub starts the job once.
+# Create it with:  wrangler kv namespace create SEEN   and paste the id below.
+# [[kv_namespaces]]
+# binding = "SEEN"
+# id = "PASTE-THE-NAMESPACE-ID-HERE"
+
+# Plain setting (not secret): the repositories the hub may open issues in. First one is the default.
+[vars]
+GITHUB_REPOS = "your-owner/your-repo"
+
+# Secrets: set each one with `wrangler secret put NAME`. Never write them in this file.
+#   SLACK_SIGNING_SECRET  Slack app > Basic Information > Signing Secret
+#   GITHUB_TOKEN          A fine-grained token limited to the repositories in GITHUB_REPOS,
+#                         with only "Issues: read and write". The token's owner must be a collaborator
+#                         of those repositories (the @syok job only trusts owners, members and collaborators).
+#   ALLOWED_SLACK_USERS   REQUIRED. Comma list of Slack user IDs (like U012ABCDE). Empty = nobody can use the hub.
+#   ALLOWED_CHANNELS      Optional. Comma list of channel IDs. If set, only these channels work.
+#   SLACK_TEAM_ID         Optional. If set, only this workspace (T...) works.
+#   SLACK_BOT_TOKEN       Optional. Bot token (xoxb-...). Lets the hub answer in a Slack thread.
+#   HOOK_SECRET           Optional. Turns on POST /hook (signed requests from any tool). Unset = /hook returns 404.
