@@ -1,6 +1,7 @@
 // "syok schedule": manage scheduled GitHub workflows that run a prompt on a timetable.
 // The prompt is stored in .syok/schedules/<name>.md; the workflow file is .github/workflows/syok-schedule-<name>.yml.
-// The workflow only holds the cron timetable and the name; it never holds the prompt text.
+// The workflow only holds the cron timetable and the name; it never holds the prompt text: the job reads it from the
+// committed file through "syok action --task-file".
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { SECRET_LIKE } from "./perm.ts";
@@ -191,7 +192,7 @@ on:
   workflow_dispatch:
 jobs:
   syok:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -209,7 +210,7 @@ jobs:
           SYOK_BASE_URL: \${{ secrets.SYOK_BASE_URL }}
           SYOK_API_KEY: \${{ secrets.SYOK_API_KEY }}
           GH_TOKEN: \${{ github.token }}
-        run: syok action
+        run: syok action --task-file .syok/schedules/${name}.md
 `;
 }
 
@@ -283,6 +284,15 @@ export function listSchedules(root: string = "."): { ok: boolean; message: strin
   return { ok: true, message: "Schedules:\n" + lines.join("\n") };
 }
 
+// The question asked before removing (y/N), or "" when the schedule does not exist.
+export function confirmationText(name: string, root: string = "."): string {
+  const scheduleFile = SCHEDULE_FILE(name, root), cronFile = WORKFLOW_FILE(name, root);
+  if (!validateScheduleName(name).ok || (!existsSync(scheduleFile) && !existsSync(cronFile))) return "";
+  const prompt = existsSync(scheduleFile) ? readFileSync(scheduleFile, "utf8").split("\n")[0].slice(0, 60) : "";
+  const cronStr = existsSync(cronFile) ? readFileSync(cronFile, "utf8").match(/cron:\s*"([^"]+)"/)?.[1] || "" : "";
+  return `Remove schedule "${name}"${prompt ? ` (prompt: "${prompt}")` : ""}${cronStr ? ` (cron: "${cronStr}")` : ""}? [y/N] `;
+}
+
 // Remove a schedule.
 export function removeSchedule(name: string, yes = false, root: string = "."): { ok: boolean; message: string } {
   const nameOk = validateScheduleName(name);
@@ -295,18 +305,10 @@ export function removeSchedule(name: string, yes = false, root: string = "."): {
       const cronFile = WORKFLOW_FILE(name, root);
     const cronStr = existsSync(cronFile) ? require("node:fs").readFileSync(cronFile, "utf8").match(/cron:\s*"([^"]+)"/)?.[1] || "" : "";
     if (!prompt && !cronStr) return { ok: false, message: `Schedule "${name}" does not exist.` };
-    const confirm = prompt || cronStr ? `Remove schedule "${name}"${prompt ? ` (prompt: "${prompt}")` : ""}${cronStr ? ` (cron: "${cronStr}")` : ""}?` : "";
-    if (!confirm) return { ok: false, message: `Schedule "${name}" does not exist.` };
-    // Use a simple prompt (no async ask).
-    const readline = require("node:readline").createInterface({ input: process.stdin, output: process.stdout });
-    readline.question(confirm + " (yes/no): ", (answer) => {
-      readline.close();
-      if (answer.trim().toLowerCase() !== "yes") return { ok: false, message: "Cancelled." };
-        doRemove(name, root);
-    });
-    return { ok: false, message: "Waiting for confirmation..." };
+    // Asking is the caller's job (see main.ts, which asks y/N on a terminal): here, without --yes, nothing is removed.
+    return { ok: false, message: `Removing schedule "${name}" needs confirmation: run it again with --yes.` };
   }
-    return doRemove(name, root);
+  return doRemove(name, root);
 }
 
   function doRemove(name: string, root: string): { ok: boolean; message: string } {
