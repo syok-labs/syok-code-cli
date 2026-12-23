@@ -24,6 +24,8 @@ export interface Note { text: string; date: string }
 export const MAX_NOTES = 40, MAX_CHARS = 280, MAX_PROMPT = 5000;
 const OTHER_SECRET = /\b(pass(word|wd)?|secret|token|api[_ -]?key|bearer)\b\s*(is|=|:)\s*\S{6,}|\b[A-Za-z0-9_-]{40,}\b/i;
 
+/** True when a piece of text looks like a key, a password or a token. Used by memory sync as well. */
+export const looksSecret = (t: string): boolean => SECRET_LIKE.test(t) || OTHER_SECRET.test(t) || /BEGIN [A-Z ]*PRIVATE KEY/.test(t);
 export const memoryDir = (home = homedir(), env: Record<string, string | undefined> = process.env) => env.SYOK_MEMORY_DIR || join(home, ".syok", "memory");
 /** The file for one project: its folder name (so a person can recognise it) plus a short fingerprint of its full path. */
 export function projectFile(dir: string, root: string): string {
