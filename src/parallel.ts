@@ -165,6 +165,7 @@ export async function runParallel(o: ParallelOpts): Promise<ParallelResult> {
       for (const f of r.files) remember(ctx, f);
       const ap = git(root, ["apply", "--whitespace=nowarn", pf]);
       if (ap.code !== 0) { out.status = "conflict"; out.detail = ap.err.trim().slice(0, 400); out.patch = clip(r.patch.toString("utf8"), 6000); continue; }
+      for (const f of r.files) ctx.touched.add(f);
       out.status = "applied";
     }
     return { ok: true, outcomes };
