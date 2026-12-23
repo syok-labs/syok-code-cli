@@ -393,10 +393,10 @@ if (process.argv[2] === "spec") {
   const { runSpecIdea, runSpecBug, runSpecRun, runSpecAnalyze, listSpecs, showSpec } = await import("./spec.ts");
   const sub = process.argv[3];
   const args = process.argv.slice(4);
-
+  
   // Accept both "--name slug" and "--name=slug"
-  const normalizedArgs = args.map(a => a.startsWith("--name=") ? "--name " + a.slice(7) : a);
-
+  const normalizedArgs = args.map(a => a.startsWith("--name=") ? "--name " + a.slice(7) : a.startsWith("--name ") ? "--name=" + a.slice(7) : a);
+  
     try {
       if (sub === "bug") {
         await runSpecBug(args[0] || "", normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);

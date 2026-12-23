@@ -34,7 +34,7 @@ export interface Task {
 export type TaskTree = Task[];
 
 export function isValidSlug(slug: string, root: string): boolean {
-  return SLUG_REGEX.test(slug) && !existsSync(join(root, SPEC_DIR, slug));
+    return SLUG_REGEX.test(slug);
 }
 
 export function parseSpecConfig(text: string): SpecConfig {
@@ -313,7 +313,7 @@ function countDone(tree: TaskTree): number {
   return done;
 }
 
-export function showSpec(slug: string, specDir: string = SPEC_DIR): { configPath: string; requirementsPath: string; designPath: string; tasksPath: string; tasksDone: number; tasksTotal: number } {
+export function showSpec(slug: string, specDir: string = SPEC_DIR): { configPath: string; requirementsPath: string; designPath: string; tasksPath: string; tasksDone: number; tasksTotal: number; config: SpecConfig } {
   const configPath = join(specDir, slug, ".config.json");
   const requirementsPath = join(specDir, slug, "requirements.md");
   const designPath = join(specDir, slug, "design.md");
@@ -327,7 +327,7 @@ export function showSpec(slug: string, specDir: string = SPEC_DIR): { configPath
     tasksTotal = countTasks(tasks);
     tasksDone = countDone(tasks);
   }
-  return { configPath, requirementsPath, designPath, tasksPath, tasksDone, tasksTotal };
+    return { configPath, requirementsPath, designPath, tasksPath, tasksDone, tasksTotal, config };
 }
 
 export function tickTaskInFile(tasksPath: string, id: string): string {
@@ -543,7 +543,7 @@ export async function runSpecBug(description: string, args: string[], root: stri
   const nameArg = args.find((a) => a.startsWith("--name=")) || args.find((a) => a.startsWith("--name "));
   const slug = nameArg ? nameArg.replace(/^--name[= ]?/, "") : slugify(description);
 
-  if (!isValidSlug(slug)) {
+  if (!isValidSlug(slug, root)) {
     console.error(`Invalid slug "${slug}". Use lowercase letters, numbers and hyphens.`);
     process.exit(1);
   }
@@ -698,15 +698,15 @@ Please implement this task. You may write files anywhere in the project, but mak
   const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
 
   if (result.stopped !== "error") {
-    tickTask(tasksText, task.id);
-    writeFileSync(tasksPath, tasksText);
+    const updatedTasksText = tickTask(tasksText, task.id);
+    writeFileSync(tasksPath, updatedTasksText);
   } else {
     console.error(`Task "${task.title}" failed.`);
     process.exit(1);
   }
 }
 
-export async function runSpecAnalyze(slug: string, args: string[], root: string): Promise<void> {
+export async function runSpecAnalyze(slug: string, args: string[], root: string, base: string, key: string): Promise<void> {
   const ai = args.includes("--ai");
 
     const specDir = join(root, SPEC_DIR, slug);
@@ -731,7 +731,7 @@ export async function runSpecAnalyze(slug: string, args: string[], root: string)
   } else {
     try {
       const req = parseRequirements(requirementsText);
-      const reqNums = new Set(req.stories.map((s) => s.role.replace(/\D/g, "")));
+      const reqNums = new Set(req.criteria.map((c) => String(c.number)));
       const tasks = parseTasks(tasksText);
       for (const task of tasks) {
         if (task.requirements) {
