@@ -409,7 +409,7 @@ if (process.argv[2] === "action") {
       if (o.readOnly) c.allowed = READONLY;
       if (aiBudget) c.aiBudget = aiBudget;
       if (costCap) c.costCap = costCap;
-      const res = await runAgent({ root: aroot, task, base, key, model: o.followUp && followUpM ? followUpM : m, mode: "auto", settings: st, profile: pf, ctx: c, log: (x) => console.log(x), deadline: stopBy || undefined, jobCheck: !o.readOnly, completion: o.completion, message: text });
+      const res = await runAgent({ root: aroot, task, base, key, model: o.followUp && followUpM ? followUpM : m, mode: "auto", settings: st, profile: pf, ctx: c, log: (x) => console.log(x), deadline: stopBy || undefined, jobCheck: !o.readOnly, completion: o.completion, message: task });
       c.bg.stopAll(); c.pty?.stopAll();
       const open = (res.todos || []).filter((x: any) => x.status !== "done").map((x: any) => x.id + ". " + x.text).join("; ");
       if (res.stats) console.log("Run log: " + JSON.stringify(res.stats));
