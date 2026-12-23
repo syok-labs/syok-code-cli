@@ -7,6 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { slug, type Run } from "./pr.ts";
+import { slackMarkerOf, slackText, postToSlack } from "./notify.ts";
 import type { RunStats } from "./agent.ts";
 import { parseRequirements, hasRequirements, testCommandFor, completionReport, COMPLETION_ROUNDS, type CompletionCheck, type CompletionResult } from "./completion.ts";
 
@@ -77,7 +78,7 @@ export function buildTask(t: Trigger, trigger = "@syok", linked: LinkedIssue[] =
 }
 
 export interface AgentOutcome { /** The completion check at the end (completion.ts): facts from git and a real test run. */ completion?: CompletionResult; /** The run's weakness log (decision 24). */ stats?: RunStats; /** Todo items still open, as text (for the follow-up job). */ todos?: string; summary: string; stopped: string; touched: string[]; /** Steps used (the limit, when stopped is "max_steps"). */ steps?: number; usageLine?: string; check?: { command: string; passed: boolean | null } }
-export interface ActionDeps { options?: { testWorkflow?: string; /** How many follow-up jobs an unfinished job may start in a chain (0 = none). */ autoContinue?: number; /** Approve the normal test run GitHub keeps waiting on pull requests this job opens or pushes to (action.approveTests). */ approveTests?: boolean; /** The most AI calls one job may make (action.maxAiCalls); unset = no budget. */ maxAiCalls?: number; /** The most the job's AI calls may cost, in US dollars at the listed prices (action.maxCostUsd); unset = no cap. */ maxCostUsd?: number }; /** Replaces the wait between tries of the waiting-run lookup, so tests do not really sleep. */ wait?: () => void; run: Run; agent: (task: string, o: { readOnly: boolean; followUp?: boolean; completion?: CompletionCheck }) => Promise<AgentOutcome>; log: (s: string) => void; env: Record<string, string | undefined>; root: string }
+export interface ActionDeps { options?: { testWorkflow?: string; /** How many follow-up jobs an unfinished job may start in a chain (0 = none). */ autoContinue?: number; /** Approve the normal test run GitHub keeps waiting on pull requests this job opens or pushes to (action.approveTests). */ approveTests?: boolean; /** The most AI calls one job may make (action.maxAiCalls); unset = no budget. */ maxAiCalls?: number; /** The most the job's AI calls may cost, in US dollars at the listed prices (action.maxCostUsd); unset = no cap. */ maxCostUsd?: number }; /** Replaces the wait between tries of the waiting-run lookup, so tests do not really sleep. */ wait?: () => void; /** Replaces fetch for the Slack reply (tests). */ fetchImpl?: typeof fetch; run: Run; agent: (task: string, o: { readOnly: boolean; followUp?: boolean; completion?: CompletionCheck }) => Promise<AgentOutcome>; log: (s: string) => void; env: Record<string, string | undefined>; root: string }
 export interface ActionResult { code: number; did: string; pr?: string; comment?: string; /** Set when the AI stopped at the step limit: how many steps it had. */ limit?: number }
 /** The words for a run that used all its steps (the job log and the issue or pull request comment say the same). */
 export const stepLimitText = (n?: number) => `stopped at the step limit (${n ?? "?"} steps) without finishing`;
@@ -149,7 +150,29 @@ export function warningOf(out: AgentOutcome): string {
   return w.join("\n");
 }
 
+/** Runs the job, then (only when SLACK_BOT_TOKEN is set and the issue carries a Slack marker) answers in Slack. A failed post never fails the job. */
 export async function runAction(d: ActionDeps): Promise<ActionResult> {
+  const res = await runJob(d);
+  try { await notifySlack(d, res); } catch (e: any) { try { d.log("Slack reply failed: " + String(e?.message || e).replace(d.env.SLACK_BOT_TOKEN || "\u0000", "***").slice(0, 200)); } catch {} }
+  return res;
+}
+async function notifySlack(d: ActionDeps, res: ActionResult): Promise<void> {
+  const token = (d.env.SLACK_BOT_TOKEN || "").trim(); if (!token || res.did.startsWith("skipped") || res.did === "no event") return;
+  let ev: any; try { ev = JSON.parse(readFileSync(d.env.GITHUB_EVENT_PATH || "", "utf8")); } catch { return; }
+  const parsed = parseEvent(d.env.GITHUB_EVENT_NAME || "", ev, (d.env.SYOK_TRIGGER || "@syok").trim() || "@syok");
+  if ("skip" in parsed) return;
+  const t = parsed.run;
+  // The marker lives in the issue's text. On a new issue that is the trigger's own body; a comment's text is never read for it.
+  const marker = slackMarkerOf(t.issueBody) || (t.commentId === undefined && !t.isPr && t.chain === undefined ? slackMarkerOf(t.body) : null);
+  if (!marker) return;
+  const allowed = (d.env.SLACK_CHANNELS || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (allowed.length && !allowed.includes(marker.channel)) return;
+  const repo = d.env.GITHUB_REPOSITORY || "";
+  const url = res.pr || (repo ? `https://github.com/${repo}/${t.isPr ? "pull" : "issues"}/${t.number}` : "");
+  const r = await postToSlack({ token, channel: marker.channel, ts: marker.ts, text: slackText({ ok: res.code === 0, summary: (res.comment || res.did).split(MARK).join(""), url }), ...(d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}) });
+  if (!r.ok) d.log("Could not reply in Slack: " + (r.error || "unknown error"));
+}
+async function runJob(d: ActionDeps): Promise<ActionResult> {
   const { run, log, env, root } = d;
   const trigger = (env.SYOK_TRIGGER || "@syok").trim() || "@syok";
   let ev: any;
@@ -304,7 +327,8 @@ function prIsFromFork(gh: (a: string[]) => { code: number; out: string }, n: num
 
 // ---------- "syok github-action": write the workflow file into a project ----------
 export const WORKFLOW_PATH = ".github/workflows/syok.yml";
-export const WORKFLOW = `name: Syok Code
+/** The workflow file for a job that may run `minutes` minutes (10 to 350; the default is 30). It stops itself 5 minutes earlier. */
+export function workflowFor(minutes: number): string { return `name: Syok Code
 # Write "@syok <what you want done>" in an issue or a pull request and Syok Code does it here in GitHub's cloud.
 # - On an issue it opens a pull request with the change. On a pull request it commits to that pull request.
 # - Only owners, members and collaborators of this repository can start it.
@@ -355,11 +379,11 @@ jobs:
     # A quick first filter; the real checks (who wrote it, what was asked) are done by "syok action".
     if: github.event_name == 'workflow_dispatch' || contains(github.event.comment.body || github.event.issue.body || '', '@syok')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${minutes}
     steps:
       # Syok Code stops on its own 5 minutes before the job's time limit, so it can push its work and hand over cleanly.
       - name: Set the time to stop by
-        run: echo "SYOK_STOP_BY=$(( $(date +%s) + 25 * 60 ))" >> "$GITHUB_ENV"
+        run: echo "SYOK_STOP_BY=$(( $(date +%s) + ${minutes - 5} * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Install Syok Code
         run: |
@@ -374,13 +398,27 @@ jobs:
           SYOK_BASE_URL: \${{ secrets.SYOK_BASE_URL }}
           SYOK_API_KEY: \${{ secrets.SYOK_API_KEY }}
           GH_TOKEN: \${{ github.token }}
+          # Optional: lets the job answer in Slack when the request came from Slack (a marker in the issue). An unset secret is empty = off.
+          SLACK_BOT_TOKEN: \${{ secrets.SLACK_BOT_TOKEN }}
+          # Optional repository variable (Settings > Secrets and variables > Actions > Variables): channel IDs, comma separated, where the job may answer.
+          SLACK_CHANNELS: \${{ vars.SLACK_CHANNELS }}
         run: syok action
-`;
-export function writeWorkflow(root: string, force = false): { ok: boolean; message: string } {
+`; }
+export const DEFAULT_MINUTES = 30, MIN_MINUTES = 10, MAX_MINUTES = 350;
+export const WORKFLOW = workflowFor(DEFAULT_MINUTES);
+/** Reads the --minutes value: a whole number from 10 to 350, or an error text. */
+export function parseMinutes(v: string | undefined): { minutes: number } | { error: string } {
+  if (v === undefined) return { minutes: DEFAULT_MINUTES };
+  if (!/^\d{1,4}$/.test(v.trim()) || +v < MIN_MINUTES || +v > MAX_MINUTES) return { error: `--minutes must be a whole number from ${MIN_MINUTES} to ${MAX_MINUTES} (you wrote "${v}"). Nothing was written.` };
+  return { minutes: +v };
+}
+export function writeWorkflow(root: string, force = false, minutes = DEFAULT_MINUTES): { ok: boolean; message: string } {
+  if (!Number.isInteger(minutes) || minutes < MIN_MINUTES || minutes > MAX_MINUTES) return { ok: false, message: `--minutes must be a whole number from ${MIN_MINUTES} to ${MAX_MINUTES}. Nothing was written.` };
   const file = join(root, WORKFLOW_PATH);
   if (existsSync(file) && !force) return { ok: false, message: `${WORKFLOW_PATH} already exists. Use --force to replace it.` };
-  mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, WORKFLOW);
-  return { ok: true, message: [`Wrote ${WORKFLOW_PATH}. To switch it on:`, "  1. Commit and push that file to your default branch.", "  2. In the repository on GitHub: Settings > Secrets and variables > Actions > New repository secret. Add SYOK_BASE_URL (the Base URL from Syok, Work, API Keys) and SYOK_API_KEY (a key made on that page with Create key).", '  3. Settings > Actions > General > tick "Allow GitHub Actions to create and approve pull requests".', '  4. Write "@syok <what you want done>" in an issue or a pull request.', "Only owners, members and collaborators can start it. Each request uses your Syok key and GitHub Actions minutes."].join("\n") };
+  mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, workflowFor(minutes));
+  const long = minutes >= 60 ? [`A job may run up to ${minutes} minutes (it stops itself at ${minutes - 5}). A job this long uses that many GitHub Actions minutes: free on public repositories, counted against your plan on private ones.`] : [];
+  return { ok: true, message: [`Wrote ${WORKFLOW_PATH} (a job may run up to ${minutes} minutes). To switch it on:`, "  1. Commit and push that file to your default branch.", "  2. In the repository on GitHub: Settings > Secrets and variables > Actions > New repository secret. Add SYOK_BASE_URL (the Base URL from Syok, Work, API Keys) and SYOK_API_KEY (a key made on that page with Create key).", '  3. Settings > Actions > General > tick "Allow GitHub Actions to create and approve pull requests".', '  4. Write "@syok <what you want done>" in an issue or a pull request.', "Only owners, members and collaborators can start it. Each request uses your Syok key and GitHub Actions minutes.", ...long].join("\n") };
 }
 
 /** Files that are never committed by the job, so never count as changed: Syok's own records, workflow files, secrets. */
