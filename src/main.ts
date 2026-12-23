@@ -27,6 +27,9 @@ import { selfUpdate, sha256 } from "./update.ts";
 import { cleanupParallel } from "./parallel.ts";
 import { renderTodos } from "./todo.ts";
 import { addSchedule, listSchedules, removeSchedule, runSchedule, validateScheduleName, parseShortcut } from "./schedule.ts";
+import { loadWorkflows, describeWorkflows, outlineWorkflow, validateWorkflow, runWorkflow, initWorkflow } from "./workflow.ts";
+
+const SPEC_DIR = ".syok/specs";
 
 // A failure that reaches the top (a refused AI call, a dropped connection) ends in one plain line and exit code 1: never a page of
 // minified source, a stack trace or Bun's crash notes (seen live on a Syok Bot computer, 4 Dec 2026). SYOK_DEBUG=1 keeps the stack.
@@ -77,10 +80,19 @@ Usage: after each task you see tokens in and out and which provider answered; /u
   "prices": { "gpt-5": { "in": 1.25, "out": 10 } }   in .syok/settings.json: US dollars per million tokens, for a cost estimate
 GitHub: let people write "@syok <what to do>" in issues and pull requests (runs in GitHub Actions, on your Syok key):
   syok github-action [--force]                 write .github/workflows/syok.yml into this project and show the two secrets to add
+<<<<<<< syok/issue-127-please-do-this-task-tzxn
     syok schedule add <name> --prompt "text" (--cron "0 9 * * 1" | --hourly | --daily 09:00 | --weekly mon 09:00)   add a scheduled task
     syok schedule list                                            list all scheduled tasks
     syok schedule remove <name> [--yes]                          remove a scheduled task
     syok schedule run <name>                                     run a scheduled task now
+=======
+Workflows: multi-step runs with review loops and a gate (syok workflow):
+  syok workflow list                           list all workflows
+  syok workflow show <name>                    show the steps of a workflow
+  syok workflow validate <name>                check a workflow JSON file
+  syok workflow run <name> "task text"         run a workflow with the given task
+  syok workflow init <name> "description"      create a starter workflow file
+>>>>>>> main
 Checking your setup:
   syok login                                   sign in through your browser (works on remote computers too); syok logout removes the sign-in here
   syok setup                                   a few questions, asked once: address, key, how much it asks, model, web, confinement, checks, parallel workers, memory, workflow edits
@@ -90,6 +102,13 @@ Checking your setup:
   syok memory | memory forget p2 | memory clear   the notes kept between chats: show them, remove one, remove all (in chat: /memory). --no-memory switches it off for one run
   syok lang                                    language helpers for this project: which are found, and the one line that installs a missing one
   syok doctor                                  check the address, the key, a real AI answer and the programs Syok Code uses
+Spec-driven development (spec mode):
+  syok spec "idea" [--name slug] [--design-first] [--quick] [--force]   create a feature spec (requirements, design, tasks)
+  syok spec bug "description" [--name slug] [--quick]                  create a bugfix spec (bugfix, design, tasks)
+  syok spec list                                                list all specs with progress
+  syok spec show <slug>                                          show paths and task progress for a spec
+  syok spec run <slug> [--task 1.2 | --all]                        run a task through the AI
+  syok spec analyze <slug> [--ai]                                 analyze spec for problems
 Updating:
   syok --version                               show which version this is (also: syok version, syok -V)
   syok update                                  get the newest Syok Code (checked before it replaces anything)
@@ -436,6 +455,62 @@ if (process.argv[2] === "doctor") {
   const r = await doctor({ base, key: String(process.env.SYOK_API_KEY || cfg.key || ""), root: resolve(arg("--cwd", process.cwd())), model: arg("--model", mine.model || "syok-coder"), self: process.argv[1] || "" });
   console.log(JSON_OUT ? JSON.stringify(r) : describeDoctor(r)); process.exit(r.ok ? 0 : 1);
 }
+if (process.argv[2] === "spec") {
+  const { runSpecIdea, runSpecBug, runSpecRun, runSpecAnalyze, listSpecs, showSpec } = await import("./spec.ts");
+  const sub = process.argv[3];
+  const args = process.argv.slice(4);
+
+  // Accept both "--name slug" and "--name=slug"
+  const normalizedArgs = args.map(a => a.startsWith("--name=") ? "--name " + a.slice(7) : a);
+
+    try {
+      if (sub === "bug") {
+        await runSpecBug(args[0] || "", normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else if (sub === "list") {
+        const specs = listSpecs(join(resolve(arg("--cwd", process.cwd())), SPEC_DIR));
+        for (const spec of specs) {
+          console.log(`${spec.slug} (${spec.type}) ${spec.tasksDone}/${spec.tasksTotal} tasks`);
+        }
+      } else if (sub === "show") {
+        const slug = args[0];
+        if (!slug) {
+          console.error("Usage: syok spec show <slug>");
+          process.exit(1);
+        }
+        const info = showSpec(slug, join(resolve(arg("--cwd", process.cwd())), SPEC_DIR));
+        console.log(`Spec: ${slug}`);
+        console.log(`Type: ${info.config.type}`);
+        console.log(`Workflow: ${info.config.workflow}`);
+        console.log(`Tasks: ${info.tasksDone}/${info.tasksTotal}`);
+        console.log(`Requirements: ${info.requirementsPath}`);
+        console.log(`Design: ${info.designPath}`);
+        console.log(`Tasks: ${info.tasksPath}`);
+      } else if (sub === "run") {
+        const slug = args[0];
+        if (!slug) {
+          console.error("Usage: syok spec run <slug> [--task 1.2 | --all]");
+          process.exit(1);
+        }
+        await runSpecRun(slug, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else if (sub === "analyze") {
+        const slug = args[0];
+        if (!slug) {
+          console.error("Usage: syok spec analyze <slug> [--ai]");
+          process.exit(1);
+        }
+        await runSpecAnalyze(slug, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else if (sub) {
+        await runSpecIdea(sub, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else {
+        console.error("Usage: syok spec <idea|bug|list|show|run|analyze> ...");
+        process.exit(1);
+      }
+      process.exit(0);
+    } catch (e: any) {
+      console.error("error: " + String(e?.message ?? e).split("\n")[0]);
+      process.exit(1);
+    }
+}
 if (!base || !key) { console.error("Syok Code has no address or key yet. Run: syok login   (signs in through your browser), or syok setup   (a few questions, asked once). To see what is missing: syok doctor"); process.exit(2); }
 const root = resolve(arg("--cwd", process.cwd()));
 let model = arg("--model", mine.model || "syok-coder"), mode = arg("--mode", mine.mode || "ask") as Mode;
@@ -462,6 +537,96 @@ const ctx = makeCtx(root, mode, ask, settings, profile);
 // Workflow-file edits: only from your own config or this run's flag (never the project's settings, never in GitHub Actions).
 ctx.workflowEdits = (await import("./setup.ts")).workflowEdits(mine, { flag: has("--allow-workflow-edits"), env: process.env });
 if (ctx.workflowEdits.flag && ctx.workflowEdits.cloud) console.error("(--allow-workflow-edits is ignored inside GitHub Actions: workflow files stay protected there.)");
+  
+// Top-level workflow commands (run before the interactive loop)
+if (process.argv[2] === "workflow") {
+  const cmd = process.argv[3];
+  const args = process.argv.slice(4);
+  if (cmd === "list") {
+    const workflows = loadWorkflows(root);
+    console.log(describeWorkflows(Array.from(workflows.values())));
+    process.exit(0);
+  } else if (cmd === "show" && args[0]) {
+    const workflows = loadWorkflows(root);
+    const w = workflows.get(args[0]);
+    if (!w) {
+      console.error(`Workflow "${args[0]}" not found.`);
+      process.exit(1);
+    } else {
+      console.log(outlineWorkflow(w));
+    }
+    process.exit(0);
+  } else if (cmd === "validate" && args[0]) {
+    const workflows = loadWorkflows(root);
+    const w = workflows.get(args[0]);
+    if (!w) {
+      console.error(`Workflow "${args[0]}" not found.`);
+      process.exit(1);
+    } else {
+      const errors = validateWorkflow(args[0], w);
+      if (errors.length === 0) {
+        console.log("Workflow is valid.");
+      } else {
+        console.error("Workflow validation errors:");
+        errors.forEach((e) => console.error(`  ${e}`));
+        process.exit(1);
+      }
+    }
+    process.exit(0);
+  } else if (cmd === "run" && args[0]) {
+    const task = args.slice(1).join(" ");
+    if (!task) {
+      console.log("Usage: syok workflow run <name> \"task text\"");
+      process.exit(1);
+    }
+    const workflows = loadWorkflows(root);
+    const w = workflows.get(args[0]);
+    if (!w) {
+      console.error(`Workflow "${args[0]}" not found.`);
+      process.exit(1);
+    }
+    const errors = validateWorkflow(args[0], w);
+    if (errors.length > 0) {
+      console.error("Workflow validation errors:");
+      errors.forEach((e) => console.error(`  ${e}`));
+      process.exit(1);
+    }
+    let result;
+    try {
+      result = await runWorkflow({
+        root,
+        name: args[0],
+        task,
+        base: base,
+        key: key,
+        model: model,
+        mode,
+        settings,
+        profile,
+        ask,
+        log,
+        fetchImpl: fetch,
+      });
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+    if (result.status === "completed") {
+      console.log("Workflow completed successfully.");
+    } else if (result.status === "not approved") {
+      console.log("Workflow did not get approval after max passes.");
+    } else {
+      console.log("Workflow failed at a gate.");
+    }
+    process.exit(result.status === "completed" ? 0 : 1);
+  } else if (cmd === "init" && args[0] && args[1]) {
+    initWorkflow(root, args[0], args.slice(1).join(" "));
+    process.exit(0);
+  } else {
+    console.log("Usage: syok workflow list | show <name> | validate <name> | run <name> \"task\" | init <name> \"description\"");
+    process.exit(1);
+  }
+}
 if (settings.mcpServers) ctx.mcp = await startMcp(settings.mcpServers, root, (s) => console.error(s));
 const cleanup = () => { ctx.bg.stopAll(); ctx.pty?.stopAll(); ctx.mcp.forEach((x) => x.stop()); ctx.lsp?.stopAll(); cleanupParallel(); };
 process.on("exit", cleanup); process.on("SIGINT", () => { cleanup(); process.exit(130); });
@@ -694,6 +859,87 @@ for (;;) {
   const custom = cm ? loadCommands(root).get(cm[1].toLowerCase()) : undefined;
   if (cm && (cm[1] === "init" || cm[1] === "image" || custom)) { await turn(cm[1] === "init" ? INIT_TASK : cm[1] === "image" ? cm[2] : renderCommand(custom!, cm[2])); continue; }
   if (line === "/usage" || line === "/cost") { console.log("This session so far: " + describeUsage(sessionUsage, settings.prices) + (settings.prices ? "" : "\n(No money amount: Syok cannot know each provider's price. Add \"prices\" to .syok/settings.json to get an estimate.)")); continue; }
+  if (line === "/workflow" || line.startsWith("/workflow ")) {
+    const args = line.slice(9).trim().split(/\s+/);
+    const cmd = args[0] || "list";
+    if (cmd === "list") {
+      const workflows = loadWorkflows(root);
+      const list = Array.from(workflows.values());
+      console.log(describeWorkflows(list));
+    } else if (cmd === "show" && args[1]) {
+      const workflows = loadWorkflows(root);
+      const w = workflows.get(args[1]);
+      if (!w) {
+        console.error(`Workflow "${args[1]}" not found.`);
+      } else {
+        console.log(outlineWorkflow(w));
+      }
+    } else if (cmd === "validate" && args[1]) {
+      const workflows = loadWorkflows(root);
+      const w = workflows.get(args[1]);
+      if (!w) {
+        console.error(`Workflow "${args[1]}" not found.`);
+        continue;
+      } else {
+        const errors = validateWorkflow(args[1], w);
+        if (errors.length === 0) {
+          console.log("Workflow is valid.");
+        } else {
+          console.error("Workflow validation errors:");
+          errors.forEach((e) => console.error(`  ${e}`));
+          continue;
+        }
+      }
+    } else if (cmd === "run" && args[1]) {
+      const task = args.slice(2).join(" ");
+      if (!task) {
+        console.log("Usage: /workflow run <name> \"task text\"");
+        continue;
+      }
+      const workflows = loadWorkflows(root);
+      const w = workflows.get(args[1]);
+      if (!w) {
+        console.error(`Workflow "${args[1]}" not found.`);
+        continue;
+      }
+      const errors = validateWorkflow(args[1], w);
+      if (errors.length > 0) {
+        console.error("Workflow validation errors:");
+        errors.forEach((e) => console.error(`  ${e}`));
+        continue;
+      }
+      try {
+        const result = await runWorkflow({
+          root,
+          name: args[1],
+          task,
+          base,
+          key,
+          model,
+          mode,
+          settings,
+          profile,
+          ask,
+          log,
+        });
+        if (result.status === "completed") {
+          console.log("Workflow completed successfully.");
+        } else if (result.status === "not approved") {
+          console.log("Workflow did not get approval after max passes.");
+        } else {
+          console.log("Workflow failed at a gate.");
+        }
+      } catch (e: any) {
+        console.error("error: " + String(e?.message ?? e).split("\n")[0]);
+        process.exit(1);
+      }
+    } else if (cmd === "init" && args[1] && args[2]) {
+      initWorkflow(root, args[1], args.slice(2).join(" "));
+    } else {
+      console.log("Usage: /workflow list | show <name> | validate <name> | run <name> \"task\" | init <name> \"description\"");
+    }
+    continue;
+  }
   if (line === "/undo") { const d = undoAll(ctx); console.log(d.length ? "Restored: " + d.join(", ") : "Nothing to undo."); if (d.length && ctx.sandboxPut) console.log([...new Set(await syncSandbox(ctx, d))].join("\n")); continue; }
   if (line === "/mode" || line.startsWith("/mode ")) { const w = line.slice(5).trim() as Mode; const nm = w || MODES[(MODES.indexOf(mode) + 1) % MODES.length]; if (!MODES.includes(nm)) { console.log("Modes: " + MODES.join(", ")); continue; } mode = nm; ctx.mode = nm; console.log("Mode: " + nm); continue; }
   if (line.startsWith("/model ")) { model = line.slice(7).trim(); console.log("Model: " + model); continue; }
