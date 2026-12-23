@@ -59,7 +59,7 @@ item.setAttribute("tabindex", "0");
 var statusClass = issue.state === "open" ? "needs-input" : "done";
 var statusText = issue.state === "open" ? "Needs input" : "Done";
 var timeAgo = formatTimeAgo(issue.updated_at);
-var chip = '<span class="session-chip">' + escapeHtml(issue.repository.name) + "</span>";
+var chip = '<span class="session-chip">' + "syok-code-cli" + "</span>";
 item.innerHTML = '<div class="session-title">' + escapeHtml(issue.title) + "</div>" +
 '<div class="session-time">' + timeAgo + "</div>" +
 '<div class="session-subtitle">' + chip + "</div>" +
