@@ -4,12 +4,13 @@ import { buildIssue, dedupeKey, isAllowed, isAllowedId, parseEvent, parseRepos, 
 import { discordDeferred, discordFollowupUrl, discordMessage, parseDiscordInteraction, verifyDiscordSignature } from "./discord.ts";
 import { parseTelegramUpdate, verifyTelegramSecret } from "./telegram.ts";
 import { parseTeamsMessage, teamsReply, verifyTeamsSignature } from "./teams.ts";
+import { parseGitlabNote, verifyGitlabToken } from "./gitlab.ts";
 
 interface KV { get(key: string): Promise<string | null>; put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void> }
 export interface Env {
   SLACK_SIGNING_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPOS?: string; ALLOWED_SLACK_USERS?: string; ALLOWED_CHANNELS?: string;
   SLACK_TEAM_ID?: string; SLACK_BOT_TOKEN?: string; HOOK_SECRET?: string; SEEN?: KV;
-  DISCORD_PUBLIC_KEY?: string; ALLOWED_DISCORD_USERS?: string; TELEGRAM_WEBHOOK_SECRET?: string; TELEGRAM_BOT_TOKEN?: string; ALLOWED_TELEGRAM_USERS?: string; TEAMS_SECURITY_TOKEN?: string; ALLOWED_TEAMS_USERS?: string;
+  DISCORD_PUBLIC_KEY?: string; ALLOWED_DISCORD_USERS?: string; TELEGRAM_WEBHOOK_SECRET?: string; TELEGRAM_BOT_TOKEN?: string; ALLOWED_TELEGRAM_USERS?: string; TEAMS_SECURITY_TOKEN?: string; ALLOWED_TEAMS_USERS?: string; GITLAB_WEBHOOK_TOKEN?: string; ALLOWED_GITLAB_USERS?: string;
 }
 interface Ctx { waitUntil(p: Promise<unknown>): void }
 
@@ -115,8 +116,8 @@ async function handleHook(req: Request, env: Env, raw: string): Promise<Response
   return url ? json({ ok: true, issue_url: url }) : json({ ok: false, error: "could not create the issue" }, 502);
 }
 
-async function discordJob(env: Env, c: { appId: string; token: string }, repo: string, task: string): Promise<void> {
-  const url = await createIssue(env, repo, buildIssue({ task, source: "Discord" }));
+async function discordJob(env: Env, c: { appId: string; token: string; channelId: string }, repo: string, task: string): Promise<void> {
+  const url = await createIssue(env, repo, buildIssue({ task, source: "Discord", ...(c.channelId ? { chat: { kind: "discord" as const, conversation: c.channelId } } : {}) }));
   try { await fetch(discordFollowupUrl(c.appId, c.token), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: url ? `Started: ${url}` : FAILED, allowed_mentions: { parse: [] } }) }); } catch { /* nothing more to do */ }
 }
 
@@ -139,7 +140,7 @@ async function telegramSend(env: Env, chatId: string, replyTo: number, text: str
   try { await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chatId, text, ...(replyTo ? { reply_parameters: { message_id: replyTo } } : {}), link_preview_options: { is_disabled: true } }) }); } catch { /* nothing more to do */ }
 }
 async function telegramJob(env: Env, c: { chatId: string; messageId: number }, repo: string, task: string): Promise<void> {
-  const url = await createIssue(env, repo, buildIssue({ task, source: "Telegram" }));
+  const url = await createIssue(env, repo, buildIssue({ task, source: "Telegram", chat: { kind: "telegram", conversation: c.chatId, ...(c.messageId ? { message: String(c.messageId) } : {}) } }));
   await telegramSend(env, c.chatId, c.messageId, url ? `Started: ${url}` : FAILED);
 }
 async function handleTelegram(env: Env, ctx: Ctx, raw: string): Promise<Response> {
@@ -157,6 +158,34 @@ async function handleTelegram(env: Env, ctx: Ctx, raw: string): Promise<Response
   return ok;
 }
 
+/** Teams can send the same activity again. With the SEEN store the id is remembered for an hour (same as the other chats).
+ * Without it, this Worker copy remembers the last 500 ids in memory. LIMIT: that memory belongs to one running copy of the Worker
+ * and is lost when Cloudflare restarts it or runs another copy, so a resend that lands elsewhere can still start a second job. Add the SEEN store for full protection. */
+const teamsMemory = new Set<string>();
+async function teamsFirstTime(env: Env, id: string): Promise<boolean> {
+  if (!id) return true;
+  if (env.SEEN) return firstTime(env, `teams:${id}`);
+  if (teamsMemory.has(id)) return false;
+  teamsMemory.add(id);
+  if (teamsMemory.size > 500) teamsMemory.delete(teamsMemory.values().next().value as string);
+  return true;
+}
+
+/** GitLab note webhook: "/syok <task>" in a comment opens the same kind of GitHub issue as the other entrances. No answer goes back to GitLab. */
+async function handleGitlab(env: Env, ctx: Ctx, raw: string): Promise<Response> {
+  const ok = new Response("", { status: 200 });
+  let payload: unknown;
+  try { payload = JSON.parse(raw); } catch { return ok; }
+  const p = parseGitlabNote(payload);
+  if (p.kind !== "command") return ok;
+  if (!p.userIds.some((id) => isAllowedId(id, env.ALLOWED_GITLAB_USERS))) return ok; // default deny: an empty list allows nobody
+  const t = parseTask(p.text, { repos: parseRepos(env.GITHUB_REPOS) });
+  if ("error" in t) return ok;
+  if (!(await firstTime(env, p.noteId ? `gitlab:${p.noteId}` : null))) return ok;
+  ctx.waitUntil(createIssue(env, t.repo, buildIssue({ task: t.task, source: "GitLab" })));
+  return ok;
+}
+
 async function handleTeams(env: Env, raw: string): Promise<Response> {
   let payload: unknown;
   try { payload = JSON.parse(raw); } catch { return json(teamsReply("Bad request.")); }
@@ -165,7 +194,8 @@ async function handleTeams(env: Env, raw: string): Promise<Response> {
   if (!p.userIds.some((id) => isAllowedId(id, env.ALLOWED_TEAMS_USERS))) return json(teamsReply(DENIED));
   const t = parseTask(p.text, { repos: parseRepos(env.GITHUB_REPOS) });
   if ("error" in t) return json(teamsReply(t.error === "empty" ? "Tell Syok what to do, for example: @Syok fix the login bug" : "That repository is not on the list Syok may use."));
-  const url = await createIssue(env, t.repo, buildIssue({ task: t.task, source: "Teams" }));
+  if (!(await teamsFirstTime(env, p.activityId))) return new Response("", { status: 200 }); // a resend of an activity already handled
+  const url = await createIssue(env, t.repo, buildIssue({ task: t.task, source: "Teams", ...(p.conversationId ? { chat: { kind: "teams" as const, conversation: p.conversationId } } : {}) }));
   return json(teamsReply(url ? `Started: ${url}` : FAILED));
 }
 
@@ -188,6 +218,11 @@ export default {
       if (!env.TELEGRAM_WEBHOOK_SECRET) return new Response("Not found", { status: 404 });
       if (!verifyTelegramSecret(env.TELEGRAM_WEBHOOK_SECRET, req.headers.get("x-telegram-bot-api-secret-token"))) return new Response("Unauthorized", { status: 401 });
       return handleTelegram(env, ctx, await req.text());
+    }
+    if (path === "/gitlab") {
+      if (!env.GITLAB_WEBHOOK_TOKEN) return new Response("Not found", { status: 404 });
+      if (!verifyGitlabToken(env.GITLAB_WEBHOOK_TOKEN, req.headers.get("x-gitlab-token"))) return new Response("Unauthorized", { status: 401 });
+      return handleGitlab(env, ctx, await req.text());
     }
     if (path === "/teams/webhook") {
       if (!env.TEAMS_SECURITY_TOKEN) return new Response("Not found", { status: 404 });
