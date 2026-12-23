@@ -123,7 +123,9 @@ export function isAllowedId(id: string | undefined, allowList: string | undefine
   return ids.length > 0 && typeof id === "string" && id !== "" && ids.includes(id);
 }
 
-export function buildIssue(o: { task: string; slack?: { channel: string; ts?: string; user: string }; source?: string }): { title: string; body: string } {
+/** Where a chat job's answer goes back to: the chat, the conversation id and (Telegram) the message to answer. Written as a marker the job reads. */
+export interface ChatRef { kind: "discord" | "telegram" | "teams"; conversation: string; message?: string }
+export function buildIssue(o: { task: string; slack?: { channel: string; ts?: string; user: string }; chat?: ChatRef; source?: string }): { title: string; body: string } {
   const title = (o.source || "Slack") + ": " + o.task.replace(/\s+/g, " ").trim().slice(0, 70).trimEnd();
   let body = "@syok " + o.task + "\n\n";
   const s = o.slack;
@@ -132,6 +134,13 @@ export function buildIssue(o: { task: string; slack?: { channel: string; ts?: st
     if (/^[A-Z0-9]{1,20}$/.test(s.channel) && /^[A-Z0-9]{1,20}$/.test(s.user) && /^[0-9.]{0,24}$/.test(ts)) {
       body += `<!-- syok-slack:${JSON.stringify({ c: s.channel, t: ts, u: s.user })} -->`;
     }
+  }
+  const c = o.chat;
+  if (c) {
+    const msg = c.message ?? "";
+    const okId = c.kind === "discord" ? /^\d{1,25}$/.test(c.conversation) : c.kind === "telegram" ? /^-?\d{1,20}$/.test(c.conversation) : /^[A-Za-z0-9:._@;=-]{1,200}$/.test(c.conversation);
+    // A value that is not in the allowed shape is left out: the job then simply does not answer in the chat.
+    if (okId && /^\d{0,20}$/.test(msg)) body += `<!-- syok-chat:${JSON.stringify({ k: c.kind, c: c.conversation, ...(msg ? { m: msg } : {}) })} -->`;
   }
   return { title, body };
 }
