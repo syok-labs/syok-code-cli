@@ -2,7 +2,7 @@
 
 Syok Code for your own computer: an AI coding agent that reads your project, edits files, runs your tests and fixes what it broke. It talks to **your own Syok AI key**, so automatic key switching (when one provider hits a limit) keeps working in the middle of a long task.
 
-Status: early (v0.24). Built for computers that are fast and stable.
+Status: early (v0.25). Built for computers that are fast and stable.
 
 ## Quick start
 1. Install (one line; you do not need to install anything else first):
@@ -66,7 +66,9 @@ Safety:
 - A pull request from a fork is answered but never changed.
 - `.env` files and key files are never committed.
 
-Limits: a pull request opened this way does not start your other workflows by itself (a GitHub rule for its built-in token). Each request uses your Syok key and GitHub Actions minutes, up to 30 minutes.
+Limits: a pull request opened this way does not start your other workflows by itself (a GitHub rule for its built-in token). Each request uses your Syok key and GitHub Actions minutes, up to 30 minutes by default (`syok github-action --minutes N` allows 10 to 350).
+
+To start the job from Slack, or from any tool that can send one signed web request, deploy the small Cloudflare Worker in `cloudflare/hub` (free plan, no server). It checks who asks, opens the `@syok` issue, and the job answers in the Slack thread when it finishes. Steps are in `cloudflare/hub/README.md`.
 
 ## Inside VS Code (extension)
 The folder `vscode/` holds a small VS Code extension. It adds "Syok Code" commands to the editor (open chat, give it a task, ask about the selected code, fix the problems in this file) and a "Syok" button in the status bar. Each one starts this same `syok` program in the editor's own terminal, so permissions and safety work exactly as in a normal terminal.

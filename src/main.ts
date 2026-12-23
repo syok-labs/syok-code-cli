@@ -95,7 +95,8 @@ Usage: after each task you see tokens in and out and which provider answered; /u
   syok usage [--days 30|--all] [--by day|model|project] [--json]   everything used before, kept on this computer (token counts only)
   "prices": { "gpt-5": { "in": 1.25, "out": 10 } }   in .syok/settings.json: US dollars per million tokens, for a cost estimate
 GitHub: let people write "@syok <what to do>" in issues and pull requests (runs in GitHub Actions, on your Syok key):
-  syok github-action [--force]                 write .github/workflows/syok.yml into this project and show the two secrets to add
+  syok github-action [--force] [--minutes N]   write .github/workflows/syok.yml into this project and show the two secrets to add
+                                               (N = how long a job may run, 10 to 350 minutes; default 30)
     syok schedule add <name> --prompt "text" (--cron "0 9 * * 1" | --hourly | --daily 09:00 | --weekly mon 09:00)   add a scheduled task
     syok schedule list                                            list all scheduled tasks
     syok schedule remove <name> [--yes]                          remove a scheduled task
@@ -338,8 +339,10 @@ if (process.argv[2] === "setup") {
 }
 if (process.argv[2] === "github-action") {
   // Writes the workflow file that lets people write "@syok ..." in issues and pull requests. Needs no key.
-  const { writeWorkflow } = await import("./action.ts"); const aroot = resolve(arg("--cwd", process.cwd()));
-  const r = writeWorkflow(aroot, has("--force")); (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 2);
+  const { writeWorkflow, parseMinutes } = await import("./action.ts"); const aroot = resolve(arg("--cwd", process.cwd()));
+  const mi = process.argv.indexOf("--minutes"); const mn = parseMinutes(mi >= 0 ? process.argv[mi + 1] ?? "" : undefined);
+  if ("error" in mn) { console.error(mn.error); process.exit(2); }
+  const r = writeWorkflow(aroot, has("--force"), mn.minutes); (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 2);
 }
 if (process.argv[2] === "schedule") {
   const { addSchedule, listSchedules, removeSchedule, runSchedule, confirmationText } = await import("./schedule.ts");
