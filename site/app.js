@@ -19,7 +19,7 @@ try { localStorage.setItem(KEY, next); } catch (e) {}
 var sidebarToggle = document.getElementById("sidebar-toggle");
 if (sidebarToggle) sidebarToggle.addEventListener("click", function () {
 var sidebar = document.querySelector(".app-sidebar");
-if (sidebar) sidebar.classList.toggle("open");
+if (sidebar) { var isOpen = sidebar.classList.toggle("open"); sidebarToggle.setAttribute("aria-expanded", String(isOpen)); }
 });
 
 var rightPanelToggle = document.getElementById("right-panel-toggle");
@@ -29,6 +29,33 @@ if (panel) {
 var isOpen = panel.classList.toggle("open");
 rightPanelToggle.setAttribute("aria-expanded", isOpen);
 }
+});
+
+var tabBtns = document.querySelectorAll(".panel-tabs [role=tab]");
+tabBtns.forEach(function (btn) {
+btn.addEventListener("click", function () {
+tabBtns.forEach(function (b) {
+var on = b === btn;
+b.setAttribute("aria-selected", on ? "true" : "false");
+b.tabIndex = on ? 0 : -1;
+var p = document.getElementById(b.getAttribute("aria-controls"));
+if (p) p.hidden = !on;
+});
+});
+});
+
+var newSession = document.getElementById("new-session");
+if (newSession) newSession.addEventListener("click", function () {
+window.open("https://github.com/syok-labs/syok-code-cli/issues/new", "_blank", "noopener");
+});
+
+var refreshBtn = document.getElementById("refresh-session");
+if (refreshBtn) refreshBtn.addEventListener("click", function () { fetchSessions(); });
+
+var copyBtn = document.getElementById("copy-link");
+if (copyBtn) copyBtn.addEventListener("click", function () {
+if (!currentUrl || !navigator.clipboard) return;
+navigator.clipboard.writeText(currentUrl).catch(function () {});
 });
 
 fetchSessions();
@@ -74,7 +101,9 @@ list.innerHTML = '<div class="session-error">Failed to load sessions: ' + escape
 });
 }
 
+var currentUrl = "";
 function loadSession(issue) {
+currentUrl = issue.html_url || "";
 var title = document.getElementById("session-title");
 var transcript = document.getElementById("transcript");
 if (!title || !transcript) return;
