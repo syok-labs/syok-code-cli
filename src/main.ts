@@ -47,6 +47,7 @@ const HELP = `Syok Code (command line)
 First time? Run: syok login   (signs in through your browser: nothing to copy or paste), then syok setup for your everyday choices
 Usage:
   syok                       chat in the current folder
+  syok acp                   run as an ACP agent (stdio JSON-RPC)
   syok -p "fix the failing test"   run one task and print the result
   syok -p "task" --stay            run one task, then stay in the chat
 Coding modes (work in 30+ languages, and check their own work):
@@ -417,6 +418,12 @@ if (process.argv[2] === "action") {
     },
   });
   console.log(resultLine(r)); process.exit(r.code);
+}
+if (process.argv[2] === "acp") {
+  // ACP (Agent Client Protocol) server on stdio.
+  const { runACP } = await import("./acp.ts");
+  await runACP();
+  process.exit(0);
 }
 if (process.argv[2] === "usage") {
   // The usage history: what Syok Code used, by day, by who really answered and by project. Read from ~/.syok/usage.
