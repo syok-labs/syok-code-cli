@@ -745,22 +745,17 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && !/^Error/.test(out)) { nearCounts.clear(); reportDue = false; } // a real edit: the near-repeat counts start over (issue #64)
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && /^Error/.test(out)) st.failedEdits++;
         if (name === "run_command" && TEST_RE.test(String(args.command || ""))) st.testRuns++;
-        // Track touched files for fileMatch steering
-        if (name === "edit_file" || name === "write_file" || name === "parallel_edit") {
-          const path = args.path || args.file;
-          if (path && !/^Error/.test(out)) ctx.touched.add(path);
-        }
-        // Add fileMatch steering text to conversation after a tool call touches a file
-        if (ctx.touched.size > 0) {
-          // Clear touched files after adding steering notes (but keep them for job check)
-          if (ctx.mode !== "plan") {
-            const touched = [...ctx.touched];
-            ctx.touched.clear();
-            // Add fileMatch steering text to conversation after a tool call touches a file
-            if (touched.length > 0) {
-              const fileMatchSteering = steeringForFiles(steering, touched);
-              if (fileMatchSteering.length > 0) {
-                const notes = fileMatchSteering.map((f) => `[[fileMatch: ${f.path}]]\n${f.body}`).join("\n\n");
+        // fileMatch steering: after an edit to a file, add the notes for that file once. ctx.touched is left alone: the run's result, the test nudge and the project check read it.
+        if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && !/^Error/.test(out) && ctx.mode !== "plan") {
+          const p = args.path || args.file;
+          if (p) {
+            const rel = relative(ctx.root, resolve(ctx.root, String(p))).split(sep).join("/");
+            const done: Set<string> = ((ctx as any).fmDone ??= new Set<string>());
+            if (!done.has(rel)) {
+              done.add(rel);
+              const fm = steeringForFiles(steering, [rel]);
+              if (fm.length > 0) {
+                const notes = fm.map((f) => `[[fileMatch: ${f.path}]]\n${f.body}`).join("\n\n");
                 messages.push({ role: "system", content: `FileMatch steering notes:\n${notes}` });
               }
             }
