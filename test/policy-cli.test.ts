@@ -91,5 +91,6 @@ test("forced confinement: --no-confine is ignored, and a computer that cannot co
   const home = tmpDir("syok-polcli-home-"); const d = tmpDir(); const f = policyFile({ forceConfine: true });
   const { r, seen } = await withAI((url) => run(["-p", "hi", "--mode", "auto", "--no-confine", "--cwd", d], envFor(home, { SYOK_BASE_URL: url, SYOK_API_KEY: "k", SYOK_MANAGED_SETTINGS: f }), d));
   expect(r.err).toContain("--no-confine is ignored"); // either it ran confined, or (no bubblewrap here) it stopped: never unconfined
-  if (r.code === 0) expect(r.out).toContain("Commands run confined"); // printed on standard output else { expect(r.code).toBe(2); expect(seen.length).toBe(0); }
+  if (r.code === 0) expect(r.err).toContain("Confined with"); // the confinement notice goes to standard error
+  else { expect(r.code).toBe(2); expect(seen.length).toBe(0); }
 });
