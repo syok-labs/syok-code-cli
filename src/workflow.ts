@@ -19,7 +19,23 @@ export interface WorkflowStep {
     gate?: { command: string; timeout_sec?: number };
   };
   gate?: { command: string; timeout_sec?: number };
+  /** Pause the run. Give exactly one of seconds, minutes, until_file or until_command; the last two need a timeout and fail the run when it passes. */
+  wait?: WaitSpec;
 }
+
+export interface WaitSpec {
+  seconds?: number; minutes?: number;
+  /** Wait until this file exists (relative to the project folder). */
+  until_file?: string;
+  /** Wait until this shell command exits 0 (run again every poll_sec). */
+  until_command?: string;
+  /** For until_file / until_command: give up after this many seconds (default 600, at most 86400). */
+  timeout_sec?: number;
+  /** For until_file / until_command: seconds between checks (default 2, 0.05 to 300). */
+  poll_sec?: number;
+}
+
+export const WAIT_MAX_SEC = 86400, WAIT_DEFAULT_TIMEOUT_SEC = 600, WAIT_DEFAULT_POLL_SEC = 2;
 
 export interface Workflow {
   name: string;
@@ -98,8 +114,58 @@ export function outlineWorkflow(w: Workflow): string {
     if (s.gate) {
       lines.push(`   gate: ${s.gate.command}`);
     }
+    if (s.wait) lines.push(`   wait: ${describeWait(s.wait)}`);
   });
   return lines.join("\n");
+}
+
+export function describeWait(w: WaitSpec): string {
+  if (w.until_file) return `until file ${w.until_file} exists (timeout ${w.timeout_sec ?? WAIT_DEFAULT_TIMEOUT_SEC}s)`;
+  if (w.until_command) return `until \`${w.until_command}\` exits 0 (timeout ${w.timeout_sec ?? WAIT_DEFAULT_TIMEOUT_SEC}s)`;
+  if (w.minutes !== undefined) return `${w.minutes} minute${w.minutes === 1 ? "" : "s"}`;
+  return `${w.seconds} second${w.seconds === 1 ? "" : "s"}`;
+}
+
+/** Problems with a wait step (empty = fine). */
+export function validateWait(id: string, w: any): string[] {
+  const e: string[] = []; const at = `step ${id} wait`;
+  if (!w || typeof w !== "object" || Array.isArray(w)) return [`${at} must be an object`];
+  const kinds = (["seconds", "minutes", "until_file", "until_command"] as const).filter((k) => w[k] !== undefined);
+  if (kinds.length === 0) return [`${at} needs one of seconds, minutes, until_file or until_command`];
+  if (kinds.length > 1) e.push(`${at} must have only one of seconds, minutes, until_file or until_command (found ${kinds.join(", ")})`);
+  const num = (k: string, v: any, lo: number, hi: number) => { if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) e.push(`${at} ${k} must be a number between ${lo} and ${hi}`); };
+  if (w.seconds !== undefined) num("seconds", w.seconds, 0.001, WAIT_MAX_SEC);
+  if (w.minutes !== undefined) num("minutes", w.minutes, 0.001, WAIT_MAX_SEC / 60);
+  if (w.until_file !== undefined && (typeof w.until_file !== "string" || !w.until_file.trim())) e.push(`${at} until_file must be a non-empty path`);
+  if (w.until_command !== undefined && (typeof w.until_command !== "string" || !w.until_command.trim())) e.push(`${at} until_command must be a non-empty command`);
+  const cond = w.until_file !== undefined || w.until_command !== undefined;
+  if (w.timeout_sec !== undefined) { if (!cond) e.push(`${at} timeout_sec only applies to until_file or until_command`); else num("timeout_sec", w.timeout_sec, 1, WAIT_MAX_SEC); }
+  if (w.poll_sec !== undefined) { if (!cond) e.push(`${at} poll_sec only applies to until_file or until_command`); else num("poll_sec", w.poll_sec, 0.05, 300); }
+  return e;
+}
+
+/** Runs a wait step. ok=false means it timed out (the message says what it was waiting for and for how long). */
+export async function runWait(root: string, w: WaitSpec, check: (cmd: string, secs: number) => Promise<{ code: number | null; output: string }>, sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<{ ok: boolean; output: string }> {
+  const bad = validateWait("wait", w); if (bad.length) return { ok: false, output: "Invalid wait step: " + bad.join("; ") };
+  if (!w.until_file && !w.until_command) {
+    const secs = w.minutes !== undefined ? w.minutes * 60 : (w.seconds as number);
+    await sleep(secs * 1000); return { ok: true, output: `waited ${secs} seconds` };
+  }
+  const timeout = (w.timeout_sec ?? WAIT_DEFAULT_TIMEOUT_SEC) * 1000, poll = (w.poll_sec ?? WAIT_DEFAULT_POLL_SEC) * 1000;
+  const what = w.until_file ? `file ${w.until_file} to exist` : `\`${w.until_command}\` to exit 0`;
+  const start = Date.now(); let last = "";
+  for (;;) {
+    if (w.until_file) { if (existsSync(join(root, w.until_file))) return { ok: true, output: `${w.until_file} exists after ${Math.round((Date.now() - start) / 1000)} seconds` }; }
+    else {
+      const left = Math.max(1, Math.ceil((timeout - (Date.now() - start)) / 1000));
+      const r = await check(w.until_command!, Math.min(60, left));
+      if (r.code === 0) return { ok: true, output: `command exited 0 after ${Math.round((Date.now() - start) / 1000)} seconds` };
+      last = `last exit code ${r.code ?? "none"}${r.output.trim() ? ": " + r.output.trim().slice(-300) : ""}`;
+    }
+    const left = timeout - (Date.now() - start);
+    if (left <= 0) return { ok: false, output: `Timed out after ${w.timeout_sec ?? WAIT_DEFAULT_TIMEOUT_SEC} seconds waiting for ${what}.${last ? " (" + last + ")" : ""}` };
+    await sleep(Math.min(poll, left));
+  }
 }
 
 export function validateWorkflow(name: string, w: Workflow): string[] {
@@ -145,8 +211,11 @@ export function validateWorkflow(name: string, w: Workflow): string[] {
       }
     } else if (s.gate) {
       if (!s.gate.command) errors.push(`step ${s.id} gate has no command`);
+    } else if (s.wait !== undefined) {
+      errors.push(...validateWait(s.id, s.wait));
     } else {
       errors.push(`step ${s.id} must have agent, loop, or gate`);
+      errors.push(`step ${s.id} may also be a wait step: "wait": { "seconds" | "minutes" | "until_file" | "until_command" }`);
     }
   });
 
@@ -321,6 +390,14 @@ export async function runWorkflowStep(
       return { output: record.output, status: "success" };
     }
 
+  if (step.wait) {
+    record.prompt = describeWait(step.wait);
+    const r = await runWait(root, step.wait, (cmd, secs) => runCheckCommand(ctx, cmd, secs));
+    record.output = r.output; writeFileSync(join(stepDir, "output.txt"), r.output);
+    if (!r.ok) { console.error(`  step ${step.id}: ${r.output}`); return { output: r.output, status: "failed" }; }
+    return { output: r.output, status: "success" };
+  }
+
   return { output: "", status: "skipped" };
 }
 
@@ -437,7 +514,7 @@ export async function runWorkflow(opts: {
       );
       if (result.status === "failed") {
         record.status = "gate failed";
-        record.steps[step.id] = { prompt: step.agent?.prompt || step.gate?.command || "", output: result.output, status: "failed" };
+        record.steps[step.id] = { prompt: step.agent?.prompt || step.gate?.command || (step.wait ? describeWait(step.wait) : ""), output: result.output, status: "failed" };
         writeFileSync(join(runDir, "summary.json"), JSON.stringify(record, null, 2));
         return { status: "gate failed" };
       }
