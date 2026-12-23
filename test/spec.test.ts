@@ -1,21 +1,12 @@
 // Tests for spec-driven development (syok spec)
-import { test, expect, beforeAll, afterAll } from "bun:test";
+import { test, expect, beforeAll, afterAll, setDefaultTimeout } from "bun:test";
+
+setDefaultTimeout(30000);
+// A tiny local server (in its own process, because spawnSync blocks this one) that answers 401 at once: the CLI then fails with "The AI service failed" without retrying and without any network.
+let fakeUrl = "";
+let fakeProc: any;
+const offline = () => ({ ...process.env, SYOK_BASE_URL: fakeUrl, SYOK_API_KEY: "syok_t" });
 import { join } from "node:path";
-
-// Mock fetch to avoid network calls
-const mockFetch = async (url: string, options: any) => {
-  if (url.includes("syok-ai-router") || url.includes("api.openai.com") || url.includes("hosehmanagement.workers.dev") || url.includes("personal-b063f378f6d577881a69df053e8de1a2") || url.includes("syok-ai-router-personal-b063f378f6d577881a69df053e8de1a2") || url.includes("/v1/chat/completions") || url.includes("/v1/models") || url.includes("/v1") || url.includes("/v1/chat") || url.includes("https://syok-ai-router-personal-b063f378f6d577881a69df053e8de1a2.hosehmanagement.workers.dev") || url.includes("https://syok-ai-router-personal-b063f378f6d577881a69df053e8de1a2.hosehmanagement.workers.dev") || url.includes("syok-ai-router-personal-b063f378f6d577881a69df053e8de1a2.hosehmanagement.workers.dev") || url.includes("personal-b063f378f6d577881a69df053e8de1a2")) {
-    return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "ok" } }], usage: { total_tokens: 10 } }), { status: 200 });
-  }
-  return fetch(url, options);
-};
-
-// Override fetch globally in the test environment
-global.fetch = mockFetch;
-
-// Mock fetch before importing spec functions
-const originalFetch = globalThis.fetch;
-globalThis.fetch = mockFetch;
 
 import { parseTasks, tickTask, type TaskTree } from "../src/spec.ts";
 import { parseRequirements, parseBugfix, parseDesign, parseSpecConfig } from "../src/spec.ts";
@@ -23,12 +14,14 @@ import { listSpecs, showSpec, isValidSlug, refuseWriteOutsideSpecFolder } from "
 import { tmpDir, tmpProject, fakeAI, call } from "./helpers.ts";
 import { existsSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 
-beforeAll(() => {
-  // Mock fetch is already set
+beforeAll(async () => {
+  fakeProc = Bun.spawn({ cmd: ["bun", "-e", 'const s = Bun.serve({ port: 0, fetch: () => new Response(\'{"error":"no key"}\', { status: 401 }) }); console.log(s.port);'], stdout: "pipe" });
+  const { value } = await fakeProc.stdout.getReader().read();
+  fakeUrl = "http://127.0.0.1:" + new TextDecoder().decode(value).trim();
 });
 
 afterAll(() => {
-  globalThis.fetch = originalFetch;
+  fakeProc?.kill();
 });
 
 test("parseTasks: basic task tree", () => {
@@ -323,6 +316,7 @@ test("spec list on empty folder", async () => {
   const specDir = tmpDir("spec-list-empty-");
   const { spawnSync } = await import("bun");
   const result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", "src/main.ts", "spec", "list", "--cwd", specDir],
     cwd: process.cwd(),
     stdout: "pipe",
@@ -336,6 +330,7 @@ test("spec show with unknown slug", async () => {
   const specDir = tmpDir("spec-show-unknown-");
   const { spawnSync } = await import("bun");
   const result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", "../src/main.ts", "spec", "show", "unknown-slug"],
     cwd: specDir,
     stdout: "pipe",
@@ -369,6 +364,7 @@ test("spec bug with invalid slug (bug #1)", async () => {
   const { spawnSync } = await import("bun");
   const mainPath = join(import.meta.dir, "..", "src", "main.ts");
   const result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", mainPath, "spec", "bug", "x broken", "--quick"],
     cwd: specDir,
     stdout: "pipe",
@@ -397,6 +393,7 @@ test("spec show with existing spec (bug #2)", async () => {
   const { spawnSync } = await import("bun");
   const mainPath = join(import.meta.dir, "..", "src", "main.ts");
   const result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", mainPath, "spec", "show", "my-feature"],
     cwd: specDir,
     stdout: "pipe",
@@ -423,8 +420,9 @@ test("spec bug with --force (bug #3)", async () => {
   }));
   const { spawnSync } = await import("bun");
   const mainPath = join(import.meta.dir, "..", "src", "main.ts");
-  // First run without --force should fail with "already exists" (bug is fixed: command runs, but needs API key)
+  // First run without --force should fail with "already exists" (without --force the command refuses at once)
   let result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", mainPath, "spec", "bug", "test bug", "--name", "my-bug", "--quick"],
     cwd: specDir,
     stdout: "pipe",
@@ -432,9 +430,10 @@ test("spec bug with --force (bug #3)", async () => {
   });
   expect(result.exitCode).toBe(1);
   const stderr = result.stderr.toString().trim();
-  expect(stderr).toContain("AI service failed");
+  expect(stderr).toContain("already exists");
   // Second run with --force should also fail with AI service error (bug is fixed: command runs, but needs API key)
   result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", mainPath, "spec", "bug", "test bug", "--name", "my-bug", "--quick", "--force"],
     cwd: specDir,
     stdout: "pipe",
@@ -451,6 +450,7 @@ test("spec bug with --name slug (bug #4)", async () => {
   const mainPath = join(import.meta.dir, "..", "src", "main.ts");
   // Use spaced form --name slug
   const result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", mainPath, "spec", "bug", "test bug", "--name", "my-feature", "--quick"],
     cwd: specDir,
     stdout: "pipe",
@@ -479,6 +479,7 @@ test("spec analyze with --ai (bug #5)", async () => {
   const { spawnSync } = await import("bun");
   const mainPath = join(import.meta.dir, "..", "src", "main.ts");
   const result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", mainPath, "spec", "analyze", "my-spec", "--ai"],
     cwd: specDir,
     stdout: "pipe",
@@ -507,6 +508,7 @@ test("spec run with --task (bug #6)", async () => {
   const { spawnSync } = await import("bun");
   const mainPath = join(import.meta.dir, "..", "src", "main.ts");
   const result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", mainPath, "spec", "run", "my-spec", "--task", "1", "--quick"],
     cwd: specDir,
     stdout: "pipe",
@@ -534,6 +536,7 @@ test("spec run with --all (bug #6)", async () => {
   const { spawnSync } = await import("bun");
   const mainPath = join(import.meta.dir, "..", "src", "main.ts");
   const result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", mainPath, "spec", "run", "my-spec", "--all", "--quick"],
     cwd: specDir,
     stdout: "pipe",
@@ -562,6 +565,7 @@ test("spec analyze with task referencing requirement (bug #7)", async () => {
   const { spawnSync } = await import("bun");
   const mainPath = join(import.meta.dir, "..", "src", "main.ts");
   const result = spawnSync({
+    env: offline(),
     cmd: ["bun", "run", mainPath, "spec", "analyze", "my-spec"],
     cwd: specDir,
     stdout: "pipe",
