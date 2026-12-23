@@ -2,8 +2,7 @@ import { tmpProject } from "./helpers.ts";
 import { join } from "node:path";
 
 const bun = "/home/runner/.syok/bin/bun";
-const bundleDir = join(import.meta.dir, "syok-acp-bundle");
-const bundle = join(bundleDir, "syok.js");
+const bundle = join(import.meta.dir, "..", "src", "main.ts");
 
 const d = tmpProject({ "a.js": "module.exports = 1;\n" });
 

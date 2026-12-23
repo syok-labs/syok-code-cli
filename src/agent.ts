@@ -644,7 +644,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     // explorers in the same message run side by side (up to 4); everything else runs in order
     const parsed = calls.map((tc: any) => { let args: any = null; try { args = JSON.parse(tc.function?.arguments || "{}"); } catch {} return args; });
     const early = new Map<number, Promise<string>>();
-    if (ctx.depth === 0) calls.forEach((tc: any, i: number) => { const a = parsed[i]; const r = tc.function?.name === "delegate" && a ? roleOf(a) : null; if (r && parallelOk(r) && early.size < 4) early.set(i, sub(String(a.task || ""), r).catch((e) => "Error: " + e.message)); });
+    if (ctx.depth === 0) calls.forEach((tc: any, i: number) => { const a = parsed[i]; const r = tc.function?.name === "delegate" && a ? roleOf(a) : null; if (r && parallelOk(r) && early.size < 4) early.set(i, sub(String(a.task || ""), r).catch((e: any) => "Error: " + e.message)); });
     let finished = false;
     for (let i = 0; i < calls.length; i++) {
       const tc = calls[i]; const name = tc.function?.name; const args = parsed[i];

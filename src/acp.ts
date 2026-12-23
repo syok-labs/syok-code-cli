@@ -138,6 +138,7 @@ const sessions = new Map<string, {
 
 function sendResponse(id: number | string | null, result: any): void {
   const line = JSON.stringify({ jsonrpc: "2.0", id, result });
+    console.error(`[ACP] sendResponse: ${line}`);
   process.stdout.write(line + "\n");
 }
 
@@ -173,20 +174,35 @@ async function readLine(): Promise<string | null> {
   try {
     while (true) {
       const { done, value } = await reader.next();
-      if (done) return null;
-      line += decoder.decode(value, { stream: true });
-      const newline = line.indexOf("\n");
-      if (newline !== -1) {
-        const result = line.slice(0, newline);
-        reader.return?.();
-        return result;
+        if (done) {
+          console.error(`[ACP] readLine: reader.next() returned done=true`);
+          return null;
       }
+        line += decoder.decode(value, { stream: true });
+        const newline = line.indexOf("\n");
+        if (newline !== -1) {
+          const result = line.slice(0, newline);
+          console.error(`[ACP] readLine: returning "${result}"`);
+          return result;
+        }
     }
-  } catch {
-    reader.return?.();
+    } catch (e) {
+      console.error(`[ACP] readLine: caught error: ${e}`);
     return null;
   }
 }
+
+// Listen for stdin close event to exit the server
+process.stdin.on("close", () => {
+  console.error(`[ACP] stdin closed, exiting`);
+  process.exit(0);
+});
+
+// Also listen for stdin error event
+process.stdin.on("error", (err) => {
+  console.error(`[ACP] stdin error: ${err}`);
+  process.exit(1);
+});
 
 function isAbsolute(p: string): boolean {
   return p.startsWith("/") || p.match(/^[A-Za-z]:/);
@@ -202,6 +218,7 @@ function mapToolCallKind(name: string): Kind {
 }
 
 async function handleInitialize(id: number | string | null, params: any): Promise<void> {
+    console.error(`[ACP] handleInitialize called with id=${id}`);
   const result = {
     protocolVersion: 1,
     agentCapabilities: {
@@ -375,7 +392,7 @@ async function handleSessionPrompt(id: number | string | null, params: PromptPar
     return result;
   };
 
-  const result = await originalRunAgent({
+  const result = await wrappedRunAgent({
     root,
     task: promptText,
     base,
@@ -498,50 +515,62 @@ export async function runACP(): Promise<void> {
     process.exit(1);
   }
 
+    console.error(`[ACP] Starting in mode: ${mode}`);
+
   // Read JSON-RPC messages from stdin
+    let requestCount = 0;
   while (true) {
     const line = await readLine();
-    if (line === null) break;
-
-    try {
-      const message: ACPMessage = JSON.parse(line);
-
-      if ("method" in message && "params" in message) {
-        const { method, params, id } = message;
-
-        switch (method) {
-          case "initialize":
-            await handleInitialize(id, params);
-            break;
-          case "authenticate":
-            await handleAuthenticate(id, params);
-            break;
-          case "session/new":
-            await handleSessionNew(id, params as SessionParams);
-            break;
-          case "session/prompt":
-            await handleSessionPrompt(id, params as PromptParams);
-            break;
-          case "session/cancel":
-            handleSessionCancel(message as SessionCancelNotification);
-            break;
-          case "session/request_permission":
-            await handleSessionRequestPermission(id, params as PermissionRequestParams);
-            break;
-          default:
-            await handleUnknownMethod(id, method);
-            break;
-        }
-      } else if ("id" in message && "error" in message) {
-        // Error response from client
-        // Ignore
-      }
-    } catch (e) {
-      // Invalid JSON: send error response
-      if (message && "id" in message) {
-        sendError(message.id as number | string, -32602, `Invalid JSON: ${e}`);
-      }
+      if (line === null) {
+        console.error(`[ACP] stdin closed, exiting`);
+        break;
     }
+
+      requestCount++;
+      console.error(`[ACP] Received request #${requestCount}: ${line.slice(0, 100)}...`);
+
+      let id: number | string | null = null;
+      try {
+        const message: ACPMessage = JSON.parse(line);
+        id = message.id;
+
+        if ("method" in message && "params" in message) {
+          const { method, params } = message;
+
+          switch (method) {
+            case "initialize":
+              await handleInitialize(id, params);
+              break;
+            case "authenticate":
+              await handleAuthenticate(id, params);
+              break;
+            case "session/new":
+              await handleSessionNew(id, params as SessionParams);
+              break;
+            case "session/prompt":
+              await handleSessionPrompt(id, params as PromptParams);
+              break;
+            case "session/cancel":
+              handleSessionCancel(message as SessionCancelNotification);
+              break;
+            case "session/request_permission":
+              await handleSessionRequestPermission(id, params as PermissionRequestParams);
+              break;
+            default:
+              await handleUnknownMethod(id, method);
+              break;
+          }
+        } else if ("id" in message && "error" in message) {
+          // Error response from client
+          // Ignore
+        }
+      } catch (e) {
+        // Invalid JSON: send error response
+        console.error(`[ACP] Error parsing JSON: ${e}`);
+        if (id !== null) {
+          sendError(id, -32602, `Invalid JSON: ${e}`);
+        }
+      }
   }
 }
   
