@@ -128,3 +128,51 @@ h3{font-size:19px}
 .app-main{height:auto;min-height:calc(100vh - 120px)}
 .app-right-panel{top:64px}
 }
+
+.repo-box{margin-bottom:12px}.repo-box label{font-size:12px;font-weight:700;color:var(--mu)}
+.repo-box select,.repo-box input,#settings input{width:100%;min-height:40px;margin:4px 0;background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:0 10px;font:inherit}
+.repo-row{display:flex;gap:6px}.btn.small{min-height:40px;padding:0 12px}
+.note{font-size:12px;color:var(--mu);margin:6px 0}
+#settings{max-width:560px;width:calc(100% - 32px);background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:14px;box-shadow:var(--sh)}
+#settings::backdrop{background:rgba(0,0,0,.55)}.dlg h2{font-size:22px}.steps{padding-left:20px}.dlg-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.session-status.queued{background:color-mix(in srgb,var(--ac) 20%,transparent);color:var(--ac)}
+.session-status.success{background:color-mix(in srgb,var(--ok) 20%,transparent);color:var(--ok)}
+.session-status.failed{background:color-mix(in srgb,var(--bad) 20%,transparent);color:var(--bad)}
+.tool-desc pre{background:var(--code);border:1px solid var(--bd);border-radius:8px;padding:8px;overflow:auto;color:var(--tx)}
+.tool-desc{overflow-wrap:anywhere}.tool-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.compose-cmd{background:var(--code);border:1px solid var(--bd);border-radius:8px;padding:8px;margin:6px 0;font-size:13px}
+
+/* Paste at the END of app.css so it overrides earlier rules. */
+.install-hint{margin:0;font-size:13px;color:var(--mu)}
+#install-app[hidden],.install-hint[hidden]{display:none}
+body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+.nav{padding-top:env(safe-area-inset-top)}
+.icon-btn,.session-item{min-height:44px}
+.icon-btn{min-width:44px}
+.main-actions .icon-btn{width:44px;height:44px}
+.composer{padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+@media (max-width:720px){
+html,body{overflow-x:hidden;max-width:100%}
+.app-wrap{grid-template-columns:minmax(0,1fr)}
+.app-sidebar{position:fixed;left:0;top:calc(64px + env(safe-area-inset-top));bottom:0;width:min(86vw,320px);height:auto;overflow-y:auto;transform:translateX(-100%);z-index:60;padding-left:calc(12px + env(safe-area-inset-left));padding-bottom:env(safe-area-inset-bottom)}
+.app-sidebar.open{transform:translateX(0)}
+.app-right-panel{position:fixed;right:0;top:calc(64px + env(safe-area-inset-top));bottom:0;width:min(86vw,320px);transform:translateX(100%);z-index:60;padding-bottom:env(safe-area-inset-bottom)}
+.app-right-panel.open{transform:translateX(0)}
+.app-main{display:flex;flex-direction:column;height:calc(100dvh - 64px - env(safe-area-inset-top));min-height:0;min-width:0}
+.transcript{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-wrap:anywhere}
+.transcript pre{max-width:100%;overflow-x:auto}
+.composer{position:sticky;bottom:0;background:var(--bg);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+.composer textarea{font-size:16px;max-height:30dvh}
+.composer-footer{flex-wrap:wrap;gap:8px}
+.composer-chip{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.main-header{padding-left:12px;padding-right:12px;gap:8px}
+.main-header h1{font-size:18px;min-width:0}
+.main-actions{flex-shrink:0}
+.sidebar-toggle{margin:8px 12px}
+.nav-r{gap:8px}
+}
+@media (max-width:360px){
+.main-actions{gap:2px}
+.panel-tabs{flex-wrap:wrap}
+.brand{font-size:15px}
+}
