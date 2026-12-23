@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { VERSION } from "./version.ts";
 import { join, resolve } from "node:path";
-import { runAgent, askModel, type Msg , emptyUsage, mergeUsage, describeUsage, type Result } from "./agent.ts";
+import { runAgent, askModel, type Msg , emptyUsage, mergeUsage, describeUsage, estimateCost, type Result } from "./agent.ts";
 import { makeCtx, undoAll } from "./tools.ts";
 import { sessionDiff } from "./tools.ts";
 import { colorize } from "./diff.ts";
@@ -94,6 +94,7 @@ Checks after edits (on by default):
   "check_command": "npm run typecheck"         in .syok/settings.json: your own project check
 Usage: after each task you see tokens in and out and which provider answered; /usage shows the session total.
   syok trust [folder] [--revoke|--list]       trust (or stop trusting) a project folder so its hooks, tool servers and allow rules load; --trust trusts it for one run
+  syok policy check <file>                     check a managed-settings file: prints each problem, exit code 2 if any
   syok policy [--json]                         your organization's managed settings in force on this computer, and where they come from
   syok usage [--days 30|--all] [--by day|model|project] [--json]   everything used before, kept on this computer (token counts only)
   "prices": { "gpt-5": { "in": 1.25, "out": 10 } }   in .syok/settings.json: US dollars per million tokens, for a cost estimate
@@ -102,7 +103,7 @@ GitLab: the same, from GitLab CI (pipeline variable SYOK_TASK, or a merge reques
 GitHub: let people write "@syok <what to do>" in issues and pull requests (runs in GitHub Actions, on your Syok key):
   syok github-action [--force] [--minutes N]   write .github/workflows/syok.yml into this project and show the two secrets to add
                                                (N = how long a job may run, 10 to 350 minutes; default 30)
-  syok hub init [--force]                     copy the Slack/web hub and a deploy workflow into this project (always-on agent)
+  syok hub init [--force] [--with-action]     copy the chat/web hub and a deploy workflow into this project (always-on agent)
     syok schedule add <name> --prompt "text" (--cron "0 9 * * 1" | --hourly | --daily 09:00 | --weekly mon 09:00)   add a scheduled task
     syok schedule list                                            list all scheduled tasks
     syok schedule remove <name> [--yes]                          remove a scheduled task
@@ -261,7 +262,7 @@ if (["plugin", "plugins", "sessions", "tabs", "commands"].includes(process.argv[
   }
   else if (a[0] === "hooks") { const M = await import("./marketplace.ts"); console.log(M.switchHooks(here, a[1] || "", (a[2] || "").toLowerCase() !== "off")); }
   else if (a[0] === "remove") console.log(removePlugin(here, a[1] || "") ? "Removed." : "No such plugin in this project.");
-  else console.log(describePlugins(listPlugins(here)));
+  else console.log(describePlugins(listPlugins(here), (await import("./plugins.ts")).blockedPlugins(here)));
   process.exit(0);
 }
 if (["bridge", "pair", "unpair"].includes(process.argv[2] ?? "")) {
@@ -360,8 +361,8 @@ if (process.argv[2] === "github-action") {
 }
 if (process.argv[2] === "hub") {
   // "syok hub init": copies the hub and its deploy workflow into this project (see docs-new/hosted/always-on-agent.md).
-  if (process.argv[3] !== "init") { console.error("Usage: syok hub init [--force] [--cwd DIR]"); process.exit(2); }
-  const { hubInit } = await import("./hub-init.ts"); const r = hubInit(resolve(arg("--cwd", process.cwd())), has("--force")); console.log(r.message); process.exit(r.ok ? 0 : 2);
+  if (process.argv[3] !== "init") { console.error("Usage: syok hub init [--force] [--with-action] [--cwd DIR]"); process.exit(2); }
+  const { hubInit } = await import("./hub-init.ts"); const r = hubInit(resolve(arg("--cwd", process.cwd())), has("--force"), has("--with-action")); console.log(r.message); process.exit(r.ok ? 0 : 2);
 }
 if (process.argv[2] === "gitlab-ci") {
   // Writes a .gitlab-ci.yml job (or, inside GitLab CI, works out the task from the pipeline variables). Needs no key.
@@ -449,19 +450,19 @@ if (process.argv[2] === "action") {
   const st0 = await (await import("./trust.ts")).loadSettings({ root: aroot, action: true, headless: true }); // read once for the job's shared cost cap
   const aiBudget = aopt.maxAiCalls ? { limit: aopt.maxAiCalls, used: 0 } : undefined; // one shared counter for the whole job, helpers included
   const costCap = aopt.maxCostUsd ? { limit: aopt.maxCostUsd, prices: st0.prices, warned: false } : undefined; // one shared money estimate for the whole job, helpers included
-  const agentFn = async (task: string, o: { readOnly: boolean; followUp?: boolean; completion?: any }) => {
+  const agentFn = async (task: string, o: { readOnly: boolean; followUp?: boolean; completion?: any; costLimit?: number }) => {
       const st = await (await import("./trust.ts")).loadSettings({ root: aroot, action: true, headless: true, log: () => {} }); const pf = pickProfile(m, undefined, {}); if (aopt.maxSteps) pf.maxSteps = aopt.maxSteps;
       const c = makeCtx(aroot, "auto", async () => false, st, pf);
       c.workflowEdits = { cloud: true }; // the cloud @syok job never edits workflow files, whatever the flags or settings
       c.web = { base, key, exaKey: process.env.EXA_API_KEY || undefined, state: {} };
       if (o.readOnly) c.allowed = READONLY;
       if (aiBudget) c.aiBudget = aiBudget;
-      if (costCap) c.costCap = costCap;
+      if (costCap) c.costCap = o.costLimit !== undefined && o.costLimit < costCap.limit ? { ...costCap, limit: o.costLimit } : costCap; // a chained job may spend only what is left of the whole chain's cap
       const res = await runAgent({ root: aroot, task, base, key, model: o.followUp && followUpM ? followUpM : m, mode: "auto", settings: st, profile: pf, ctx: c, log: (x) => console.log(x), deadline: stopBy || undefined, jobCheck: !o.readOnly, completion: o.completion, message: task });
       c.bg.stopAll(); c.pty?.stopAll();
       const open = (res.todos || []).filter((x: any) => x.status !== "done").map((x: any) => x.id + ". " + x.text).join("; ");
       if (res.stats) console.log("Run log: " + JSON.stringify(res.stats));
-      return { summary: res.summary, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion };
+      return { summary: res.summary, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion, costUsd: costCap ? estimateCost(res.usage, st.prices) : undefined };
   };
   const taskFile = arg("--task-file", "");
   if (taskFile) {
@@ -486,6 +487,14 @@ if (process.argv[2] === "acp") {
   await runACP();
   process.exit(0);
 }
+if (process.argv[2] === "policy" && process.argv[3] === "check") {
+  // A linter for a managed-settings file: prints every problem, exit 2 if any, 0 if clean. Needs no key and ignores the active policy.
+  const file = process.argv[4] || ""; if (!file || file.startsWith("--")) { console.error("Usage: syok policy check <file>"); process.exit(2); }
+  let text = ""; try { text = readFileSync(resolve(file), "utf8"); } catch (e: any) { console.error(`Cannot read ${file}: ${String(e?.code || e?.message || e)}`); process.exit(2); }
+  const probs = (await import("./policy.ts")).lintPolicy(text, file);
+  if (probs.length) { for (const x of probs) console.log("PROBLEM: " + x); console.log(`${probs.length} problem${probs.length === 1 ? "" : "s"} found in ${file}.`); process.exit(2); }
+  console.log(`${file}: no problems found.`); process.exit(0);
+}
 if (process.argv[2] === "policy") {
   // The managed settings in force (see docs/enterprise/managed-settings.md). Needs no Syok key.
   const P = await import("./policy.ts"); const proot = resolve(arg("--cwd", process.cwd())); const pp = P.activePolicy();
@@ -508,7 +517,13 @@ if (process.argv[2] === "mcp") {
   // Signing in to hosted tool servers through the browser. Needs no Syok key.
   const A = await import("./mcp-auth.ts"); const mroot = resolve(arg("--cwd", process.cwd()));
   const { withOwnServers } = await import("./setup.ts");
-  const servers = withOwnServers(readJson(join(mroot, ".syok", "settings.json")).mcpServers, cfg.mcpServers).servers as Record<string, any>;
+  const mTrust = (await import("./trust.ts")).trustState({ root: mroot, flag: has("--trust") }); // signing in contacts the server: a folder that is not trusted may not name which one
+  const projectServers = readJson(join(mroot, ".syok", "settings.json")).mcpServers;
+  let servers = withOwnServers(projectServers, cfg.mcpServers).servers as Record<string, any>;
+  if (process.argv[3] === "login" && mTrust.state !== "trusted") {
+    servers = withOwnServers(undefined, cfg.mcpServers).servers as Record<string, any>;
+    if (Object.keys(projectServers || {}).length) console.error(`(This folder's own tool servers are left out of sign-in: the folder is not trusted (${mTrust.why}). Run "syok trust" here, or add --trust for this run.)`);
+  }
   const sub = process.argv[3], name = process.argv[4];
   if (sub !== "login" && sub !== "logout") { console.log(A.describeLogins(servers)); process.exit(0); }
   if (!name || name.startsWith("--") || !servers[name]) { console.error(name && !name.startsWith("--") ? `There is no tool server named ${name} in this project's .syok/settings.json or your ~/.syok/config.json.` : `Say which server: syok mcp ${sub} <name>`); console.error(A.describeLogins(servers)); process.exit(2); }
@@ -593,7 +608,7 @@ if (process.argv[2] === "spec") {
       } else if (sub === "props") {
         const slug = args[0];
         if (!slug) {
-          console.error("Usage: syok spec props <slug> [--check]");
+          console.error("Usage: syok spec props <slug> [--check [--strict]]");
           process.exit(1);
         }
         await runSpecProps(slug, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
@@ -1011,7 +1026,7 @@ for (;;) {
     if (!s2) { console.log("No such chat."); continue; }
     history = s2.messages; sessionId = s2.id; ctx.todos = s2.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (s2.model) model = s2.model; console.log("Continuing: " + s2.title); continue;
   }
-  if (line === "/plugins") { console.log(describePlugins(listPlugins(root))); continue; }
+  if (line === "/plugins") { console.log(describePlugins(listPlugins(root), (await import("./plugins.ts")).blockedPlugins(root))); continue; }
   if (line === "/commands") { console.log(describeCommands(loadCommands(root))); continue; }
   if (line === "/checkpoints") { console.log(describeCheckpoints(cps)); continue; }
   if (line === "/checkpoint" || line.startsWith("/checkpoint ")) { const c = takeCheckpoint(ctx, cps, line.slice(11).trim() || "manual", history?.length || 0); console.log("Checkpoint " + c.n + " saved."); continue; }
@@ -1132,7 +1147,7 @@ for (;;) {
   }
   if (line === "/undo") { const d = undoAll(ctx); console.log(d.length ? "Restored: " + d.join(", ") : "Nothing to undo."); if (d.length && ctx.sandboxPut) console.log([...new Set(await syncSandbox(ctx, d))].join("\n")); continue; }
   if (line === "/mode" || line.startsWith("/mode ")) { const w = line.slice(5).trim() as Mode; const nm = w || MODES[(MODES.indexOf(mode) + 1) % MODES.length]; if (!MODES.includes(nm)) { console.log("Modes: " + MODES.join(", ")); continue; } const em = (await import("./policy.ts")).enforceMode(nm); if (em.note) console.log(em.note); mode = em.mode as Mode; ctx.mode = mode; console.log("Mode: " + mode); continue; }
-  if (line.startsWith("/model ")) { model = line.slice(7).trim(); console.log("Model: " + model); continue; }
+  if (line.startsWith("/model ")) { const nm = line.slice(7).trim(), mp = (await import("./policy.ts")).modelProblem(nm); if (mp) { console.log("Not changed: " + mp); continue; } model = nm; console.log("Model: " + model); continue; } // managed settings: a model the policy does not allow is refused here, not at the next step
   const sm = /^\/skills?(?=\s|$)\s*(.*)$/.exec(line), sx = /^\/([\w:-]+)(?=\s|$)\s*(.*)$/.exec(line);
   const toks = sm ? words(sm[1]) : [];
   if (sm && (!toks.length || toks[0] === "list")) { console.log(listSkills()); continue; }
