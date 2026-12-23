@@ -26,6 +26,7 @@ import { runJobRunner, describeJobs, jobLog, stopJob } from "./jobs.ts";
 import { selfUpdate, sha256 } from "./update.ts";
 import { cleanupParallel } from "./parallel.ts";
 import { renderTodos } from "./todo.ts";
+import { addSchedule, listSchedules, removeSchedule, runSchedule, validateScheduleName, parseShortcut } from "./schedule.ts";
 import { loadWorkflows, describeWorkflows, outlineWorkflow, validateWorkflow, runWorkflow, initWorkflow } from "./workflow.ts";
 
 const SPEC_DIR = ".syok/specs";
@@ -79,12 +80,19 @@ Usage: after each task you see tokens in and out and which provider answered; /u
   "prices": { "gpt-5": { "in": 1.25, "out": 10 } }   in .syok/settings.json: US dollars per million tokens, for a cost estimate
 GitHub: let people write "@syok <what to do>" in issues and pull requests (runs in GitHub Actions, on your Syok key):
   syok github-action [--force]                 write .github/workflows/syok.yml into this project and show the two secrets to add
+<<<<<<< syok/issue-127-please-do-this-task-tzxn
+    syok schedule add <name> --prompt "text" (--cron "0 9 * * 1" | --hourly | --daily 09:00 | --weekly mon 09:00)   add a scheduled task
+    syok schedule list                                            list all scheduled tasks
+    syok schedule remove <name> [--yes]                          remove a scheduled task
+    syok schedule run <name>                                     run a scheduled task now
+=======
 Workflows: multi-step runs with review loops and a gate (syok workflow):
   syok workflow list                           list all workflows
   syok workflow show <name>                    show the steps of a workflow
   syok workflow validate <name>                check a workflow JSON file
   syok workflow run <name> "task text"         run a workflow with the given task
   syok workflow init <name> "description"      create a starter workflow file
+>>>>>>> main
 Checking your setup:
   syok login                                   sign in through your browser (works on remote computers too); syok logout removes the sign-in here
   syok setup                                   a few questions, asked once: address, key, how much it asks, model, web, confinement, checks, parallel workers, memory, workflow edits
@@ -300,6 +308,57 @@ if (process.argv[2] === "github-action") {
   // Writes the workflow file that lets people write "@syok ..." in issues and pull requests. Needs no key.
   const { writeWorkflow } = await import("./action.ts"); const aroot = resolve(arg("--cwd", process.cwd()));
   const r = writeWorkflow(aroot, has("--force")); (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 2);
+}
+if (process.argv[2] === "schedule") {
+  const { addSchedule, listSchedules, removeSchedule, runSchedule } = await import("./schedule.ts");
+  const sub = process.argv[3];
+  if (!sub) { console.log("Usage: syok schedule add|list|remove|run <args>"); process.exit(1); }
+  if (sub === "add") {
+    const name = arg("--name", process.argv[4]);
+    const prompt = arg("--prompt", process.argv[5]);
+    const cron: string[] = [];
+    if (has("--hourly")) cron.push(...parseShortcut("--hourly"));
+    if (has("--daily")) {
+      const daily = arg("--daily");
+      if (daily) cron.push(...parseShortcut(`--daily ${daily}`));
+    }
+    if (has("--weekly")) {
+      const i = process.argv.indexOf("--weekly");
+      if (i >= 0 && i + 2 < process.argv.length) {
+        const day = process.argv[i + 1];
+        const time = process.argv[i + 2];
+        cron.push(...parseShortcut(`--weekly ${day} ${time}`));
+      }
+    }
+    if (has("--cron")) {
+      const i = process.argv.indexOf("--cron");
+      if (i >= 0 && i + 1 < process.argv.length) {
+        const cronArg = process.argv[i + 1];
+        cron.push(...parseShortcut(`--cron ${cronArg.replace(/^(["'])(.*)\1$/, "$2")}`));
+      }
+    }
+    if (!name) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"...\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); process.exit(1); }
+    if (!prompt) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"...\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); process.exit(1); }
+    if (cron.length === 0) { console.log("At least one timetable flag is required: --cron, --hourly, --daily, or --weekly."); process.exit(1); }
+    const r = addSchedule(name, prompt, cron, has("--force"));
+    (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1);
+  }
+  if (sub === "list") {
+    const r = listSchedules(); (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1);
+  }
+  if (sub === "remove") {
+    const name = process.argv[4];
+    if (!name) { console.log("Usage: syok schedule remove <name> [--yes]"); process.exit(1); }
+    const r = removeSchedule(name, has("--yes"));
+    (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1);
+  }
+  if (sub === "run") {
+    const name = process.argv[4];
+    if (!name) { console.log("Usage: syok schedule run <name>"); process.exit(1); }
+    const r = runSchedule(name);
+    (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1);
+  }
+  console.log("Usage: syok schedule add|list|remove|run <args>"); process.exit(1);
 }
 if (process.argv[2] === "action") {
   // Runs inside GitHub Actions (see: syok github-action). A missing key is answered with a comment, so it is handled in there.
@@ -625,7 +684,7 @@ async function turn(text: string) {
 }
 async function readStdin(): Promise<string> { const ch: Buffer[] = []; for await (const c of process.stdin) ch.push(c as Buffer); return Buffer.concat(ch).toString("utf8").trim(); }
 const VALUE_FLAGS = new Set(["--lang", "--to", "--out", "--cwd", "--model", "--mode", "--profile", "--max-steps", "-p", "--task-file", "--stop-by", "--stats-file"]);
-function words(s: string) { return (s.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^(["'])(.*)\1$/, "$2")); }
+function words(s: string) { return (s.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^(['"])(.*)\1$/, "$2")); }
 function modeTask(kind: Kind, toks: string[]) {
   const pos: string[] = []; const f: Record<string, string> = {};
   for (let i = 0; i < toks.length; i++) { if (VALUE_FLAGS.has(toks[i])) { f[toks[i]] = toks[++i] || ""; } else if (!toks[i].startsWith("--")) pos.push(toks[i]); }
@@ -893,6 +952,94 @@ for (;;) {
   if (sm && !found) { console.log(`No skill named "${skName}". Your skills:\n` + listSkills()); continue; }
   if (found) {
     try { const r = await runSkill(found, skRest, history); history = r.messages; lastSummary = r.summary || lastSummary; persist(); console.log("\n" + r.summary + "\n" + skillReport(found, r)); } catch (e: any) { console.log("Error: " + e.message); }
+    continue;
+  }
+  const sc = /^\/schedule(?=\s|$)\s*(.*)$/.exec(line);
+  if (sc) {
+    const sToks = words(sc[1]);
+    if (sToks.length === 0) { console.log("Usage: syok schedule add|list|remove|run <name> [--force]"); continue; }
+    const sub = sToks[0];
+    if (sub === "add") {
+      if (sToks.length < 3) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
+      const name = sToks[1];
+      let prompt = "";
+      const cron: string[] = [];
+      let i = 2;
+      let bad = false;
+      while (i < sToks.length) {
+        const tok = sToks[i];
+        if (tok === "--prompt") {
+          if (i + 1 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); bad = true; break; }
+          prompt = sToks[i + 1];
+          i += 2;
+        } else if (tok === "--hourly") {
+          cron.push(...parseShortcut("--hourly"));
+          i++;
+        } else if (tok === "--daily") {
+          if (i + 1 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); bad = true; break; }
+          cron.push(...parseShortcut(`--daily ${sToks[i + 1]}`));
+          i += 2;
+        } else if (tok === "--weekly") {
+          if (i + 2 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); bad = true; break; }
+          cron.push(...parseShortcut(`--weekly ${sToks[i + 1]} ${sToks[i + 2]}`));
+          i += 3;
+        } else if (tok === "--cron") {
+          if (i + 1 >= sToks.length) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); bad = true; break; }
+          let cronArg = sToks[i + 1];
+          // If the cron argument is quoted, join all remaining tokens until the closing quote
+          if (cronArg.startsWith('"') || cronArg.startsWith("'")) {
+            const quote = cronArg[0];
+            let rest = cronArg.slice(1);
+            while (i + 1 < sToks.length) {
+              const nextTok = sToks[i + 1];
+              if (nextTok.endsWith(quote)) {
+                rest += " " + nextTok.slice(0, -1);
+                i++;
+                break;
+              }
+              rest += " " + nextTok;
+              i++;
+            }
+            cronArg = rest;
+          }
+          cron.push(...parseShortcut(`--cron ${cronArg.replace(/^(["'])(.*)\1$/, "$2")}`));
+          i += 2;
+        } else {
+          console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); bad = true; break;
+        }
+      }
+      if (bad) continue;
+      if (!prompt) { console.log("Usage: syok schedule add <name> --prompt \"text\" (--cron \"0 9 * * 1\" | --hourly | --daily HH:MM | --weekly day HH:MM)"); continue; }
+      if (cron.length === 0) { console.log("At least one timetable flag is required: --cron, --hourly, --daily, or --weekly."); continue; }
+      try {
+        const r = addSchedule(name, prompt, cron, false, process.cwd());
+        console.log(r.message);
+      } catch (e: any) {
+        console.error("error: " + String(e?.message ?? e).split("\n")[0]);
+      }
+      continue;
+    }
+    if (sub === "list") {
+      const r = listSchedules(process.cwd());
+      console.log(r.message);
+      continue;
+    }
+    if (sub === "remove") {
+      if (sToks.length < 2) { console.log("Usage: syok schedule remove <name> [--yes]"); continue; }
+      const name = sToks[1];
+      const yes = sToks.includes("--yes");
+      const r = removeSchedule(name, yes, process.cwd());
+      console.log(r.message);
+      continue;
+    }
+    if (sub === "run") {
+      if (sToks.length < 2) { console.log("Usage: syok schedule run <name>"); continue; }
+      const name = sToks[1];
+      const r = runSchedule(name, process.cwd());
+      console.log(r.message);
+      continue;
+    }
+    console.log("Usage: syok schedule add|list|remove|run <name> [--force]");
     continue;
   }
   await turn(line);
