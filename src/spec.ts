@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
+import { createInterface } from "node:readline";
 import { basename, join, resolve } from "node:path";
 import { runAgent, makeCtx, type Msg } from "./agent.ts";
 import { sessionDiff } from "./tools.ts";
@@ -29,6 +30,8 @@ export interface Task {
   optional: boolean;
   children?: Task[];
   requirements?: string[];
+  /** plain indented text under a task (not a checkbox line) */
+  detail?: boolean;
 }
 
 export type TaskTree = Task[];
@@ -199,7 +202,7 @@ export function parseTasks(text: string): TaskTree {
       // Detail line (indented plain text)
       if (currentTask) {
         if (!currentTask.children) currentTask.children = [];
-        currentTask.children.push({ id: "", title: line.trim(), done: false, optional: false });
+        currentTask.children.push({ id: "", title: line.trim(), done: false, optional: false, detail: true });
       }
     }
   }
@@ -264,11 +267,14 @@ function updateParent(task: Task): void {
 }
 
 function formatTask(task: Task, indent: number): string {
+  if (task.detail) return "  ".repeat(indent) + task.title;
   const prefix = "  ".repeat(indent);
   const checkbox = task.done ? "[x]" : "[ ]";
   const optional = task.optional ? "*" : "";
   const reqs = task.requirements && task.requirements.length > 0 ? `  _Requirements: ${task.requirements.join(", ")}_` : "";
-  return `${prefix}- ${checkbox}${optional} ${task.id ? task.id + "." : ""} ${task.title}${reqs ? "\n" + reqs : ""}`;
+  const head = `${prefix}- ${checkbox}${optional} ${task.id ? task.id + "." : ""} ${task.title}${reqs ? "\n" + reqs : ""}`;
+  // Keep sub-tasks and detail lines: tickTask used to drop them from tasks.md.
+  return [head, ...(task.children ?? []).map((c) => formatTask(c, indent + 1))].join("\n");
 }
 
 export function listSpecs(specDir: string = SPEC_DIR): SpecInfo[] {
@@ -462,13 +468,11 @@ export async function runSpecIdea(idea: string, args: string[], root: string, ba
       await runAgentStage2(specDir, root, base, key);
       await runAgentStage3(specDir, root, base, key);
   } else {
-    console.log("Continue to design? [y/N]");
     if (await ask("Continue to design? [y/N]")) {
         await runAgentStage2(specDir, root, base, key);
       if (!isTTY() || quick) {
           await runAgentStage3(specDir, root, base, key);
       } else {
-        console.log("Continue to tasks? [y/N]");
         if (await ask("Continue to tasks? [y/N]")) {
             await runAgentStage3(specDir, root, base, key);
         }
@@ -571,13 +575,11 @@ export async function runSpecBug(description: string, args: string[], root: stri
       await runAgentBugfixStage2(specDir, root, base, key);
       await runAgentBugfixStage3(specDir, root, base, key);
   } else {
-    console.log("Continue to design? [y/N]");
     if (await ask("Continue to design? [y/N]")) {
         await runAgentBugfixStage2(specDir, root, base, key);
       if (!isTTY() || quick) {
           await runAgentBugfixStage3(specDir, root, base, key);
       } else {
-        console.log("Continue to tasks? [y/N]");
         if (await ask("Continue to tasks? [y/N]")) {
             await runAgentBugfixStage3(specDir, root, base, key);
         }
@@ -638,7 +640,7 @@ After writing, run the check to ensure no other files were changed.`;
 }
 
 export async function runSpecRun(slug: string, args: string[], root: string, base: string, key: string): Promise<void> {
-  const taskArg = args.find((a) => a.startsWith("--task=")) || args.find((a) => a.startsWith("--task "));
+  const taskArg = parseTaskArg(args);
   const all = args.includes("--all");
 
     const specDir = join(root, SPEC_DIR, slug);
@@ -656,12 +658,12 @@ export async function runSpecRun(slug: string, args: string[], root: string, bas
         await runOneTask(task, slug, root, base, key);
     }
   } else {
-    const taskId = taskArg ? taskArg.replace(/^--task[= ]?/, "") : tasks[0]?.id;
+    const taskId = taskArg ?? tasks[0]?.id;
     if (!taskId) {
       console.error("No task specified and no tasks available.");
       process.exit(1);
     }
-    const task = tasks.find((t) => t.id === taskId);
+    const task = findTask(tasks, taskId);
     if (!task) {
       console.error(`Task "${taskId}" not found.`);
       process.exit(1);
@@ -698,8 +700,10 @@ Please implement this task. You may write files anywhere in the project, but mak
   const result = await runAgent({ root, task: taskText, mode: "ask", base, key });
 
   if (result.stopped !== "error") {
-    const updatedTasksText = tickTask(tasksText, task.id);
-    writeFileSync(tasksPath, updatedTasksText);
+    // Mark done only: never reopen a task that is already done (tickTask toggles).
+    const fresh = existsSync(tasksPath) ? readFileSync(tasksPath, "utf8") : tasksText;
+    const current = findTask(parseTasks(fresh), task.id);
+    if (!current?.done) writeFileSync(tasksPath, tickTask(fresh, task.id));
   } else {
     console.error(`Task "${task.title}" failed.`);
     process.exit(1);
@@ -795,7 +799,42 @@ Please review the spec and identify any additional problems not caught by the au
 }
 
 function isTTY(): boolean {
-  return process.stdin.isTTY;
+  return !!process.stdin.isTTY;
+}
+
+export async function ask(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer: string = await new Promise((res) => {
+      rl.once("close", () => res(""));
+      rl.question(question + " ", res);
+    });
+    return /^\s*(y|yes)\s*$/i.test(answer);
+  } finally {
+    rl.close();
+  }
+}
+
+/** Accepts `--task=2` and `--task 2`. Returns undefined if absent. */
+export function parseTaskArg(args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a.startsWith("--task=")) return a.slice("--task=".length);
+    if (a === "--task") {
+      const next = args[i + 1];
+      return next && !next.startsWith("--") ? next : undefined;
+    }
+  }
+  return undefined;
+}
+
+export function findTask(tasks: TaskTree, id: string): Task | undefined {
+  for (const t of tasks) {
+    if (t.id === id) return t;
+    const sub = t.children ? findTask(t.children, id) : undefined;
+    if (sub) return sub;
+  }
+  return undefined;
 }
 
 function checkWritesOnlyInsideSpec(specDir: string, touched: string[]): void {
