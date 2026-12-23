@@ -9,7 +9,7 @@ SYOK="$1"; MODEL="${MODEL:-syok-coder}"; fails=0; W="$(mktemp -d)"
 ok() { echo "PASS $1"; }; bad() { echo "FAIL $1"; fails=$((fails+1)); }
 run() { bun "$SYOK" "$@"; }
 newrepo() { mkdir -p "$1"; git -C "$1" init -q -b main; git -C "$1" config user.email t@example.com; git -C "$1" config user.name T; printf '.syok/\n' > "$1/.gitignore"; }
-PIN="90d4cb7832d5dc2e2763fc596c2c0fcea0764d7c"   # terrylica/cc-skills, 19 Nov 2026
+PIN="5a2141bdf34062417cf8c6642bafe709ca2a11dd"   # terrylica/cc-skills, 23 Dec 2026 (the old pin was removed upstream)
 
 echo "=== 1. the real cc-skills marketplace on GitHub"
 P="$W/real"; newrepo "$P"
