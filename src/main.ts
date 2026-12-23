@@ -16,6 +16,7 @@ import { MODES, type Mode, SECRET_LIKE } from "./perm.ts";
 import { loadSkills, addSkill, preview, buildSkillTask, uniqueSkills, skillLabel, type Skill } from "./skills.ts";
 import { currentShell } from "./shell.ts";
 import { newSessionId, saveSession, loadSession, describeSessions } from "./session.ts";
+import { markRunning, clearRunning, chatSessionsCommand, describeAll } from "./sessions-view.ts";
 import { takeCheckpoint, rewindTo, describeCheckpoints, type Checkpoint } from "./checkpoint.ts";
 import { loadCommands, renderCommand, describeCommands } from "./commands.ts";
 import { addPlugin, removePlugin, listPlugins, describePlugins, pluginSettings } from "./plugins.ts";
@@ -92,11 +93,16 @@ Checks after edits (on by default):
   --no-checks                                  switch both off   (or "checks": false in .syok/settings.json)
   "check_command": "npm run typecheck"         in .syok/settings.json: your own project check
 Usage: after each task you see tokens in and out and which provider answered; /usage shows the session total.
+  syok trust [folder] [--revoke|--list]       trust (or stop trusting) a project folder so its hooks, tool servers and allow rules load; --trust trusts it for one run
+  syok policy [--json]                         your organization's managed settings in force on this computer, and where they come from
   syok usage [--days 30|--all] [--by day|model|project] [--json]   everything used before, kept on this computer (token counts only)
   "prices": { "gpt-5": { "in": 1.25, "out": 10 } }   in .syok/settings.json: US dollars per million tokens, for a cost estimate
+GitLab: the same, from GitLab CI (pipeline variable SYOK_TASK, or a merge request note forwarded with SYOK_NOTE):
+  syok gitlab-ci [--force] [--minutes N] [--file F]   write .gitlab-ci.yml (or F) with the "syok" job and show the variables to add
 GitHub: let people write "@syok <what to do>" in issues and pull requests (runs in GitHub Actions, on your Syok key):
   syok github-action [--force] [--minutes N]   write .github/workflows/syok.yml into this project and show the two secrets to add
                                                (N = how long a job may run, 10 to 350 minutes; default 30)
+  syok hub init [--force]                     copy the Slack/web hub and a deploy workflow into this project (always-on agent)
     syok schedule add <name> --prompt "text" (--cron "0 9 * * 1" | --hourly | --daily 09:00 | --weekly mon 09:00)   add a scheduled task
     syok schedule list                                            list all scheduled tasks
     syok schedule remove <name> [--yes]                          remove a scheduled task
@@ -107,6 +113,7 @@ Workflows: multi-step runs with review loops and a gate (syok workflow):
   syok workflow validate <name>                check a workflow JSON file
   syok workflow run <name> "task text"         run a workflow with the given task
   syok workflow init <name> "description"      create a starter workflow file
+  A step is an agent, a loop, a gate (command) or a wait: {"id":"w","wait":{"seconds":30}} | {"minutes":2} | {"until_file":"out.txt","timeout_sec":300} | {"until_command":"curl -sf localhost:3000","timeout_sec":120}
 Checking your setup:
   syok login                                   sign in through your browser (works on remote computers too); syok logout removes the sign-in here
   syok setup                                   a few questions, asked once: address, key, how much it asks, model, web, confinement, checks, parallel workers, memory, workflow edits
@@ -115,6 +122,9 @@ Checking your setup:
   syok codegraph add | remove | status         optional local code index (CodeGraph): add it, remove it with its indexes, or see if it is on
   syok mcp                                     list the hosted tool servers of this project and whether you are signed in
   syok mcp login <name> | logout <name>        sign in to a hosted tool server through your browser | forget the pass (--no-browser: only print the address)
+  syok memory sync                             copy the notes to and from your private git repository ("memorySyncRepo" in ~/.syok/settings.json); newest file wins, secrets are skipped
+  syok tabs                                    several chats in one plain terminal: list, open by number, new, close
+  syok --voice                                 speak your message (needs sox/arecord/ffmpeg and whisper.cpp or whisper; nothing is uploaded); in chat: /voice
   syok memory | memory forget p2 | memory clear   the notes kept between chats: show them, remove one, remove all (in chat: /memory). --no-memory switches it off for one run
   syok lang                                    language helpers for this project: which are found, and the one line that installs a missing one
   syok doctor                                  check the address, the key, a real AI answer and the programs Syok Code uses
@@ -124,6 +134,8 @@ Spec-driven development (spec mode):
   syok spec list                                                list all specs with progress
   syok spec show <slug>                                          show paths and task progress for a spec
   syok spec run <slug> [--task 1.2 | --all]                        run a task through the AI
+                                                                 (--all: tasks with "depends: 1.1, 2" run in waves, a wave in parallel; --dry-run prints the plan)
+  syok spec props <slug> [--check]                               write property tests from design.md; --check lists the properties without a test
   syok spec analyze <slug> [--ai]                                 analyze spec for problems
 Updating:
   syok --version                               show which version this is (also: syok version, syok -V)
@@ -138,7 +150,7 @@ Codespace link (lets the Syok website run commands in your own GitHub Codespace)
 Chats, plans and checkpoints:
   syok --continue | --resume [number|id]   pick up a saved chat (every chat is saved in .syok/sessions); syok sessions lists them
   --mode plan           planning only: it explores and writes a plan, and nothing changes until you approve
-  In chat: /plan <task>  /compact [focus]  /todo  /resume [n]  /sessions  /checkpoint [name]  /checkpoints  /rewind [n]  /init  /image <file> <question>  (or write @shot.png in a message)
+  In chat: /plan <task>  /compact [focus]  /todo  /resume [n]  /sessions [n|new|close n]  /voice  /checkpoint [name]  /checkpoints  /rewind [n]  /init  /image <file> <question>  (or write @shot.png in a message)
 Your own helpers (custom agents):
   .syok/agents/<name>.md   a helper with its own instructions and tools ("tools: read, search" makes it read-only); syok agents lists them
   files made for Claude Code (.claude/agents) and GitHub Copilot (.github/agents/*.agent.md) are used as they are
@@ -195,7 +207,7 @@ Setup: run "syok setup". (Or set SYOK_BASE_URL, the Base URL from Syok, Work, AP
 or put {"base":"...","key":"..."} in ~/.syok/config.json.)
 In chat: /skills  /skill <name> <task>  (or /<name> <task>)  /gen /translate /debug /explain /test (same as above)  /diff (show every change so far)  /undo  /mode <m>  /model <m>  /effort [level]  /jobs  /usage (tokens and providers this session)  /help  /exit
 Extras (in <project>/.syok/settings.json):
-  "hooks": { "PreToolUse": [{"match":"edit_file|write_file","command":"./check.sh"}], "PostToolUse": [...], "Stop": [{"command":"npm test"}] }
+  "hooks": { "PreToolUse": [{"match":"edit_file|write_file","command":"./check.sh"}], "PostToolUse": [...], "Stop": [{"command":"npm test"}], "FileSaved": [{"match":"edit_file|write_file","type":"prompt","prompt":"Review {{path}}"}] }
       your command gets the event as JSON on its input; exit code 2 blocks the action (or sends the message back to the AI for Stop)
   "mcpServers": { "name": { "command": "node", "args": ["server.js"] } }   local tool servers (MCP over stdio)
   "mcpServers": { "name": { "url": "https://tools.example.com/mcp", "headers": { "Authorization": "Bearer \${MY_KEY}" } } }   hosted tool servers (MCP over HTTP); \${MY_KEY} is read from your environment
@@ -204,9 +216,10 @@ Extras (in <project>/.syok/settings.json):
 The AI can also delegate to helper agents (read-only explorers run in parallel) and run background jobs (dev servers).`;
 if (["--version", "-V", "version"].includes(process.argv[2] ?? "")) { console.log("Syok Code " + VERSION); process.exit(0); }
 if (has("--help") || has("-h")) { console.log(HELP); process.exit(0); }
-if (["plugin", "plugins", "sessions", "commands"].includes(process.argv[2] ?? "")) {
+if (["plugin", "plugins", "sessions", "tabs", "commands"].includes(process.argv[2] ?? "")) {
   const here = resolve(arg("--cwd", process.cwd())); const sub0 = process.argv[2]; const a = process.argv.slice(3).filter((x, i, all) => !x.startsWith("--") && !["--cwd", "--model"].includes(all[i - 1] ?? ""));
-  if (sub0 === "sessions") console.log(describeSessions(here));
+  if (sub0 === "sessions") console.log(describeAll(here));
+  else if (sub0 === "tabs") await (await import("./sessions-view.ts")).tabsCommand(here, { exec: process.execPath, script: process.argv[1] || "" });
   else if (sub0 === "commands") console.log(describeCommands(loadCommands(here)));
   else if (a[0] === "browse" || a[0] === "find") {
     // The curated list on syok-ai.com: matched to this project (browse), or to what you say you need (find).
@@ -223,6 +236,7 @@ if (["plugin", "plugins", "sessions", "commands"].includes(process.argv[2] ?? ""
       }
     } catch (e: any) { console.error(e.message); process.exit(1); }
   }
+  else if (a[0] === "add" && (await import("./policy.ts")).pluginAddProblem(a[1] || "")) { console.log("Plugin " + (await import("./policy.ts")).pluginAddProblem(a[1] || "")); process.exit(2); } // managed settings: allowed plugin sources
   else if (a[0] === "add" && /^[a-z0-9][a-z0-9-]*$/.test(a[1] || "") && !existsSync(resolve(a[1]))) {
     // A plain name: from the curated list. (owner/repo and folders go the other way, below.)
     const L = await import("./plugin-list.ts");
@@ -344,6 +358,16 @@ if (process.argv[2] === "github-action") {
   if ("error" in mn) { console.error(mn.error); process.exit(2); }
   const r = writeWorkflow(aroot, has("--force"), mn.minutes); (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 2);
 }
+if (process.argv[2] === "hub") {
+  // "syok hub init": copies the hub and its deploy workflow into this project (see docs-new/hosted/always-on-agent.md).
+  if (process.argv[3] !== "init") { console.error("Usage: syok hub init [--force] [--cwd DIR]"); process.exit(2); }
+  const { hubInit } = await import("./hub-init.ts"); const r = hubInit(resolve(arg("--cwd", process.cwd())), has("--force")); console.log(r.message); process.exit(r.ok ? 0 : 2);
+}
+if (process.argv[2] === "gitlab-ci") {
+  // Writes a .gitlab-ci.yml job (or, inside GitLab CI, works out the task from the pipeline variables). Needs no key.
+  const { gitlabCiMain } = await import("./gitlab.ts");
+  process.exit(gitlabCiMain(process.argv.slice(3), { root: resolve(arg("--cwd", process.cwd())), env: process.env, out: (x) => console.log(x), err: (x) => console.error(x) }));
+}
 if (process.argv[2] === "schedule") {
   const { addSchedule, listSchedules, removeSchedule, runSchedule, confirmationText } = await import("./schedule.ts");
   const sub = process.argv[3];
@@ -401,6 +425,7 @@ if (process.argv[2] === "schedule") {
   }
   console.log("Usage: syok schedule add|list|remove|run <args>"); process.exit(1);
 }
+if (process.argv[2] === "trust") process.exit(await (await import("./trust.ts")).trustCommand(process.argv.slice(3), resolve(arg("--cwd", process.cwd())))); // syok trust [--revoke|--list]
 if (process.argv[2] === "action") {
   // Runs inside GitHub Actions (see: syok github-action). A missing key is answered with a comment, so it is handled in there.
   const { runAction, resultLine } = await import("./action.ts"); const aroot = resolve(arg("--cwd", process.cwd()));
@@ -413,17 +438,19 @@ if (process.argv[2] === "action") {
   // In GitHub's cloud the keys of the job sit in the environment of this program and of the shell that started it. Removing
   // them from the AI's commands is not enough: a command could read them from the list of running programs. So the commands
   // are confined whenever this machine allows it (the workflow file installs what that needs).
-  if (!has("--no-confine")) {
+  const aforced = (await import("./policy.ts")).confineForced(); // managed settings: required confinement; --no-confine is ignored and a machine that cannot confine stops
+  if (!has("--no-confine") || aforced) {
     const { planConfine, probeConfine, setConfine } = await import("./confine.ts");
-    const plan = planConfine({ root: aroot }); const problem = "problem" in plan ? plan.problem : probeConfine(plan);
+    const plan = planConfine({ root: aroot, ...(aforced === "no-network" ? { network: false } : {}) }); const problem = "problem" in plan ? plan.problem : probeConfine(plan);
+    if (problem && aforced) { console.error("Your organization's policy requires confined commands, and that is not possible here: " + problem); process.exit(2); }
     if (problem) console.log("(Commands are NOT confined on this machine: " + problem.split("\n")[0].slice(0, 200) + " Keys are still removed from the commands' own environment.)");
     else { setConfine(plan as any); console.log(process.platform === "linux" ? "(Commands run confined: they cannot write outside the project or see other programs and their keys.)" : "(Commands run confined: they cannot write outside the project or read folders that hold keys.)"); }
   }
-  const st0 = pluginSettings(aroot, readJson(join(aroot, ".syok", "settings.json"))); // read once for the job's shared cost cap
+  const st0 = await (await import("./trust.ts")).loadSettings({ root: aroot, action: true, headless: true }); // read once for the job's shared cost cap
   const aiBudget = aopt.maxAiCalls ? { limit: aopt.maxAiCalls, used: 0 } : undefined; // one shared counter for the whole job, helpers included
   const costCap = aopt.maxCostUsd ? { limit: aopt.maxCostUsd, prices: st0.prices, warned: false } : undefined; // one shared money estimate for the whole job, helpers included
   const agentFn = async (task: string, o: { readOnly: boolean; followUp?: boolean; completion?: any }) => {
-      const st = pluginSettings(aroot, readJson(join(aroot, ".syok", "settings.json"))); const pf = pickProfile(m, undefined, {}); if (aopt.maxSteps) pf.maxSteps = aopt.maxSteps;
+      const st = await (await import("./trust.ts")).loadSettings({ root: aroot, action: true, headless: true, log: () => {} }); const pf = pickProfile(m, undefined, {}); if (aopt.maxSteps) pf.maxSteps = aopt.maxSteps;
       const c = makeCtx(aroot, "auto", async () => false, st, pf);
       c.workflowEdits = { cloud: true }; // the cloud @syok job never edits workflow files, whatever the flags or settings
       c.web = { base, key, exaKey: process.env.EXA_API_KEY || undefined, state: {} };
@@ -458,6 +485,14 @@ if (process.argv[2] === "acp") {
   const { runACP } = await import("./acp.ts");
   await runACP();
   process.exit(0);
+}
+if (process.argv[2] === "policy") {
+  // The managed settings in force (see docs/enterprise/managed-settings.md). Needs no Syok key.
+  const P = await import("./policy.ts"); const proot = resolve(arg("--cwd", process.cwd())); const pp = P.activePolicy();
+  const sp = readJson(join(proot, ".syok", "settings.json")).prices || cfg.prices;
+  if (has("--json")) console.log(JSON.stringify(P.policyJson(pp, { settingsPrices: sp }), null, 2));
+  else console.log(P.describePolicy(pp, { blockedPlugins: (await import("./plugins.ts")).blockedPlugins(proot), settingsPrices: sp }));
+  process.exit(pp.fatal.length ? 2 : 0);
 }
 if (process.argv[2] === "usage") {
   // The usage history: what Syok Code used, by day, by who really answered and by project. Read from ~/.syok/usage.
@@ -496,6 +531,7 @@ if (process.argv[2] === "memory") {
   // The notes Syok Code keeps between chats: show them, remove one, remove all. Needs no key.
   const M = await import("./memory.ts"); const mroot = resolve(arg("--cwd", process.cwd()));
   const words = process.argv.slice(3).filter((w, i, all) => !w.startsWith("--") && all[i - 1] !== "--cwd");
+  if (words[0] === "sync") { const MS = await import("./memory-sync.ts"); const r = await MS.memorySync(M.memoryDir(), MS.readSyncRepo()); (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1); }
   console.log(M.memoryCommand(M.memoryDir(), mroot, words, readJson(join(mroot, ".syok", "settings.json")).memory !== false && cleanDefaults(cfg.defaults).memory !== false)); process.exit(0);
 }
 if (process.argv[2] === "lang") {
@@ -515,7 +551,7 @@ if (process.argv[2] === "doctor") {
   console.log(JSON_OUT ? JSON.stringify(r) : describeDoctor(r)); process.exit(r.ok ? 0 : 1);
 }
 if (process.argv[2] === "spec") {
-  const { runSpecIdea, runSpecBug, runSpecRun, runSpecAnalyze, listSpecs, showSpec } = await import("./spec.ts");
+  const { runSpecIdea, runSpecBug, runSpecRun, runSpecAnalyze, runSpecProps, listSpecs, showSpec } = await import("./spec.ts");
   const sub = process.argv[3];
   const args = process.argv.slice(4);
   
@@ -554,6 +590,13 @@ if (process.argv[2] === "spec") {
           process.exit(1);
         }
         await runSpecRun(slug, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
+      } else if (sub === "props") {
+        const slug = args[0];
+        if (!slug) {
+          console.error("Usage: syok spec props <slug> [--check]");
+          process.exit(1);
+        }
+        await runSpecProps(slug, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
       } else if (sub === "analyze") {
         const slug = args[0];
         if (!slug) {
@@ -564,7 +607,7 @@ if (process.argv[2] === "spec") {
       } else if (sub) {
         await runSpecIdea(sub, normalizedArgs, resolve(arg("--cwd", process.cwd())), base, key);
       } else {
-        console.error("Usage: syok spec <idea|bug|list|show|run|analyze> ...");
+        console.error("Usage: syok spec <idea|bug|list|show|run|props|analyze> ...");
         process.exit(1);
       }
       process.exit(0);
@@ -573,12 +616,18 @@ if (process.argv[2] === "spec") {
       process.exit(1);
     }
 }
+{ // managed settings (your organization's policy): a broken policy stops work; the key may have to come from the environment
+  const P = await import("./policy.ts"); const bad = P.fatalText() || P.keySourceProblem();
+  if (bad) { console.error(bad); process.exit(2); }
+  if (P.policyActive() && !JSON_OUT) console.error("(Managed by your organization's policy; it can only make Syok Code stricter. See it with: syok policy)");
+}
 if (!base || !key) { console.error("Syok Code has no address or key yet. Run: syok login   (signs in through your browser), or syok setup   (a few questions, asked once). To see what is missing: syok doctor"); process.exit(2); }
 const root = resolve(arg("--cwd", process.cwd()));
 let model = arg("--model", mine.model || "syok-coder"), mode = arg("--mode", mine.mode || "ask") as Mode;
 if (!MODES.includes(mode)) { console.error("Unknown mode. Use one of: " + MODES.join(", ")); process.exit(2); }
+{ const em = (await import("./policy.ts")).enforceMode(mode); if (em.note) console.error("(" + em.note + ")"); mode = em.mode as Mode; } // managed settings: the loosest mode allowed
 const table = existsSync(join(root, "profiles.json")) ? readJson(join(root, "profiles.json")) : {};
-const settings = applyDefaults(pluginSettings(root, readJson(join(root, ".syok", "settings.json"))), mine);
+const settings = applyDefaults(await (await import("./trust.ts")).loadSettings({ root, flag: has("--trust"), headless: !process.stdin.isTTY || !!arg("-p") || !!arg("--task-file") }), mine);
 { // your own tool servers from ~/.syok/config.json, in every project (a project's server with the same name wins)
   const own = (await import("./setup.ts")).withOwnServers(settings.mcpServers, cfg.mcpServers);
   if (Object.keys(own.servers).length > 0) { settings.mcpServers = own.servers; for (const n of own.notes) console.error(`(${n})`); }
@@ -727,9 +776,12 @@ function report(r: Result, extra = ""): string {
   //  - Asked for (a flag, or "confine" in your settings): if it cannot be done on this computer, stop. Never run unconfined silently.
   //  - Not asked for: on Linux and Mac it is on anyway, unless you answered "off" in syok setup or add --no-confine.
   //    If it cannot be done then, say so once and carry on. On Windows it is never on by itself, because it marks the project folder.
+  const forced = (await import("./policy.ts")).confineForced(); // managed settings: confinement your organization requires; --no-confine cannot switch it off
+  if (forced && settings.confine !== "no-network") settings.confine = forced;
+  if (forced && has("--no-confine") && !JSON_OUT) console.error("(--no-confine is ignored: your organization's policy requires confined commands.)");
   const asked = has("--confine") || has("--confine-no-network") || !!settings.confine;
   const byDefault = !asked && mine.confine !== false && (process.platform === "linux" || process.platform === "darwin");
-  if (!has("--no-confine") && (asked || byDefault)) {
+  if ((!has("--no-confine") || forced) && (asked || byDefault)) {
     const { planConfine, probeConfine, setConfine, describeConfine } = await import("./confine.ts");
     const plan = planConfine({ root, network: !(has("--confine-no-network") || settings.confine === "no-network") });
     const problem = "problem" in plan ? plan.problem : probeConfine(plan);
@@ -749,7 +801,8 @@ if (resumed && !has("--model") && resumed.model) model = resumed.model;
 let history: Msg[] | undefined = resumed?.messages;
 ctx.todos = resumed?.todos; // the AI's todo list comes back with the chat
 const cps: Checkpoint[] = [];
-const persist = () => { if (history?.length) { try { saveSession(root, { id: sessionId, model, mode, messages: history, todos: ctx.todos }); } catch {} } };
+const persist = () => { if (history?.length) { try { saveSession(root, { id: sessionId, model, mode, messages: history, todos: ctx.todos }); markRunning(root, sessionId); } catch {} } };
+process.on("exit", () => clearRunning(root, sessionId));
 const INIT_TASK = "Explore this project and create SYOK.md in the project root for future sessions: what the project is, how to build and test it (exact commands), the folder layout, code style rules you can see, and anything easy to get wrong. Keep it under 60 lines and do not invent facts. If SYOK.md already exists, improve it instead.";
 async function turn(text: string) {
   const im = extractImages(root, text); im.notes.forEach((n) => console.log("(" + n + ")"));
@@ -845,7 +898,7 @@ if (KINDS.includes(sub)) {
   if (b.error) { console.error(b.error); process.exit(2); }
   prompt = b.task; readOnlyRun = b.readOnly;
 }
-if (prompt === "-" || (!prompt && !rl && !KINDS.includes(sub))) prompt = await readStdin();
+if (prompt === "-" || (!prompt && !rl && !KINDS.includes(sub) && !has("--voice"))) prompt = await readStdin();
 { // a one-off task may be one of your own commands, exactly as in the chat:  syok -p "/commit"
   const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec((prompt || "").trim()); const own = m ? loadCommands(root).get(m[1].toLowerCase()) : undefined;
   if (m && own) prompt = renderCommand(own, (m[2] || "").trim());
@@ -911,9 +964,11 @@ if (process.argv[2] === "steering") {
     process.exit(0);
   }
 }
+if (has("--voice") && !rl) { const V = await import("./voice.ts"); const st = V.voiceSetup(process.env, String((settings as any).voiceModel || "")); console.error(st.problems.length ? V.describeSetup(st) : "Voice input needs a terminal: run syok --voice in one."); process.exit(2); }
 if (!rl) { console.error("No task given. Use -p \"task\" or run in a terminal."); process.exit(2); }
 console.log(`Syok Code in ${root}  (mode: ${mode}, model: ${model}). Type /help.`);
-if (resumed) console.log("Continuing chat: " + resumed.title);
+if (resumed) { console.log("Continuing chat: " + resumed.title); markRunning(root, sessionId); }
+if (has("--voice")) { const V = await import("./voice.ts"); const vs = settings as any; const t = await V.voiceMessage(V.ttyIO(rl), { seconds: vs.voiceSeconds, model: vs.voiceModel, lang: vs.voiceLanguage }); if (t) await turn(t); }
 for (;;) {
   const line = (await rl.question("\n> ")).trim();
   if (!line) continue;
@@ -938,7 +993,17 @@ for (;;) {
   if (line === "/diff") { const d = sessionDiff(ctx); console.log(d ? colorize(d) : "No changes yet."); continue; }
   if (line === "/jobs") { console.log(ctx.bg.list() + "\nSaved jobs (keep running after you exit):\n" + describeJobs(root)); continue; }
   if (line === "/todo" || line === "/todos") { console.log(ctx.todos?.length ? renderTodos(ctx.todos) : "No todo list in this chat yet. The AI makes one for long tasks with several steps."); continue; }
-  if (line === "/sessions") { console.log(describeSessions(root)); continue; }
+  if (line === "/sessions" || line.startsWith("/sessions ")) {
+    const r = chatSessionsCommand(root, line.split(/\s+/).slice(1), sessionId);
+    if (r.switchTo || r.fresh) { persist(); clearRunning(root, sessionId); sessionId = r.switchTo?.id || newSessionId(); history = r.switchTo?.messages; ctx.todos = r.switchTo?.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (r.switchTo?.model) model = r.switchTo.model; if (r.switchTo) markRunning(root, sessionId); }
+    console.log(r.text); continue;
+  }
+  if (line === "/voice" || line.startsWith("/voice ")) {
+    const V = await import("./voice.ts"); const vs = settings as any;
+    if (line.slice(6).trim() === "check") console.log(V.describeSetup(V.voiceSetup(process.env, String(vs.voiceModel || ""))));
+    else { const t = await V.voiceMessage(V.ttyIO(rl), { seconds: vs.voiceSeconds, model: vs.voiceModel, lang: vs.voiceLanguage }); if (t) await turn(t); }
+    continue;
+  }
   if (line === "/resume" || line.startsWith("/resume ")) {
     const ref = line.slice(7).trim();
     if (!ref) { console.log(describeSessions(root) + "\nType /resume <number> to open one."); continue; }
@@ -1066,7 +1131,7 @@ for (;;) {
     continue;
   }
   if (line === "/undo") { const d = undoAll(ctx); console.log(d.length ? "Restored: " + d.join(", ") : "Nothing to undo."); if (d.length && ctx.sandboxPut) console.log([...new Set(await syncSandbox(ctx, d))].join("\n")); continue; }
-  if (line === "/mode" || line.startsWith("/mode ")) { const w = line.slice(5).trim() as Mode; const nm = w || MODES[(MODES.indexOf(mode) + 1) % MODES.length]; if (!MODES.includes(nm)) { console.log("Modes: " + MODES.join(", ")); continue; } mode = nm; ctx.mode = nm; console.log("Mode: " + nm); continue; }
+  if (line === "/mode" || line.startsWith("/mode ")) { const w = line.slice(5).trim() as Mode; const nm = w || MODES[(MODES.indexOf(mode) + 1) % MODES.length]; if (!MODES.includes(nm)) { console.log("Modes: " + MODES.join(", ")); continue; } const em = (await import("./policy.ts")).enforceMode(nm); if (em.note) console.log(em.note); mode = em.mode as Mode; ctx.mode = mode; console.log("Mode: " + mode); continue; }
   if (line.startsWith("/model ")) { model = line.slice(7).trim(); console.log("Model: " + model); continue; }
   const sm = /^\/skills?(?=\s|$)\s*(.*)$/.exec(line), sx = /^\/([\w:-]+)(?=\s|$)\s*(.*)$/.exec(line);
   const toks = sm ? words(sm[1]) : [];
