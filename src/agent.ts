@@ -97,6 +97,8 @@ export interface Opts {
   root: string; task: string; base: string; key: string; model?: string; mode?: Mode; ask?: Asker; settings?: Settings;
   profile?: Profile; fetchImpl?: typeof fetch; log?: (s: string) => void; ctx?: Ctx; history?: Msg[]; signal?: AbortSignal;
     onToken?: (s: string) => void; system?: string; message?: string;
+    /** Told about every tool call (the ACP server shows them to the editor): "in_progress" before it runs, then "completed" or "failed" with the result. */
+    onToolCall?: (toolCallId: string, name: string, args: any, status: "pending" | "in_progress" | "completed" | "failed", result?: string) => void;
   /** Wall-clock time (milliseconds since 1970) at which the run stops on its own as "time_limit", so a job in GitHub
    * Actions can push its work and hand over before the runner is killed (decision 24). Checked before every step. */
   deadline?: number;
@@ -727,6 +729,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if (pre.notice) log("[hook] " + pre.notice);
         if (pre.block) out = "Blocked by a hook: " + (pre.message || "no reason given") + (pre.context ? "\n[hook] " + pre.context : "");
         else {
+          o.onToolCall?.(tc.id, name, args, "in_progress");
           out = await runTool(ctx, name, args); fresh = true;
           if (ctx.todoChanged) { ctx.todoChanged = false; log(renderTodos(ctx.todos || [])); }
           const post = await runHooks(hooks.PostToolUse, "PostToolUse", { tool: name, args, result: out.slice(0, 2000), cwd: ctx.root }, ctx.root, name, { result: out });
@@ -739,6 +742,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       }
       const reply: Msg = { role: "tool", tool_call_id: tc.id, name, content: out };
       messages.push(reply);
+      o.onToolCall?.(tc.id, name, args, /^Error/.test(out) ? "failed" : "completed", out);
       if (fresh) {
         idle = 0;
         if (!READ_PAUSE.has(name) && name !== "todo") paused = 0; // an edit or a command ends a read pause
