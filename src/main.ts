@@ -395,7 +395,10 @@ if (process.argv[2] === "spec") {
   const args = process.argv.slice(4);
   
   // Accept both "--name slug" and "--name=slug"
-  const normalizedArgs = args.map(a => a.startsWith("--name=") ? "--name " + a.slice(7) : a.startsWith("--name ") ? "--name=" + a.slice(7) : a);
+  const normalizedArgs: string[] = [];
+  for (let k = 0; k < args.length; k++) {
+    if (args[k] === "--name" && k + 1 < args.length) { normalizedArgs.push("--name=" + args[k + 1]); k++; } else normalizedArgs.push(args[k]);
+  }
   
     try {
       if (sub === "bug") {
