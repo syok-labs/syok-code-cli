@@ -1,4 +1,5 @@
 import { recordCall } from "./usage.ts";
+import { effortBody, effortFromEnv } from "./effort.ts";
 import { toMessagesRequest, fromMessagesResponse, readMessagesSSE } from "./anthropic.ts";
 import { foldMessages, isTooManyMessages } from "./fold.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -43,7 +44,7 @@ export const SYSTEM_GENERAL = SYSTEM.replace(/You are specialised for programmin
 
 export interface Msg { role: string; content?: any; tool_calls?: any[]; tool_call_id?: string; name?: string }
 /** The weakness log of one run (decision 24): what the AI did and how the run ended, so the next fix can be chosen from data. */
-export interface RunStats { steps: number; aiCalls: number; tokens: number; endReason: string; toolCalls: Record<string, number>; refusedRepeats: number; duplicateCalls: number; escalations: number; compactions: number; failedEdits: number; testRuns: number; providerSwitches: number; nearRepeats: number; /** Input tokens read from the prompt cache (only when above 0; already inside `tokens`). */ cacheRead?: number; /** Input tokens written into the prompt cache (only when above 0). */ cacheWrite?: number; /** Finishes sent back by the completion check (completion.ts). */ completionRounds?: number }
+export interface RunStats { steps: number; aiCalls: number; tokens: number; endReason: string; toolCalls: Record<string, number>; refusedRepeats: number; duplicateCalls: number; escalations: number; compactions: number; failedEdits: number; testRuns: number; providerSwitches: number; nearRepeats: number; /** Input tokens read from the prompt cache (only when above 0; already inside `tokens`). */ cacheRead?: number; /** Input tokens written into the prompt cache (only when above 0). */ cacheWrite?: number; /** Finishes sent back by the completion check (completion.ts). */ completionRounds?: number; /** The reasoning effort in force (only when one was set). */ effort?: string }
 export interface Result { stats?: RunStats; summary: string; steps: number; tokens: number; touched: string[]; stopped: string; messages: Msg[]; ranTests: boolean; routes: Route[]; commands: number; declined: number; usage: Usage; check?: { command: string; passed: boolean | null }; /** The main agent's todo list at the end (empty when it kept none). */ todos?: TodoItem[]; /** The completion check at the end (only when Opts.completion asked for one). */ completion?: CompletionResult }
 /** What one run used: tokens sent (input) and written (output), how many input tokens came from or went into the prompt
  *  cache (only present when above 0; both are already included in `input`), and how many steps each provider answered. */
@@ -96,7 +97,7 @@ export interface Route { provider: string; model: string; attempts: string; deta
 export interface Opts {
   root: string; task: string; base: string; key: string; model?: string; mode?: Mode; ask?: Asker; settings?: Settings;
   profile?: Profile; fetchImpl?: typeof fetch; log?: (s: string) => void; ctx?: Ctx; history?: Msg[]; signal?: AbortSignal;
-    onToken?: (s: string) => void; system?: string; message?: string;
+    onToken?: (s: string) => void; /** Whole assistant text of a step that was not streamed (so a caller that wants every word gets it either way). */ onText?: (s: string) => void; system?: string; message?: string;
     /** Told about every tool call (the ACP server shows them to the editor): "in_progress" before it runs, then "completed" or "failed" with the result. */
     onToolCall?: (toolCallId: string, name: string, args: any, status: "pending" | "in_progress" | "completed" | "failed", result?: string) => void;
   /** Wall-clock time (milliseconds since 1970) at which the run stops on its own as "time_limit", so a job in GitHub
@@ -353,6 +354,7 @@ export function shapeBody(base: string, body: any, env: Record<string, string | 
   const out = { ...body };
   if (omitTemperature(base, env)) delete out.temperature;
   const mt = maxTokensFromEnv(env); if (mt !== undefined && out.max_tokens === undefined) out.max_tokens = mt;
+  Object.assign(out, effortBody(effortFromEnv(env))); // SYOK_EFFORT: reasoning_effort, nothing when unset
   return out;
 }
 /** Hides anything that looks like a key or token in text shown in logs. */
@@ -666,7 +668,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     // Some models (gpt-oss on Groq, for one) sometimes write the tool call as JSON text instead of a real tool call. Treat it as the call it was meant to be.
     if (!msg.tool_calls?.length && typeof msg.content === "string") { const salvaged = textToolCall(msg.content, ctx); if (salvaged) { msg.tool_calls = [salvaged]; msg.content = ""; log("(the model wrote a tool call as text; running it as a tool call)"); } }
     messages.push({ role: "assistant", content: msg.content ?? "", ...(msg.tool_calls?.length ? { tool_calls: msg.tool_calls } : {}) });
-    if (res.__streamed) o.onToken?.("\n"); else if (msg.content) log(String(msg.content));
+    if (res.__streamed) o.onToken?.("\n"); else if (msg.content) { log(String(msg.content)); o.onText?.(String(msg.content)); }
     const calls = msg.tool_calls || [];
     if (!calls.length) {
       if (reportDue && String(msg.content || "").trim()) { blockerReport = String(msg.content); reportDue = false; log("[loop guard] the AI wrote down what is blocking it"); messages.push({ role: "user", content: REPORT_THANKS }); continue; }
@@ -791,7 +793,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   }
   // The report is made from the state at the end: checked again unless nothing ran since the last check.
   if (cc && (!ccResult || ccAt !== steps)) { try { await runCompletion(); } catch (e: any) { log("(completion check failed: " + e.message + ")"); } }
-  const stats: RunStats = { steps, aiCalls: usage.steps, tokens, endReason: stopped, toolCalls: st.toolCalls, refusedRepeats: ledger.refused, duplicateCalls: st.duplicateCalls, escalations: st.escalations, compactions: st.compactions, failedEdits: st.failedEdits, testRuns: st.testRuns, providerSwitches: st.providerSwitches, nearRepeats: st.nearRepeats, ...(usage.cacheRead ? { cacheRead: usage.cacheRead } : {}), ...(usage.cacheWrite ? { cacheWrite: usage.cacheWrite } : {}), ...(cc ? { completionRounds: ccRounds } : {}) };
+  const stats: RunStats = { steps, aiCalls: usage.steps, tokens, endReason: stopped, toolCalls: st.toolCalls, refusedRepeats: ledger.refused, duplicateCalls: st.duplicateCalls, escalations: st.escalations, compactions: st.compactions, failedEdits: st.failedEdits, testRuns: st.testRuns, providerSwitches: st.providerSwitches, nearRepeats: st.nearRepeats, ...(usage.cacheRead ? { cacheRead: usage.cacheRead } : {}), ...(usage.cacheWrite ? { cacheWrite: usage.cacheWrite } : {}), ...(cc ? { completionRounds: ccRounds } : {}), ...(effortFromEnv() ? { effort: effortFromEnv() } : {}) };
   return { stats, summary, steps, tokens, touched: [...ctx.touched], stopped, messages, ranTests: ctx.ran.tests, routes, commands: ctx.ran.commands, declined: ctx.ran.declined, usage, check, todos: ctx.depth === 0 ? ctx.todos || [] : [], ...(cc && ccResult ? { completion: ccResult } : {}) };
 }
 
