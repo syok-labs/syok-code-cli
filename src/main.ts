@@ -97,6 +97,8 @@ Checking your setup:
   syok login                                   sign in through your browser (works on remote computers too); syok logout removes the sign-in here
   syok setup                                   a few questions, asked once: address, key, how much it asks, model, web, confinement, checks, parallel workers, memory, workflow edits
   syok setup --show | --reset                  see your saved choices | forget them (address and key stay)
+  syok guidance [--save]                       the Syok Bot guidance file (names, limits, always-ask rules); --save writes syok-bot-guidance.md here
+  syok codegraph add | remove | status         optional local code index (CodeGraph): add it, remove it with its indexes, or see if it is on
   syok mcp                                     list the hosted tool servers of this project and whether you are signed in
   syok mcp login <name> | logout <name>        sign in to a hosted tool server through your browser | forget the pass (--no-browser: only print the address)
   syok memory | memory forget p2 | memory clear   the notes kept between chats: show them, remove one, remove all (in chat: /memory). --no-memory switches it off for one run
@@ -277,6 +279,18 @@ if (process.argv[2] === "logout") {
   console.log("Signed out: the address and the key are removed from this computer. To switch the key off everywhere, revoke it in Syok, Work, API Keys.");
   process.exit(0);
 }
+if (process.argv[2] === "guidance") { // Y16: the Syok Bot guidance file (same text as the Download in Syok Bot settings)
+  const r = await (await import("./guidance.ts")).getGuidance({ saveDir: has("--save") ? resolve(arg("--cwd", process.cwd())) : undefined });
+  if (!r.ok) { console.error(r.message); process.exit(1); }
+  if (r.file) console.log(r.message); else process.stdout.write(r.text); process.exit(0);
+}
+if (process.argv[2] === "codegraph") { // Phase 20a: syok codegraph add | remove | status
+  const CG = await import("./codegraph.ts"); const S = await import("./setup.ts"); const d = CG.realDeps(homedir()); const cfg = S.readConfig();
+  const what = process.argv[3] || "status";
+  if (what === "add") { const io = S.terminalIO(); const r = await CG.offerCodeGraph(io, cfg, d); io.close(); if (r.changed) S.writeConfig(homedir(), r.cfg); process.exit(0); }
+  if (what === "remove") { const r = CG.removeCodeGraph(cfg, d); if (r.cfg !== cfg) S.writeConfig(homedir(), r.cfg); console.log(r.said.join("\n") || r.left.join("\n")); process.exit(r.left.length ? 1 : 0); }
+  console.log(CG.isOurs(cfg.mcpServers?.[CG.SERVER]) ? "CodeGraph is on. Indexed projects: " + (CG.indexedProjects(homedir()).join(", ") || "none yet") : "CodeGraph is off. Add it: syok codegraph add"); process.exit(0);
+}
 if (process.argv[2] === "setup") {
   // A few questions, asked once. Needs no key: giving one is part of it.
   const S = await import("./setup.ts"); const sroot = resolve(arg("--cwd", process.cwd()));
@@ -293,6 +307,8 @@ if (process.argv[2] === "setup") {
     },
     canAddJob: onGithub && !existsSync(join(sroot, WORKFLOW_PATH)), addJob: () => writeWorkflow(sroot, false),
     login: async (say) => (await import("./login.ts")).login({ say, home: homedir(), save: false }),
+    // Phase 20a: the optional CodeGraph offer, in a code project (a git folder) or when it is already on (to keep or remove it).
+    codegraph: existsSync(join(sroot, ".git")) || (await import("./codegraph.ts")).isOurs(S.readConfig().mcpServers?.codegraph) ? (await import("./codegraph.ts")).realDeps(homedir()) : undefined,
   });
   io.close();
   for (const n of r.notes) console.log("\nNote: " + n);
@@ -537,6 +553,7 @@ const ctx = makeCtx(root, mode, ask, settings, profile);
 // Workflow-file edits: only from your own config or this run's flag (never the project's settings, never in GitHub Actions).
 ctx.workflowEdits = (await import("./setup.ts")).workflowEdits(mine, { flag: has("--allow-workflow-edits"), env: process.env });
 if (ctx.workflowEdits.flag && ctx.workflowEdits.cloud) console.error("(--allow-workflow-edits is ignored inside GitHub Actions: workflow files stay protected there.)");
+if (settings.mcpServers) settings.mcpServers = (await import("./codegraph.ts")).gateServers(settings.mcpServers, root, (await import("./codegraph.ts")).realDeps(homedir()), (s) => console.error(s)) as typeof settings.mcpServers; // P13, P16
   
 // Top-level workflow commands (run before the interactive loop)
 if (process.argv[2] === "workflow") {
