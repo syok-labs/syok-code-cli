@@ -329,7 +329,7 @@ if (process.argv[2] === "github-action") {
   const r = writeWorkflow(aroot, has("--force")); (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 2);
 }
 if (process.argv[2] === "schedule") {
-  const { addSchedule, listSchedules, removeSchedule, runSchedule } = await import("./schedule.ts");
+  const { addSchedule, listSchedules, removeSchedule, runSchedule, confirmationText } = await import("./schedule.ts");
   const sub = process.argv[3];
   if (!sub) { console.log("Usage: syok schedule add|list|remove|run <args>"); process.exit(1); }
   if (sub === "add") {
@@ -368,6 +368,12 @@ if (process.argv[2] === "schedule") {
   if (sub === "remove") {
     const name = process.argv[4];
     if (!name) { console.log("Usage: syok schedule remove <name> [--yes]"); process.exit(1); }
+    if (!has("--yes") && process.stdin.isTTY && confirmationText(name)) {
+      const rl2 = createInterface({ input: process.stdin, output: process.stdout });
+      const a = (await rl2.question(confirmationText(name))).trim().toLowerCase(); rl2.close();
+      if (a !== "y" && a !== "yes") { console.log("Cancelled."); process.exit(1); }
+      const r2 = removeSchedule(name, true); (r2.ok ? console.log : console.error)(r2.message); process.exit(r2.ok ? 0 : 1);
+    }
     const r = removeSchedule(name, has("--yes"));
     (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1);
   }
@@ -400,9 +406,7 @@ if (process.argv[2] === "action") {
   const st0 = pluginSettings(aroot, readJson(join(aroot, ".syok", "settings.json"))); // read once for the job's shared cost cap
   const aiBudget = aopt.maxAiCalls ? { limit: aopt.maxAiCalls, used: 0 } : undefined; // one shared counter for the whole job, helpers included
   const costCap = aopt.maxCostUsd ? { limit: aopt.maxCostUsd, prices: st0.prices, warned: false } : undefined; // one shared money estimate for the whole job, helpers included
-  const r = await runAction({
-    options: { testWorkflow: aopt.testWorkflow, autoContinue: aopt.autoContinue, approveTests: aopt.approveTests, maxAiCalls: aopt.maxAiCalls, maxCostUsd: aopt.maxCostUsd }, run: realRun, log: (x) => console.log(x), env: { ...process.env, SYOK_BASE_URL: base, SYOK_API_KEY: key }, root: aroot,
-    agent: async (task, o) => {
+  const agentFn = async (task: string, o: { readOnly: boolean; followUp?: boolean; completion?: any }) => {
       const st = pluginSettings(aroot, readJson(join(aroot, ".syok", "settings.json"))); const pf = pickProfile(m, undefined, {}); if (aopt.maxSteps) pf.maxSteps = aopt.maxSteps;
       const c = makeCtx(aroot, "auto", async () => false, st, pf);
       c.workflowEdits = { cloud: true }; // the cloud @syok job never edits workflow files, whatever the flags or settings
@@ -415,7 +419,21 @@ if (process.argv[2] === "action") {
       const open = (res.todos || []).filter((x: any) => x.status !== "done").map((x: any) => x.id + ". " + x.text).join("; ");
       if (res.stats) console.log("Run log: " + JSON.stringify(res.stats));
       return { summary: res.summary, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion };
-    },
+  };
+  const taskFile = arg("--task-file", "");
+  if (taskFile) {
+    // A scheduled task (syok schedule): its prompt is the committed file .syok/schedules/<name>.md. Nothing is pushed or opened here.
+    const f = resolve(aroot, taskFile), dir = resolve(aroot, ".syok", "schedules");
+    if (!f.startsWith(dir + "/") || !f.endsWith(".md") || !existsSync(f)) { console.error("--task-file must be an existing .md file in .syok/schedules."); process.exit(2); }
+    const prompt = readFileSync(f, "utf8").trim().slice(0, 10000);
+    if (!prompt) { console.error("The scheduled task's prompt file is empty."); process.exit(2); }
+    const out = await agentFn(prompt, { readOnly: false });
+    console.log(out.summary || "(no summary)"); console.log("Result: " + (out.stopped || "finished"));
+    process.exit(out.stopped === "finished" || out.stopped === "answered" ? 0 : 1);
+  }
+  const r = await runAction({
+    options: { testWorkflow: aopt.testWorkflow, autoContinue: aopt.autoContinue, approveTests: aopt.approveTests, maxAiCalls: aopt.maxAiCalls, maxCostUsd: aopt.maxCostUsd }, run: realRun, log: (x) => console.log(x), env: { ...process.env, SYOK_BASE_URL: base, SYOK_API_KEY: key }, root: aroot,
+    agent: agentFn,
   });
   console.log(resultLine(r)); process.exit(r.code);
 }
@@ -649,7 +667,9 @@ if (process.argv[2] === "workflow") {
     }
     process.exit(result.status === "completed" ? 0 : 1);
   } else if (cmd === "init" && args[0] && args[1]) {
-    initWorkflow(root, args[0], args.slice(1).join(" "));
+    const rest = args.slice(1).filter((x) => x !== "--force");
+    if (rest.length === 0) { console.log("Usage: syok workflow init <name> \"description\" [--force]"); process.exit(1); }
+    initWorkflow(root, args[0], rest.join(" "), has("--force"));
     process.exit(0);
   } else {
     console.log("Usage: syok workflow list | show <name> | validate <name> | run <name> \"task\" | init <name> \"description\"");
