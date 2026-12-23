@@ -117,8 +117,14 @@ export function isAllowed(who: { userId: string; channelId: string; teamId: stri
   return true;
 }
 
-export function buildIssue(o: { task: string; slack?: { channel: string; ts?: string; user: string } }): { title: string; body: string } {
-  const title = "Slack: " + o.task.replace(/\s+/g, " ").trim().slice(0, 70).trimEnd();
+/** DEFAULT DENY for the chat adapters (Discord, Telegram, Teams): the id must be on the comma list; an empty or missing list allows nobody. */
+export function isAllowedId(id: string | undefined, allowList: string | undefined): boolean {
+  const ids = list(allowList);
+  return ids.length > 0 && typeof id === "string" && id !== "" && ids.includes(id);
+}
+
+export function buildIssue(o: { task: string; slack?: { channel: string; ts?: string; user: string }; source?: string }): { title: string; body: string } {
+  const title = (o.source || "Slack") + ": " + o.task.replace(/\s+/g, " ").trim().slice(0, 70).trimEnd();
   let body = "@syok " + o.task + "\n\n";
   const s = o.slack;
   if (s) {
