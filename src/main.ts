@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { VERSION } from "./version.ts";
 import { join, resolve } from "node:path";
-import { runAgent, makeCtx, undoAll, askModel, type Msg , emptyUsage, mergeUsage, describeUsage, type Result } from "./agent.ts";
+import { runAgent, askModel, type Msg , emptyUsage, mergeUsage, describeUsage, type Result } from "./agent.ts";
+import { makeCtx, undoAll } from "./tools.ts";
 import { sessionDiff } from "./tools.ts";
 import { colorize } from "./diff.ts";
 import { startMcp } from "./mcp.ts";
@@ -26,6 +27,7 @@ import { runJobRunner, describeJobs, jobLog, stopJob } from "./jobs.ts";
 import { selfUpdate, sha256 } from "./update.ts";
 import { cleanupParallel } from "./parallel.ts";
 import { renderTodos } from "./todo.ts";
+import { loadSteering, listSteering } from "./steering.ts";
 import { addSchedule, listSchedules, removeSchedule, runSchedule, validateScheduleName, parseShortcut } from "./schedule.ts";
 import { loadWorkflows, describeWorkflows, outlineWorkflow, validateWorkflow, runWorkflow, initWorkflow } from "./workflow.ts";
 
@@ -57,6 +59,9 @@ Skills (instruction files the AI follows, including commands it runs itself):
   syok skills                                  list your skills (.syok/skills, .claude/skills and ~/.syok/skills)
   syok skill add <github-link|owner/repo/path|file>   save a skill into this project
   syok skill <name> "what you want"            run a skill: it shows its commands first, and you still approve each one (or use --mode auto)
+Steering files (markdown files that give the AI lasting knowledge about a project):
+  syok steering                                list all steering files (scope, inclusion mode, size)
+  syok steering init                           ask the AI to write three short files from what it sees in the project: product.md, tech.md, structure.md in .syok/steering (never overwrite an existing file; improve it instead)
 Web (the AI can look things up; in ask mode you approve the first search and each new site):
   --no-web                                     switch web_search and web_fetch off   (or "web": false in .syok/settings.json)
   "allow_hosts": ["python.org"]                in .syok/settings.json: sites that may be read without asking
@@ -80,19 +85,16 @@ Usage: after each task you see tokens in and out and which provider answered; /u
   "prices": { "gpt-5": { "in": 1.25, "out": 10 } }   in .syok/settings.json: US dollars per million tokens, for a cost estimate
 GitHub: let people write "@syok <what to do>" in issues and pull requests (runs in GitHub Actions, on your Syok key):
   syok github-action [--force]                 write .github/workflows/syok.yml into this project and show the two secrets to add
-<<<<<<< syok/issue-127-please-do-this-task-tzxn
     syok schedule add <name> --prompt "text" (--cron "0 9 * * 1" | --hourly | --daily 09:00 | --weekly mon 09:00)   add a scheduled task
     syok schedule list                                            list all scheduled tasks
     syok schedule remove <name> [--yes]                          remove a scheduled task
     syok schedule run <name>                                     run a scheduled task now
-=======
 Workflows: multi-step runs with review loops and a gate (syok workflow):
   syok workflow list                           list all workflows
   syok workflow show <name>                    show the steps of a workflow
   syok workflow validate <name>                check a workflow JSON file
   syok workflow run <name> "task text"         run a workflow with the given task
   syok workflow init <name> "description"      create a starter workflow file
->>>>>>> main
 Checking your setup:
   syok login                                   sign in through your browser (works on remote computers too); syok logout removes the sign-in here
   syok setup                                   a few questions, asked once: address, key, how much it asks, model, web, confinement, checks, parallel workers, memory, workflow edits
@@ -407,7 +409,7 @@ if (process.argv[2] === "action") {
       if (o.readOnly) c.allowed = READONLY;
       if (aiBudget) c.aiBudget = aiBudget;
       if (costCap) c.costCap = costCap;
-      const res = await runAgent({ root: aroot, task, base, key, model: o.followUp && followUpM ? followUpM : m, mode: "auto", settings: st, profile: pf, ctx: c, log: (x) => console.log(x), deadline: stopBy || undefined, jobCheck: !o.readOnly, completion: o.completion });
+      const res = await runAgent({ root: aroot, task, base, key, model: o.followUp && followUpM ? followUpM : m, mode: "auto", settings: st, profile: pf, ctx: c, log: (x) => console.log(x), deadline: stopBy || undefined, jobCheck: !o.readOnly, completion: o.completion, message: task });
       c.bg.stopAll(); c.pty?.stopAll();
       const open = (res.todos || []).filter((x: any) => x.status !== "done").map((x: any) => x.id + ". " + x.text).join("; ");
       if (res.stats) console.log("Run log: " + JSON.stringify(res.stats));
@@ -697,7 +699,7 @@ async function turn(text: string) {
   const im = extractImages(root, text); im.notes.forEach((n) => console.log("(" + n + ")"));
   takeCheckpoint(ctx, cps, text, history?.length || 0);
   try {
-    const r = await runAgent({ root, task: im.text, images: im.images, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken });
+    const r = await runAgent({ root, task: im.text, images: im.images, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, message: text });
     history = r.messages; lastSummary = r.summary || lastSummary; persist();
     console.log("\n" + r.summary + "\n" + report(r));
   } catch (e: any) { console.log("Error: " + e.message); }
@@ -723,7 +725,7 @@ async function runSkill(sk: Skill, request: string, hist?: Msg[]) {
   if (!JSON_OUT) console.log(preview(sk) + `\n(commands run in ${currentShell().label})\n`);
   const saved = ctx.settings;
   if (sk.allowed.length && mode !== "auto" && await ask("this skill to run these commands without asking each time (this run only): " + sk.allowed.join(", "), preview(sk))) ctx.settings = { ...saved, allow: [...(saved.allow || []), ...sk.allowed] };
-  try { return await runAgent({ root, task: buildSkillTask(sk, request, root), base, key, model, mode, ask, settings: ctx.settings, profile, ctx, log, history: hist, onToken, mustRun: sk.needsRun }); }
+  try { return await runAgent({ root, task: buildSkillTask(sk, request, root), base, key, model, mode, ask, settings: ctx.settings, profile, ctx, log, history: hist, onToken, mustRun: sk.needsRun, message: request }); }
   finally { ctx.settings = saved; }
 }
 function skillReport(sk: Skill, r: { commands: number; declined: number; steps: number; touched: string[] }) {
@@ -744,7 +746,7 @@ if (process.argv[2] === "review") {
   const t = reviewTask(ref, realRun, root);
   if (t.error) { console.error(t.error); process.exit(2); }
   ctx.allowed = READONLY;
-  const r = await runAgent({ root, task: t.task!, base, key, model, mode: "ask", ask, settings, profile, ctx, log, onToken });
+  const r = await runAgent({ root, task: t.task!, base, key, model, mode: "ask", ask, settings, profile, ctx, log, onToken, message: ref });
   console.log("\n" + r.summary);
   if (has("--comment") && r.summary && (mode === "auto" || await ask("post this review as a comment on the pull request", r.summary))) { const c = realRun("gh", ["pr", "comment", ref, "--body", r.summary], root); console.log(c.code ? "Could not post the comment: " + c.out.slice(0, 200) : "Comment posted."); }
   rl?.close(); process.exit(r.stopped === "finished" || r.stopped === "answered" ? 0 : 1);
@@ -796,7 +798,7 @@ if (prompt) {
   if (readOnlyRun) ctx.allowed = READONLY;
   const im = extractImages(root, prompt); im.notes.forEach((n) => console.error("(" + n + ")"));
   const stopBy = stopByOf(arg("--stop-by", "") || process.env.SYOK_STOP_BY || "");
-  const r = await runAgent({ root, task: im.text, images: im.images, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, deadline: stopBy || undefined });
+  const r = await runAgent({ root, task: im.text, images: im.images, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, deadline: stopBy || undefined, message: prompt });
   if (r.stats) {
     const sf = arg("--stats-file", ""); if (sf) { try { writeFileSync(resolve(sf), JSON.stringify(r.stats, null, 2) + "\n"); } catch (e: any) { console.error("Could not write the run log to " + sf + ": " + e.message); } }
     const { writeJobSummary } = await import("./action.ts"); writeJobSummary(process.env, r.stats);
@@ -806,6 +808,50 @@ if (prompt) {
   else console.log("\n" + r.summary + "\n" + report(r));
   if (!stay) { rl?.close(); process.exit(r.stopped === "finished" || r.stopped === "answered" ? 0 : 1); }
   ctx.allowed = undefined;
+}
+// Steering command (must be before the "No task given" check)
+if (process.argv[2] === "steering") {
+  const sub = process.argv[3];
+  if (sub === "init") {
+    try {
+      const result = await initSteering(root);
+      if (!result.ok) {
+        console.error("error: " + result.message);
+        process.exit(1);
+      }
+      const catalog = loadSteering(root);
+      const names = ["product", "tech", "structure"];
+      const existing = names.filter((name) => {
+        const path = join(root, ".syok", "steering", `${name}.md`);
+        return existsSync(path) && readFileSync(path, "utf8").trim();
+      });
+      if (existing.length === names.length) {
+        console.log("All steering files already exist. Nothing to do.");
+      } else {
+        const task = `Write ${names.filter((n) => !existing.includes(n)).join(", ")} steering files in .syok/steering from what you see in the project. Never overwrite an existing file; improve it instead.`;
+        const r = await runAgent({ root, task, base, key, model, mode: "ask", ask, settings, profile, ctx, log, history, onToken, message: line });
+        history = r.messages;
+        console.log(r.summary);
+      }
+    } catch (e: any) {
+      console.error("error: " + e.message);
+      process.exit(1);
+    }
+  } else {
+    try {
+      const catalog = loadSteering(root);
+      const list = listSteering(catalog);
+      if (list.length === 0) {
+        console.log("No steering files yet. Run: syok steering init");
+      } else {
+        console.log(list.join("\n"));
+      }
+    } catch (e: any) {
+      console.error("error: " + e.message);
+      process.exit(1);
+    }
+    process.exit(0);
+  }
 }
 if (!rl) { console.error("No task given. Use -p \"task\" or run in a terminal."); process.exit(2); }
 console.log(`Syok Code in ${root}  (mode: ${mode}, model: ${model}). Type /help.`);
@@ -820,7 +866,7 @@ for (;;) {
     const b = modeTask(slash[1] as Kind, words(slash[2]));
     if (b.error) { console.log(b.error); continue; }
     ctx.allowed = b.readOnly ? READONLY : undefined;
-    try { const r = await runAgent({ root, task: b.task, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken }); history = r.messages; lastSummary = r.summary || lastSummary; persist(); console.log("\n" + r.summary + `\n(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"})`); }
+    try { const r = await runAgent({ root, task: b.task, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, message: line }); history = r.messages; lastSummary = r.summary || lastSummary; persist(); console.log("\n" + r.summary + `\n(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"})`); }
     catch (e: any) { console.log("Error: " + e.message); } finally { ctx.allowed = undefined; }
     continue;
   }
@@ -864,12 +910,12 @@ for (;;) {
     const before = ctx.mode; ctx.mode = "plan";
     try {
       takeCheckpoint(ctx, cps, "plan: " + t, history?.length || 0);
-      const r1 = await runAgent({ root, task: t, base, key, model, mode: "plan", ask, settings, profile, ctx, log, history, onToken }); history = r1.messages; persist();
+      const r1 = await runAgent({ root, task: t, base, key, model, mode: "plan", ask, settings, profile, ctx, log, history, onToken, message: line }); history = r1.messages; persist();
       console.log("\n" + r1.summary);
       ctx.mode = before === "plan" ? "accept-edits" : before;
       if (await ask("carry out this plan (changes allowed in mode " + ctx.mode + ")", "")) {
         mode = ctx.mode;
-        const r2 = await runAgent({ root, task: "The user approved your plan. Carry it out now, then run the checks.", base, key, model, mode, ask, settings, profile, ctx, log, history, onToken }); history = r2.messages; persist();
+        const r2 = await runAgent({ root, task: "The user approved your plan. Carry it out now, then run the checks.", base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, message: line }); history = r2.messages; persist();
         console.log("\n" + r2.summary + "\n(" + r2.steps + " steps, files changed: " + (r2.touched.join(", ") || "none") + ")");
       } else ctx.mode = before;
     } catch (e: any) { ctx.mode = before; console.log("Error: " + e.message); }
@@ -967,6 +1013,38 @@ for (;;) {
   const toks = sm ? words(sm[1]) : [];
   if (sm && (!toks.length || toks[0] === "list")) { console.log(listSkills()); continue; }
   if (sm && toks[0] === "add") { console.log((await addSkill(root, toks[1] || "")).message); continue; }
+  if (sm && toks[0] === "steering") {
+    if (toks[1] === "init") {
+      const result = await initSteering(root);
+      if (!result.ok) {
+        console.error("error: " + result.message);
+        process.exit(1);
+      }
+      const catalog = loadSteering(root);
+      const names = ["product", "tech", "structure"];
+      const existing = names.filter((name) => {
+        const path = join(root, ".syok", "steering", `${name}.md`);
+        return existsSync(path) && readFileSync(path, "utf8").trim();
+      });
+      if (existing.length === names.length) {
+        console.log("All steering files already exist. Nothing to do.");
+      } else {
+        const task = `Write ${names.filter((n) => !existing.includes(n)).join(", ")} steering files in .syok/steering from what you see in the project. Never overwrite an existing file; improve it instead.`;
+        const r = await runAgent({ root, task, base, key, model, mode: "ask", ask, settings, profile, ctx, log, history, onToken, message: line });
+        history = r.messages;
+        console.log(r.summary);
+      }
+      continue;
+    }
+    const catalog = loadSteering(root);
+    const list = listSteering(catalog);
+    if (list.length === 0) {
+      console.log("No steering files yet. Run: syok steering init");
+    } else {
+      console.log(list.join("\n"));
+    }
+    continue;
+  }
   const skName = sm ? toks[0] : sx ? sx[1] : "", skRest = sm ? toks.slice(1).join(" ") : sx ? sx[2] : "";
   const found = skName ? loadSkills(root).get(skName.toLowerCase()) : undefined;
   if (sm && !found) { console.log(`No skill named "${skName}". Your skills:\n` + listSkills()); continue; }
@@ -1065,6 +1143,7 @@ for (;;) {
   await turn(line);
 }
 rl.close();
+
 /** --stop-by / SYOK_STOP_BY: seconds since 1970 (as "date +%s" prints), or a date and time; 0 when unset or not understood. */
 function stopByOf(v: string): number {
   const t = v.trim(); if (!t) return 0;

@@ -16,6 +16,7 @@ import { startMcp } from "./mcp.ts";
 import { langContext } from "./langs.ts";
 import { shellHint } from "./shell.ts";
 import { MUST_RUN_NUDGE, loadSkills, skillCatalog } from "./skills.ts";
+import { loadSteering, checkSizeWarnings, expandRefs, steeringForFiles, steeringByName, extractManualSteering } from "./steering.ts";
 import { homedir } from "node:os";
 import { summarizeHistory } from "./compactor.ts";
 import { withImages, TOOL_PICTURES, dropOldToolPictures } from "./image.ts";
@@ -95,7 +96,7 @@ export interface Route { provider: string; model: string; attempts: string; deta
 export interface Opts {
   root: string; task: string; base: string; key: string; model?: string; mode?: Mode; ask?: Asker; settings?: Settings;
   profile?: Profile; fetchImpl?: typeof fetch; log?: (s: string) => void; ctx?: Ctx; history?: Msg[]; signal?: AbortSignal;
-  onToken?: (s: string) => void; system?: string;
+    onToken?: (s: string) => void; system?: string; message?: string;
   /** Wall-clock time (milliseconds since 1970) at which the run stops on its own as "time_limit", so a job in GitHub
    * Actions can push its work and hand over before the runner is killed (decision 24). Checked before every step. */
   deadline?: number;
@@ -113,17 +114,53 @@ export interface Opts {
   /** Do not summarize the chat when it gets very long. */
   noSummary?: boolean;
 }
-export function loadInstructions(root: string, home = homedir()): string {
+export function loadInstructions(root: string, home = homedir(), catalog?: SteeringCatalog, message?: string, ctx?: Ctx): string {
   const seen = new Set<string>(); let out = "", left = 14000;
-  const add = (label: string, p: string) => {
-    if (left <= 0 || !existsSync(p)) return;
-    let t = ""; try { t = readFileSync(p, "utf8").trim(); } catch { return; }
+  const add = (label: string, p: string, body?: string) => {
+    if (left <= 0) return;
+    let t = body;
+    if (!t) {
+      if (!existsSync(p)) return;
+      try { t = readFileSync(p, "utf8").trim(); } catch { return; }
+    }
     if (!t || seen.has(t)) return; seen.add(t);
-    const body = t.slice(0, Math.min(6000, left)); left -= body.length;
-    out += "\n\n" + label + ":\n" + body;
+    const content = t.slice(0, Math.min(6000, left)); left -= content.length;
+    out += "\n\n" + label + ":\n" + content;
   };
   add("Your personal instructions (~/.syok/SYOK.md)", join(home, ".syok", "SYOK.md"));
   for (const f of ["SYOK.md", ".syok/SYOK.md", "AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"]) add("Project instructions (" + f + ")", join(root, f));
+  // Load steering files
+  const steering = catalog || loadSteering(root, home);
+  const warnings = checkSizeWarnings(steering);
+  if (warnings.length > 0) {
+    out += "\n\nSteering size warnings:\n" + warnings.join("\n");
+  }
+  for (const f of steering.always) {
+    const expanded = expandRefs(root, f.body);
+    add(`Steering (${f.source}): ${f.path}`, "", expanded);
+  }
+  // Auto files: list their name and description
+  for (const f of steering.auto) {
+    const desc = f.meta.description || f.path;
+    add(`Auto steering: ${f.path}`, "", `Use read_file to load ${f.path}: ${desc}`);
+  }
+  // FileMatch files: add only when a file was read or edited
+    if (ctx) {
+      const touchedPaths = [...ctx.touched].map((p) => relative(ctx.root, resolve(ctx.root, p)).split(sep).join("/"));
+      const fileMatchFiles = steeringForFiles(steering, touchedPaths);
+      for (const f of fileMatchFiles) {
+      const expanded = expandRefs(root, f.body);
+      add(`Steering (${f.source}): ${f.path}`, "", expanded);
+    }
+    }
+    // Manual files: add only when the user types #<name> in a message
+    if (message && catalog) {
+      const manualFiles = extractManualSteering(message, catalog);
+      for (const f of manualFiles) {
+        const expanded = expandRefs(root, f.body);
+        add(`Steering (${f.source}): ${f.path}`, "", expanded);
+      }
+  }
   return out;
 }
 export const size = (m: Msg[]) => m.reduce((n, x) => n + (typeof x.content === "string" ? x.content.length : 0) + (x.tool_calls ? JSON.stringify(x.tool_calls).length : 0), 0);
@@ -453,7 +490,8 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   // Skills the AI may open by itself (Claude Code does the same): their names and descriptions go into the instructions.
   const skillsCat = ctx.depth === 0 && ctx.settings.skills !== false && !o.system ? skillCatalog(loadSkills(ctx.root)) : "";
   ctx.skillsOn = !!skillsCat || (!!o.history && ctx.depth === 0 && ctx.settings.skills !== false && skillCatalog(loadSkills(ctx.root)) !== "");
-  const messages: Msg[] = o.history ? [...o.history] : [{ role: "system", content: (o.system || (ctx.settings.general ? SYSTEM_GENERAL : SYSTEM)) + skillsCat + loadInstructions(ctx.root) + (ctx.depth === 0 && ctx.settings.memory !== false ? memoryPrompt(ctx.memoryDir || memoryDir(), ctx.root) : "") + (ctx.depth === 0 ? langContext(ctx.root) + shellHint() : "") + (getConfine() ? confineHint(getConfine()!) : "") + (profile.systemExtra ? "\n" + profile.systemExtra : "") }];
+    const steering = loadSteering(ctx.root, ctx.settings.general ? homedir() : undefined);
+  const messages: Msg[] = o.history ? [...o.history] : [{ role: "system", content: (o.system || (ctx.settings.general ? SYSTEM_GENERAL : SYSTEM)) + skillsCat + loadInstructions(ctx.root, ctx.settings.general ? homedir() : undefined, steering, o.message || "", ctx) + (ctx.depth === 0 && ctx.settings.memory !== false ? memoryPrompt(ctx.memoryDir || memoryDir(), ctx.root) : "") + (ctx.depth === 0 ? langContext(ctx.root) + shellHint() : "") + (getConfine() ? confineHint(getConfine()!) : "") + (profile.systemExtra ? "\n" + profile.systemExtra : "") }];
   const planned = ctx.mode === "plan" && ctx.depth === 0 ? PLAN_NOTE : "";
   // SessionStart (a new chat) and UserPromptSubmit (every request) hooks may add context, or refuse the request.
   let hookCtx = "";
@@ -477,7 +515,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     const agent = ctx.agents?.find((a) => a.name === role);
     const explorer = !agent && role !== "worker";
     const child: Ctx = { ...ctx, depth: ctx.depth + 1, allowed: agent ? agent.allowed : explorer ? READONLY : undefined, images: [], pty: undefined }; // its own pictures: explorers run side by side
-    const r = await runAgent({ root: ctx.root, task, base: o.base, key: o.key, model, mode: ctx.mode, ask: ctx.ask, settings: ctx.settings, profile: { ...profile, maxSteps: Math.min(profile.maxSteps, 20) }, fetchImpl: f, log: (s) => log("  [" + role + "] " + s), ctx: child, system: agent ? agentSystem(agent) : explorer ? EXPLORER : WORKER, signal: o.signal, deadline: o.deadline, now: o.now }).finally(() => child.pty?.stopAll()); // a helper's terminals end with it
+    const r = await runAgent({ root: ctx.root, task, base: o.base, key: o.key, model, mode: ctx.mode, ask: ctx.ask, settings: ctx.settings, profile: { ...profile, maxSteps: Math.min(profile.maxSteps, 20) }, fetchImpl: f, log: (s) => log("  [" + role + "] " + s), ctx: child, system: agent ? agentSystem(agent) : explorer ? EXPLORER : WORKER, signal: o.signal, deadline: o.deadline, now: o.now, message: o.message }).finally(() => child.pty?.stopAll()); // a helper's terminals end with it
     tokens += r.tokens; mergeUsage(usage, r.usage);
     return clip(`(${role} finished in ${r.steps} steps, ${r.stopped})\n${r.summary}`, 6000);
   };
@@ -494,7 +532,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       const askOne: Asker = (what, detail) => { const p = queue.then(() => ctx.ask(`[worker ${t.name}] ${what}`, detail)); queue = p.catch(() => {}); return p; };
       const child = makeCtx(root, ctx.mode, askOne, ctx.settings, profile); child.depth = ctx.depth + 1; child.workflowEdits = ctx.workflowEdits; child.mcp = ctx.mcp; child.web = ctx.web; child.webOk = ctx.webOk; child.aiBudget = ctx.aiBudget; child.costCap = ctx.costCap;
       try {
-        const w = await runAgent({ root, task: t.task, base: o.base, key: o.key, model, mode: ctx.mode, ask: askOne, settings: ctx.settings, profile: { ...profile, maxSteps: Math.min(profile.maxSteps, 30) }, fetchImpl: f, log: (s) => log(`  [${t.name}] ` + s), ctx: child, system: WORKER + PARALLEL_WORKER, signal: o.signal, deadline: o.deadline, now: o.now });
+        const w = await runAgent({ root, task: t.task, base: o.base, key: o.key, model, mode: ctx.mode, ask: askOne, settings: ctx.settings, profile: { ...profile, maxSteps: Math.min(profile.maxSteps, 30) }, fetchImpl: f, log: (s) => log(`  [${t.name}] ` + s), ctx: child, system: WORKER + PARALLEL_WORKER, signal: o.signal, deadline: o.deadline, now: o.now, message: o.message });
         tokens += w.tokens; mergeUsage(usage, w.usage); ctx.ran.commands += w.commands;
         return { summary: w.summary, steps: w.steps, stopped: w.stopped };
       } finally { child.bg.stopAll(); child.pty?.stopAll(); child.lsp?.stopAll(); }
@@ -707,6 +745,22 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && !/^Error/.test(out)) { nearCounts.clear(); reportDue = false; } // a real edit: the near-repeat counts start over (issue #64)
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && /^Error/.test(out)) st.failedEdits++;
         if (name === "run_command" && TEST_RE.test(String(args.command || ""))) st.testRuns++;
+        // fileMatch steering: after an edit to a file, add the notes for that file once. ctx.touched is left alone: the run's result, the test nudge and the project check read it.
+        if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && !/^Error/.test(out) && ctx.mode !== "plan") {
+          const p = args.path || args.file;
+          if (p) {
+            const rel = relative(ctx.root, resolve(ctx.root, String(p))).split(sep).join("/");
+            const done: Set<string> = ((ctx as any).fmDone ??= new Set<string>());
+            if (!done.has(rel)) {
+              done.add(rel);
+              const fm = steeringForFiles(steering, [rel]);
+              if (fm.length > 0) {
+                const notes = fm.map((f) => `[[fileMatch: ${f.path}]]\n${f.body}`).join("\n\n");
+                messages.push({ role: "system", content: `FileMatch steering notes:\n${notes}` });
+              }
+            }
+          }
+        }
       }
       if (name === "parallel_edit" && /^Error/.test(out)) st.failedEdits++;
       if (fresh) ledger.saw(name, args, out, steps, reply); else if (name === "delegate" || name === "parallel_edit") ledger.epoch++;
@@ -736,6 +790,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   const stats: RunStats = { steps, aiCalls: usage.steps, tokens, endReason: stopped, toolCalls: st.toolCalls, refusedRepeats: ledger.refused, duplicateCalls: st.duplicateCalls, escalations: st.escalations, compactions: st.compactions, failedEdits: st.failedEdits, testRuns: st.testRuns, providerSwitches: st.providerSwitches, nearRepeats: st.nearRepeats, ...(usage.cacheRead ? { cacheRead: usage.cacheRead } : {}), ...(usage.cacheWrite ? { cacheWrite: usage.cacheWrite } : {}), ...(cc ? { completionRounds: ccRounds } : {}) };
   return { stats, summary, steps, tokens, touched: [...ctx.touched], stopped, messages, ranTests: ctx.ran.tests, routes, commands: ctx.ran.commands, declined: ctx.ran.declined, usage, check, todos: ctx.depth === 0 ? ctx.todos || [] : [], ...(cc && ccResult ? { completion: ccResult } : {}) };
 }
+
 export { makeCtx, undoAll };
 
 /** The human sentence in an error body: {"error":{"message"}} or {"error":"..."} or {"message"}; "" when there is none. */
