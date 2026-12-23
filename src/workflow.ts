@@ -197,9 +197,9 @@ export async function runWorkflowStep(
     const r = await runAgent({
       root,
       task: prompt,
-      base: settings.base,
-      key: settings.key,
-      model: settings.model,
+      base,
+      key,
+      model,
       mode,
         ask,
       settings,
@@ -326,6 +326,8 @@ export async function runWorkflowStep(
 
 export async function runWorkflow(opts: {
   root: string;
+  name: string;
+  task: string;
   base: string;
   key: string;
   model: string;
@@ -336,7 +338,13 @@ export async function runWorkflow(opts: {
   log: (s: string) => void;
   fetchImpl?: typeof fetch;
 }): Promise<{ status: "completed" | "not approved" | "gate failed" }> {
-  const { root, name, task, base, key, model, mode, settings, profile, ask, log, fetchImpl } = opts;
+  const { root, name, task, mode, settings, ask, log, fetchImpl } = opts;
+  // Same sources as the rest of the CLI: the caller's values, then SYOK_BASE_URL / SYOK_API_KEY, then ~/.syok/config.json.
+  const cfg: any = (() => { try { return JSON.parse(readFileSync(join(homedir(), ".syok", "config.json"), "utf8")); } catch { return {}; } })();
+  const base = String(opts.base || process.env.SYOK_BASE_URL || cfg.base || "");
+  const key = String(opts.key || process.env.SYOK_API_KEY || cfg.key || "").trim();
+  const model = opts.model || opts.profile?.model || cfg.defaults?.model || "syok-coder";
+  const profile = { ...pickProfile(model), ...(opts.profile || {}) }; // an empty profile would mean zero steps
   const ctx = makeCtx(root, mode, ask, settings, profile);
   const history: Msg[] = [];
   const onToken = (t: string) => log(t);
@@ -362,40 +370,40 @@ export async function runWorkflow(opts: {
   const record: RunRecord = { timestamp, workflow: name, task, steps: {}, status: "completed" };
 
   let loopNotes = "";
+  const gateCtxOf = () => ({ root, mode, settings, profile, ctx, log, history, onToken, sandboxPut: false, sandboxGet: false, sandboxExec: false, sandboxCall: false }) as any;
   for (let i = 0; i < w.steps.length; i++) {
     const step = w.steps[i];
     console.log(`step ${i + 1} of ${w.steps.length}: ${step.id}`);
     if (step.loop) {
+      loopNotes = "";
+      let loopDone = false;
       for (let loopPass = 1; loopPass <= step.loop.max; loopPass++) {
         console.log(`  loop pass ${loopPass} of ${step.loop.max}`);
         const result = await runWorkflowStep(
-          root,
-          step,
-          task,
-          outputs,
-          base,
-          key,
-          model,
-          mode,
-          settings,
-          profile,
-          ctx,
-          log,
-          history,
-          onToken,
-          runDir,
-          loopNotes,
-          loopPass,
-          ask,
-          fetchImpl
+          root, step, task, outputs, base, key, model, mode, settings, profile, ctx, log, history, onToken, runDir, loopNotes, loopPass, ask, fetchImpl
         );
         // Update loopNotes for next pass (use the full output, not just trimmed)
         loopNotes = result.output || "";
-        // If the step completed (approved), break out of the loop
         if (result.status === "completed") {
-          record.status = "completed";
-          writeFileSync(join(runDir, "summary.json"), JSON.stringify(record, null, 2));
-          return { status: "completed" };
+          // Approved by a reviewer. A loop gate (a command) must also pass; when it fails, loop again with its output as notes.
+          if (step.loop.gate) {
+            const g = await runCheckCommand(gateCtxOf(), step.loop.gate.command, step.loop.gate.timeout_sec || 600);
+            console.log(`  loop gate: ${g.code === 0 ? "passed" : "failed"}`);
+            if (g.code !== null && g.code !== 0) {
+              loopNotes = `The gate command \`${step.loop.gate.command}\` failed (exit ${g.code}):\n${g.output}`;
+              writeFileSync(join(runDir, step.id, "notes.txt"), loopNotes);
+              record.steps[step.id] = { prompt: step.loop.gate.command, output: g.output, gateOutput: g.output, status: "gate failed" };
+              if (loopPass >= step.loop.max) {
+                record.status = "gate failed";
+                writeFileSync(join(runDir, "summary.json"), JSON.stringify(record, null, 2));
+                return { status: "gate failed" };
+              }
+              continue;
+            }
+          }
+          loopDone = true;
+          record.steps[step.id] = { prompt: step.loop.body.agent.prompt, output: outputs[step.id] || "", status: "completed" };
+          break; // approved: carry on with the steps after the loop
         }
         // If this was the last pass and no APPROVED, end with "not approved"
         if (loopPass >= step.loop.max) {
@@ -404,6 +412,7 @@ export async function runWorkflow(opts: {
           return { status: "not approved" };
         }
       }
+      if (!loopDone) { record.status = "not approved"; writeFileSync(join(runDir, "summary.json"), JSON.stringify(record, null, 2)); return { status: "not approved" }; }
     } else {
       const result = await runWorkflowStep(
         root,
@@ -441,13 +450,13 @@ export async function runWorkflow(opts: {
   return { status: "completed" };
 }
 
-export function initWorkflow(root: string, name: string, description: string): void {
+export function initWorkflow(root: string, name: string, description: string, force = false): void {
   const dir = join(root, WORKFLOWS_DIR);
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true });
   }
   const file = join(dir, `${name}.json`);
-  if (existsSync(file)) {
+  if (existsSync(file) && !force) {
     console.log(`Workflow "${name}" already exists. Use --force to overwrite.`);
     return;
   }
