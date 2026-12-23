@@ -108,6 +108,7 @@ const sessions = new Map<string, {
   history: Msg[];
   stopped: boolean;
   cancelled: boolean;
+  abort?: AbortController;
   ask: Asker;
   mcpServers: Map<string, any>;
   streamed?: boolean;
@@ -254,9 +255,12 @@ async function handleSessionPrompt(id: number | string | null, params: PromptPar
   }
 
   if (session.cancelled) {
+    session.cancelled = false; session.stopped = false;
     sendResponse(id, { stopReason: "cancelled" });
     return;
   }
+  const abort = new AbortController();
+  session.abort = abort;
 
   // Build prompt from content blocks
   let promptText = "";
@@ -327,7 +331,10 @@ async function handleSessionPrompt(id: number | string | null, params: PromptPar
     if (status !== "pending") toolCallUpdate(toolCallId, status, result);
   };
 
-  const result = await runAgent({
+  let result: Awaited<ReturnType<typeof runAgent>>;
+  try {
+  result = await runAgent({
+    signal: abort.signal,
     root,
     task: promptText,
     base,
@@ -343,6 +350,13 @@ async function handleSessionPrompt(id: number | string | null, params: PromptPar
     onToken,
     onToolCall,
   });
+  } catch (e) {
+    if (session.abort === abort) session.abort = undefined;
+    if (abort.signal.aborted || session.cancelled) { session.cancelled = false; session.stopped = false; sendResponse(id, { stopReason: "cancelled" }); return; }
+    throw e;
+  }
+  if (session.abort === abort) session.abort = undefined;
+  if (abort.signal.aborted || session.cancelled) { session.cancelled = false; session.stopped = false; sendResponse(id, { stopReason: "cancelled" }); return; }
 
   session.history = result.messages;
   // The run ends with the AI's own words; if it streamed none (a reply that came in one piece), send them now.
@@ -356,6 +370,7 @@ async function handleSessionCancel(params: SessionCancelNotification): Promise<v
   if (session) {
     session.cancelled = true;
     session.stopped = true;
+    session.abort?.abort();
   }
 }
 
@@ -435,7 +450,12 @@ export async function runACP(): Promise<void> {
     process.exit(1);
   }
 
-  // Read JSON-RPC messages from stdin
+  // stdout is protocol-only: any console.log/info/debug from code the agent reaches (spec, workflow, ...) goes to stderr instead.
+  const toErr = (...a: any[]) => { console.error(...a); };
+  console.log = toErr; console.info = toErr; console.debug = toErr;
+
+  // Read JSON-RPC messages from stdin. A prompt runs in the background so a cancel (or any other request) is read while it runs.
+  const running = new Set<Promise<void>>();
   while (true) {
     const line = await readLine();
     if (line === null) break;
@@ -457,10 +477,16 @@ export async function runACP(): Promise<void> {
             await handleSessionNew(id, params as SessionParams);
             break;
           case "session/prompt":
-            await handleSessionPrompt(id, params as PromptParams);
+            {
+              const pid = id ?? null;
+              const pr: Promise<void> = handleSessionPrompt(pid, params as PromptParams)
+                .catch((e) => { sendError(pid, -32603, `Prompt failed: ${e?.message || e}`); })
+                .finally(() => { running.delete(pr); });
+              running.add(pr);
+            }
             break;
           case "session/cancel":
-            handleSessionCancel(message as SessionCancelNotification);
+            await handleSessionCancel(params as SessionCancelNotification);
             break;
           case "session/request_permission":
             await handleSessionRequestPermission(id, params as PermissionRequestParams);
@@ -480,5 +506,6 @@ export async function runACP(): Promise<void> {
       if (id !== null) sendError(id, -32602, `Invalid request: ${e}`); else sendError(null, -32700, "Parse error");
     }
   }
+  await Promise.allSettled([...running]); // stdin closed: let a prompt in flight answer before the process ends
 }
   
