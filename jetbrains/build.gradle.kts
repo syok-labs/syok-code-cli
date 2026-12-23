@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "com.syokai"
-version = "0.22.11"
+version = "0.23.0"
 
 repositories {
     mavenCentral()
