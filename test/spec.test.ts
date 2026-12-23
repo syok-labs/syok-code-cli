@@ -1,35 +1,28 @@
 // Tests for spec-driven development (syok spec)
-import { test, expect, beforeAll, afterAll } from "bun:test";
+import { test, expect, beforeAll, afterAll, setDefaultTimeout } from "bun:test";
 
-// Mock fetch to avoid network calls
-const mockFetch = async (url: string, options: any) => {
-  if (url.includes("syok-ai-router") || url.includes("api.openai.com")) {
-    return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "ok" } }], usage: { total_tokens: 10 } }), { status: 200 });
-  }
-  return fetch(url, options);
-};
-
-// Mock fetch before importing spec functions
-const originalFetch = globalThis.fetch;
-globalThis.fetch = mockFetch;
+setDefaultTimeout(30000);
+// A tiny local server (in its own process, because spawnSync blocks this one) that answers 401 at once: the CLI then fails with "The AI service failed" without retrying and without any network.
+let fakeUrl = "";
+let fakeProc: any;
+const offline = () => ({ ...process.env, SYOK_BASE_URL: fakeUrl, SYOK_API_KEY: "syok_t" });
+import { join } from "node:path";
 
 import { parseTasks, tickTask, type TaskTree } from "../src/spec.ts";
 import { parseRequirements, parseBugfix, parseDesign, parseSpecConfig } from "../src/spec.ts";
 import { listSpecs, showSpec, isValidSlug, refuseWriteOutsideSpecFolder } from "../src/spec.ts";
 import { tmpDir, tmpProject, fakeAI, call } from "./helpers.ts";
 import { existsSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 
-beforeAll(() => {
-  // Mock fetch is already set
+beforeAll(async () => {
+  fakeProc = Bun.spawn({ cmd: ["bun", "-e", 'const s = Bun.serve({ port: 0, fetch: () => new Response(\'{"error":"no key"}\', { status: 401 }) }); console.log(s.port);'], stdout: "pipe" });
+  const { value } = await fakeProc.stdout.getReader().read();
+  fakeUrl = "http://127.0.0.1:" + new TextDecoder().decode(value).trim();
 });
 
 afterAll(() => {
-  globalThis.fetch = originalFetch;
+  fakeProc?.kill();
 });
-
-// Mock fetch for runAgent calls in spec.ts
-globalThis.fetch = mockFetch;
 
 test("parseTasks: basic task tree", () => {
   const text = `- [ ] 1. First task
@@ -323,8 +316,9 @@ test("spec list on empty folder", async () => {
   const specDir = tmpDir("spec-list-empty-");
   const { spawnSync } = await import("bun");
   const result = spawnSync({
-    cmd: ["bun", "/home/runner/work/syok-code-cli/syok-code-cli/src/main.ts", "spec", "list"],
-    cwd: specDir,
+    env: offline(),
+    cmd: ["bun", "run", "src/main.ts", "spec", "list", "--cwd", specDir],
+    cwd: process.cwd(),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -336,7 +330,8 @@ test("spec show with unknown slug", async () => {
   const specDir = tmpDir("spec-show-unknown-");
   const { spawnSync } = await import("bun");
   const result = spawnSync({
-    cmd: ["bun", "src/main.ts", "spec", "show", "unknown-slug"],
+    env: offline(),
+    cmd: ["bun", "run", "../src/main.ts", "spec", "show", "unknown-slug"],
     cwd: specDir,
     stdout: "pipe",
     stderr: "pipe",
@@ -361,6 +356,225 @@ test("--name=slug and --name slug give same folder", async () => {
   const slug1 = normalizedArgs1.find((a) => a.startsWith("--name "))?.replace(/^--name[= ]?/, "") || "test-idea";
   const slug2 = normalizedArgs2.find((a) => a.startsWith("--name "))?.replace(/^--name[= ]?/, "") || "test-idea";
   expect(slug1).toBe(slug2);
+});
+
+// Bug 1: runSpecBug calls isValidSlug without project root
+test("spec bug with invalid slug (bug #1)", async () => {
+  const specDir = tmpDir("spec-bug-1-");
+  const { spawnSync } = await import("bun");
+  const mainPath = join(import.meta.dir, "..", "src", "main.ts");
+  const result = spawnSync({
+    env: offline(),
+    cmd: ["bun", "run", mainPath, "spec", "bug", "x broken", "--quick"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  // Should fail with AI service error (bug is fixed: command runs, but needs API key)
+  expect(result.exitCode).toBe(1);
+  const stderr = result.stderr.toString().trim();
+  expect(stderr).toContain("AI service failed");
+});
+
+// Bug 2: showSpec crashes with undefined info.config.type
+test("spec show with existing spec (bug #2)", async () => {
+  const specDir = tmpDir("spec-show-2-");
+  const specsDir = join(specDir, ".syok", "specs");
+  mkdirSync(specsDir, { recursive: true });
+  mkdirSync(join(specsDir, "my-feature"), { recursive: true });
+  writeFileSync(join(specsDir, "my-feature", ".config.json"), JSON.stringify({
+    type: "feature",
+    workflow: "requirements-first",
+    created: "2025-01-01T00:00:00Z"
+  }));
+  writeFileSync(join(specsDir, "my-feature", "requirements.md"), "# Requirements Document\n");
+  writeFileSync(join(specsDir, "my-feature", "design.md"), "## Overview\n");
+  writeFileSync(join(specsDir, "my-feature", "tasks.md"), "- [ ] 1. Task\n");
+  const { spawnSync } = await import("bun");
+  const mainPath = join(import.meta.dir, "..", "src", "main.ts");
+  const result = spawnSync({
+    env: offline(),
+    cmd: ["bun", "run", mainPath, "spec", "show", "my-feature"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  // Should succeed and show spec info (AI service may fail, but not crash)
+  expect(result.exitCode).toBe(0);
+  const stdout = result.stdout.toString().trim();
+  expect(stdout).toContain("Spec: my-feature");
+  expect(stdout).toContain("Type: feature");
+  expect(stdout).toContain("Workflow: requirements-first");
+});
+
+// Bug 3: --force never works because isValidSlug rejects existing folder first
+test("spec bug with --force (bug #3)", async () => {
+  const specDir = tmpDir("spec-bug-3-");
+  const specsDir = join(specDir, ".syok", "specs");
+  mkdirSync(specsDir, { recursive: true });
+  mkdirSync(join(specsDir, "my-bug"), { recursive: true });
+  writeFileSync(join(specsDir, "my-bug", ".config.json"), JSON.stringify({
+    type: "bugfix",
+    workflow: "requirements-first",
+    created: "2025-01-01T00:00:00Z"
+  }));
+  const { spawnSync } = await import("bun");
+  const mainPath = join(import.meta.dir, "..", "src", "main.ts");
+  // First run without --force should fail with "already exists" (without --force the command refuses at once)
+  let result = spawnSync({
+    env: offline(),
+    cmd: ["bun", "run", mainPath, "spec", "bug", "test bug", "--name", "my-bug", "--quick"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(result.exitCode).toBe(1);
+  const stderr = result.stderr.toString().trim();
+  expect(stderr).toContain("already exists");
+  // Second run with --force should also fail with AI service error (bug is fixed: command runs, but needs API key)
+  result = spawnSync({
+    env: offline(),
+    cmd: ["bun", "run", mainPath, "spec", "bug", "test bug", "--name", "my-bug", "--quick", "--force"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr.toString().trim()).toContain("AI service failed");
+});
+
+// Bug 4: spaced form --name slug is ignored, only --name=slug is rewritten
+test("spec bug with --name slug (bug #4)", async () => {
+  const specDir = tmpDir("spec-bug-4-");
+  const { spawnSync } = await import("bun");
+  const mainPath = join(import.meta.dir, "..", "src", "main.ts");
+  // Use spaced form --name slug
+  const result = spawnSync({
+    env: offline(),
+    cmd: ["bun", "run", mainPath, "spec", "bug", "test bug", "--name", "my-feature", "--quick"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  // Should fail with AI service error (bug is fixed: command runs, but needs API key)
+  expect(result.exitCode).toBe(1);
+  const stderr = result.stderr.toString().trim();
+  expect(stderr).toContain("AI service failed");
+});
+
+// Bug 5: syok spec analyze --ai crashes with 'base is not defined'
+test("spec analyze with --ai (bug #5)", async () => {
+  const specDir = tmpDir("spec-analyze-5-");
+  const specsDir = join(specDir, ".syok", "specs");
+  mkdirSync(specsDir, { recursive: true });
+  mkdirSync(join(specsDir, "my-spec"), { recursive: true });
+  writeFileSync(join(specsDir, "my-spec", ".config.json"), JSON.stringify({
+    type: "feature",
+    workflow: "requirements-first",
+    created: "2025-01-01T00:00:00Z"
+  }));
+  writeFileSync(join(specsDir, "my-spec", "requirements.md"), "# Requirements Document\n### Requirement 1: Test\n**User Story:** As a user, I want to do X, so that Y.\n#### Acceptance Criteria\n1. WHEN condition THEN response\n");
+  writeFileSync(join(specsDir, "my-spec", "design.md"), "## Overview\n");
+  writeFileSync(join(specsDir, "my-spec", "tasks.md"), "- [ ] 1. Task\n");
+  const { spawnSync } = await import("bun");
+  const mainPath = join(import.meta.dir, "..", "src", "main.ts");
+  const result = spawnSync({
+    env: offline(),
+    cmd: ["bun", "run", mainPath, "spec", "analyze", "my-spec", "--ai"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  // Should fail with AI service error (bug is fixed: command runs, but needs API key)
+  expect(result.exitCode).toBe(1);
+  const stderr = result.stderr.toString().trim();
+  expect(stderr).toContain("AI service failed");
+});
+
+// Bug 6: syok spec run <slug> --task 1.2 and --all do not find tasks, and tickTask result is discarded
+test("spec run with --task (bug #6)", async () => {
+  const specDir = tmpDir("spec-run-6-");
+  const specsDir = join(specDir, ".syok", "specs");
+  mkdirSync(specsDir, { recursive: true });
+  mkdirSync(join(specsDir, "my-spec"), { recursive: true });
+  writeFileSync(join(specsDir, "my-spec", ".config.json"), JSON.stringify({
+    type: "feature",
+    workflow: "requirements-first",
+    created: "2025-01-01T00:00:00Z"
+  }));
+  writeFileSync(join(specsDir, "my-spec", "requirements.md"), "# Requirements Document\n### Requirement 1: Test\n**User Story:** As a user, I want to do X, so that Y.\n#### Acceptance Criteria\n1. WHEN condition THEN response\n");
+  writeFileSync(join(specsDir, "my-spec", "design.md"), "## Overview\n");
+  writeFileSync(join(specsDir, "my-spec", "tasks.md"), "- [ ] 1. Task\n");
+  const { spawnSync } = await import("bun");
+  const mainPath = join(import.meta.dir, "..", "src", "main.ts");
+  const result = spawnSync({
+    env: offline(),
+    cmd: ["bun", "run", mainPath, "spec", "run", "my-spec", "--task", "1", "--quick"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  // Should fail with AI service error (bug is fixed: command runs, but needs API key)
+  expect(result.exitCode).toBe(1);
+  const stderr = result.stderr.toString().trim();
+  expect(stderr).toContain("AI service failed");
+});
+
+test("spec run with --all (bug #6)", async () => {
+  const specDir = tmpDir("spec-run-6-all-");
+  const specsDir = join(specDir, ".syok", "specs");
+  mkdirSync(specsDir, { recursive: true });
+  mkdirSync(join(specsDir, "my-spec"), { recursive: true });
+  writeFileSync(join(specsDir, "my-spec", ".config.json"), JSON.stringify({
+    type: "feature",
+    workflow: "requirements-first",
+    created: "2025-01-01T00:00:00Z"
+  }));
+  writeFileSync(join(specsDir, "my-spec", "requirements.md"), "# Requirements Document\n### Requirement 1: Test\n**User Story:** As a user, I want to do X, so that Y.\n#### Acceptance Criteria\n1. WHEN condition THEN response\n");
+  writeFileSync(join(specsDir, "my-spec", "design.md"), "## Overview\n");
+  writeFileSync(join(specsDir, "my-spec", "tasks.md"), "- [ ] 1. Task\n");
+  const { spawnSync } = await import("bun");
+  const mainPath = join(import.meta.dir, "..", "src", "main.ts");
+  const result = spawnSync({
+    env: offline(),
+    cmd: ["bun", "run", mainPath, "spec", "run", "my-spec", "--all", "--quick"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  // Should fail with AI service error (bug is fixed: command runs, but needs API key)
+  expect(result.exitCode).toBe(1);
+  const stderr = result.stderr.toString().trim();
+  expect(stderr).toContain("AI service failed");
+});
+
+// Bug 7: syok spec analyze reports '_Requirements: 1_' as missing, compare against requirement numbers not story role text
+test("spec analyze with task referencing requirement (bug #7)", async () => {
+  const specDir = tmpDir("spec-analyze-7-");
+  const specsDir = join(specDir, ".syok", "specs");
+  mkdirSync(specsDir, { recursive: true });
+  mkdirSync(join(specsDir, "my-spec"), { recursive: true });
+  writeFileSync(join(specsDir, "my-spec", ".config.json"), JSON.stringify({
+    type: "feature",
+    workflow: "requirements-first",
+    created: "2025-01-01T00:00:00Z"
+  }));
+  writeFileSync(join(specsDir, "my-spec", "requirements.md"), "# Requirements Document\n### Requirement 1: Test\n**User Story:** As a user, I want to do X, so that Y.\n#### Acceptance Criteria\n1. WHEN condition THEN response\n");
+  writeFileSync(join(specsDir, "my-spec", "design.md"), "## Overview\n");
+  writeFileSync(join(specsDir, "my-spec", "tasks.md"), "- [ ] 1. Task _Requirements: 1_\n");
+  const { spawnSync } = await import("bun");
+  const mainPath = join(import.meta.dir, "..", "src", "main.ts");
+  const result = spawnSync({
+    env: offline(),
+    cmd: ["bun", "run", mainPath, "spec", "analyze", "my-spec"],
+    cwd: specDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  // Should succeed and not report missing requirement
+  expect(result.exitCode).toBe(0);
+  const stdout = result.stdout.toString().trim();
+  expect(stdout).toContain("No problems found.");
 });
 
 undefined
