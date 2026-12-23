@@ -2,7 +2,7 @@
 
 Syok Code for your own computer: an AI coding agent that reads your project, edits files, runs your tests and fixes what it broke. It talks to **your own Syok AI key**, so automatic key switching (when one provider hits a limit) keeps working in the middle of a long task.
 
-Status: early (v0.23). Built for computers that are fast and stable.
+Status: early (v0.24). Built for computers that are fast and stable.
 
 ## Quick start
 1. Install (one line; you do not need to install anything else first):
@@ -252,6 +252,9 @@ Syncing the skills you installed on the Syok website into the CLI, and a web bri
 - **Pictures**: write @screenshot.png in a message, or `/image shot.png what is wrong?`.
 - **GitHub**: `syok review 12` reviews a pull request (read-only); `syok pr "title"` commits to a branch and opens a pull request after you approve.
 - **Scripts and CI**: `echo "task" | syok -p - --json`.
+- **Live output for CI**: `syok -p "task" --output-format stream-json` (or `--stream-json`) prints one JSON object per line: start, text, tool_call, tool_result, then a last result line.
+- **Reasoning effort**: `--effort low|medium|high|max`, `SYOK_EFFORT`, or `/effort` in chat. Nothing is sent when it is not set.
+- **Off-limits files**: list paths in `.syokignore` (project) or `~/.syok/ignore` (all projects), gitignore style. The file tools refuse them; a shell command is only checked when it names a listed path directly.
 - **Isolation**: dangerous commands are always blocked; for real isolation use the Daytona sandbox (`syok sandbox start owner/repo`, then `--sandbox`). There is no Docker mode. With `--sandbox`, commands and the project check run in the sandbox's copy of your GitHub repository, and every file the AI edits is copied there too (text files up to 1 MB). The sandbox starts from what is on GitHub, so push your own uncommitted changes first if the commands need them.
 
 ## Seeing pictures (view_image and browser screenshots)
