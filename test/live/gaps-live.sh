@@ -2,6 +2,7 @@
 # Live checks of the newer features with a REAL AI through the Syok key. Every check is strict: it reads files and logs,
 # never the AI's own claim. Needs SYOK_BASE_URL and SYOK_API_KEY. Usage: gaps-live.sh <path to main.ts or syok.js>
 set -u
+export SYOK_TRUST=1   # every folder used here is a throwaway one this script makes; trust applies to this run only
 SYOK="$1"; MODEL="${MODEL:-syok-coder}"; fails=0; W="$(mktemp -d)"
 ok() { echo "PASS $1"; }; bad() { echo "FAIL $1"; fails=$((fails+1)); }
 # The answer must hold the number only the server knows. A model may write it as 4,217 or 4.217 or 4 217: that is the same number,
