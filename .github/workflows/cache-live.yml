@@ -1,0 +1,62 @@
+name: cache-live (temporary)
+# TEMPORARY, not for merge: one measurement of prompt-cache hits on the Syok developer API (router #683).
+# Four small calls on the "syok-glm" preset with the repository secrets the other live checks already use.
+# Prints only token counts. The key and the address are never printed.
+on:
+  pull_request:
+    paths: [".github/workflows/cache-live.yml"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Hide the Syok address in the logs
+        env:
+          U: ${{ secrets.SYOK_BASE_URL }}
+        shell: bash
+        run: |
+          h="${U#*://}"; h="${h%%/*}"
+          for v in "$h" "${U%/}" "${U%/v1}" "${U%/v1/}"; do [ -n "$v" ] && echo "::add-mask::$v"; done
+          a="${h#syok-ai-router-personal-}"; a="${a%%.*}"; [ -n "$a" ] && [ "$a" != "$h" ] && echo "::add-mask::$a"
+          exit 0
+      - name: Four calls, token counts only
+        env:
+          SYOK_BASE_URL: ${{ secrets.SYOK_BASE_URL }}
+          SYOK_API_KEY: ${{ secrets.SYOK_API_KEY }}
+        run: |
+          cat > measure.mjs <<'JS'
+          import { createHash } from "node:crypto";
+          const U = (process.env.SYOK_BASE_URL || "").replace(/\/+$/, "").replace(/\/v1$/, "");
+          const KEY = process.env.SYOK_API_KEY || "";
+          if (!U || !KEY) { console.log("secrets missing: nothing was called"); process.exit(1); }
+          console.log("address fingerprint (first 12 of SHA-256 of the host): " + createHash("sha256").update(new URL(U).host).digest("hex").slice(0, 12));
+          const lines = []; for (let i = 1; i <= 160; i++) lines.push(`Rule ${i}: when you handle item number ${i}, keep the answer short, exact and in plain words, and never invent a figure.`);
+          const sys = "You are a careful assistant in a test. Follow every rule below.\n" + lines.join("\n");
+          console.log("system text: " + sys.length + " characters");
+          const stamp = process.env.GITHUB_RUN_ID + "-" + process.env.GITHUB_RUN_ATTEMPT;
+          async function call(label, model, messages) {
+            const t0 = Date.now();
+            try {
+              const r = await fetch(U + "/v1/chat/completions", { method: "POST", headers: { Authorization: "Bearer " + KEY, "Content-Type": "application/json" }, body: JSON.stringify({ model, messages }), signal: AbortSignal.timeout(150000) });
+              const j = await r.json().catch(() => ({}));
+              const u = j.usage || {};
+              const text = String(j.choices?.[0]?.message?.content ?? "").replace(/\s+/g, " ").slice(0, 40);
+              console.log(`${label}: http ${r.status}, ${((Date.now() - t0) / 1000).toFixed(1)} s, model=${j.model}, provider=${j.syok?.provider}, switched=${j.syok?.switchedProviders}, prompt_tokens=${u.prompt_tokens}, cached_tokens=${u.prompt_tokens_details ? u.prompt_tokens_details.cached_tokens : "(not reported)"}, completion_tokens=${u.completion_tokens}, text="${text}"${r.ok ? "" : ", error=" + String(j.error?.code || j.error?.type || j.error || "").slice(0, 60)}`);
+              return text;
+            } catch (e) { console.log(`${label}: failed (${e.name})`); return ""; }
+          }
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const A = [{ role: "system", content: sys }, { role: "user", content: `Cache test A ${stamp}: reply with the single word READY.` }];
+          const a1 = await call("A1 first call (cold)        ", "syok-glm", A);
+          await wait(3000);
+          A.push({ role: "assistant", content: a1 || "READY" }, { role: "user", content: "Now reply with the single word SECOND." });
+          const a2 = await call("A2 same chat, second turn   ", "syok-glm", A);
+          await wait(3000);
+          A.push({ role: "assistant", content: a2 || "SECOND" }, { role: "user", content: "Now reply with the single word THIRD." });
+          await call("A3 same chat, third turn    ", "syok-glm", A);
+          await wait(3000);
+          await call("B1 new chat, same system text", "syok-glm", [{ role: "system", content: sys }, { role: "user", content: `Cache test B ${stamp}: reply with the single word OTHER.` }]);
+          JS
+          node measure.mjs
