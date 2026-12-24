@@ -1,0 +1,34 @@
+{
+  "name": "work-patterns",
+  "title": "Work patterns",
+  "version": "1.0.0",
+  "description": "Six short working habits for the AI: look first, build only what was asked, patch narrowly, refactor safely, migrate with a way back, and stop when the proof passes.",
+  "tags": [
+   "workflow",
+   "debug",
+   "bugfix",
+   "refactor",
+   "migration",
+   "verify",
+   "scope"
+  ],
+  "try": "/pattern the login button does nothing",
+  "fits": [
+   {
+    "lang": "typescript",
+    "because": "this project is written in TypeScript or JavaScript"
+   },
+   {
+    "lang": "python",
+    "because": "this project is written in Python"
+   },
+   {
+    "lang": "go",
+    "because": "this project is written in Go"
+   },
+   {
+    "lang": "rust",
+    "because": "this project is written in Rust"
+   }
+  ]
+}
