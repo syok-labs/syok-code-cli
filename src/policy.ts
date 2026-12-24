@@ -31,13 +31,14 @@ export interface PolicyFile {
   disabledTools?: string[];
   forceConfine?: boolean | "no-network";
   allowedModels?: string[];
+  allowedProviders?: string[];
   requireEnvKey?: boolean;
   teamBudget?: TeamBudget;
 }
 export interface Layer { source: string; file: PolicyFile }
 export interface Policy { layers: Layer[]; fatal: string[]; notes: string[]; looked: string[] }
 
-const KNOWN = ["allowedMcpServers", "allowedPlugins", "allowedMarketplaces", "permissionModeFloor", "maxCostUsd", "prices", "disabledTools", "forceConfine", "allowedModels", "requireEnvKey", "teamBudget", "version", "comment"];
+const KNOWN = ["allowedMcpServers", "allowedPlugins", "allowedMarketplaces", "permissionModeFloor", "maxCostUsd", "prices", "disabledTools", "forceConfine", "allowedModels", "allowedProviders", "requireEnvKey", "teamBudget", "version", "comment"];
 const isStr = (x: unknown): x is string => typeof x === "string" && x.trim() !== "";
 const strList = (x: unknown): x is string[] => Array.isArray(x) && x.every(isStr);
 
@@ -68,7 +69,7 @@ export function parsePolicy(j: unknown, source: string): { file: PolicyFile; fat
       if (!ok) bad("allowedMcpServers", "a list of names or { name, url, command, args } entries with at least one of name, url, command"); else file.allowedMcpServers = out;
     }
   }
-  for (const k of ["allowedPlugins", "allowedMarketplaces", "disabledTools", "allowedModels"] as const) if (k in o) { if (strList(o[k])) (file as any)[k] = o[k].map((x: string) => x.trim()); else bad(k, "a list of non-empty strings"); }
+  for (const k of ["allowedPlugins", "allowedMarketplaces", "disabledTools", "allowedModels", "allowedProviders"] as const) if (k in o) { if (strList(o[k])) (file as any)[k] = o[k].map((x: string) => x.trim()); else bad(k, "a list of non-empty strings"); }
   if ("permissionModeFloor" in o) { if (typeof o.permissionModeFloor === "string" && o.permissionModeFloor in RANK) file.permissionModeFloor = o.permissionModeFloor; else bad("permissionModeFloor", "plan, ask, accept-edits or auto"); }
   if ("maxCostUsd" in o) { if (typeof o.maxCostUsd === "number" && Number.isFinite(o.maxCostUsd) && o.maxCostUsd > 0) file.maxCostUsd = o.maxCostUsd; else bad("maxCostUsd", "a number above 0"); }
   if ("prices" in o) {
@@ -186,6 +187,18 @@ export function pluginAddProblem(ref: string, p: Policy = activePolicy()): strin
 export function modelProblem(model: string, p: Policy = activePolicy()): string {
   if (p.fatal.length) return fatalText(p);
   for (const l of p.layers) { const a = l.file.allowedModels; if (a && !a.some((m) => globMatch(m, model))) return `the model ${model} is not allowed by your organization's policy (${where(l)}). Allowed: ${a.join(", ") || "none"}.`; }
+  return "";
+}
+/** "" when the provider that ANSWERED may be used (managed `allowedProviders`; checked on the reply headers, because the router can switch provider by itself). No list in any layer: always "". */
+export function providerProblem(provider: string, p: Policy = activePolicy()): string {
+  if (!p.layers.some((l) => l.file.allowedProviders)) return "";
+  if (p.fatal.length) return fatalText(p);
+  const name = (provider || "").trim();
+  for (const l of p.layers) {
+    const a = l.file.allowedProviders; if (!a) continue;
+    if (!name) return `a provider that did not say who it is answered, which is not allowed by your organization's policy (${where(l)}). Allowed: ${a.join(", ") || "none"}.`;
+    if (!a.some((m) => globMatch(m, name))) return `the provider ${name} answered, which is not allowed by your organization's policy (${where(l)}). Allowed: ${a.join(", ") || "none"}.`;
+  }
   return "";
 }
 /** Is this tool switched off? Names may end in * (for example mcp__github__*). */
@@ -314,6 +327,7 @@ export function describePolicy(p: Policy = activePolicy(), o: { blockedPlugins?:
   rule("tools switched off", (f) => f.disabledTools && (list(f.disabledTools) || "none"));
   rule("confinement", (f) => f.forceConfine === undefined ? undefined : f.forceConfine === false ? "not forced" : f.forceConfine === true ? "forced on" : "forced on, without network");
   rule("models", (f) => f.allowedModels && "only " + (list(f.allowedModels) || "none"));
+  rule("providers", (f) => f.allowedProviders && "only " + (list(f.allowedProviders) || "none"));
   rule("key from environment", (f) => f.requireEnvKey === undefined ? undefined : f.requireEnvKey ? "required (SYOK_API_KEY)" : "not required");
   rule("team budget", (f) => f.teamBudget && `$${f.teamBudget.usdPerMonth} a month, tracked in ${f.teamBudget.trackingFile}`);
   if (out.length === before) out.push("  (no rules are set in these files)");
@@ -334,10 +348,10 @@ export function lintPolicy(text: string, source = "policy"): string[] {
   const r = parsePolicy(j, source); const out = [...r.fatal, ...r.notes]; const f = r.file;
   const o = (j && typeof j === "object" && !Array.isArray(j) ? j : {}) as Record<string, any>;
   const empty = (k: string, what: string) => { if (Array.isArray(o[k]) && o[k].length === 0) out.push(`${source}: "${k}" is an empty list, so ${what}`); };
-  empty("allowedPlugins", "no plugin can ever match (every plugin is blocked)"); empty("allowedMarketplaces", "no plugin source can ever match"); empty("allowedModels", "no model can ever match (every AI call is refused)"); empty("allowedMcpServers", "no tool server can ever match (every tool server is blocked)");
-  const spaced = (k: "allowedPlugins" | "allowedModels" | "allowedMarketplaces" | "disabledTools") => { for (const x of f[k] || []) if (/\s/.test(x)) out.push(`${source}: "${k}" entry "${x}" has a space in it, so it can never match a name`); };
-  spaced("allowedPlugins"); spaced("allowedModels"); spaced("allowedMarketplaces"); spaced("disabledTools");
-  for (const k of ["allowedPlugins", "allowedModels", "allowedMarketplaces", "disabledTools"] as const) { const a = f[k] || []; a.forEach((x, i) => { if (a.indexOf(x) !== i) out.push(`${source}: "${k}" lists "${x}" twice`); }); }
+  empty("allowedPlugins", "no plugin can ever match (every plugin is blocked)"); empty("allowedMarketplaces", "no plugin source can ever match"); empty("allowedModels", "no model can ever match (every AI call is refused)"); empty("allowedProviders", "no provider can ever match (every AI call is refused)"); empty("allowedMcpServers", "no tool server can ever match (every tool server is blocked)");
+  const spaced = (k: "allowedPlugins" | "allowedModels" | "allowedProviders" | "allowedMarketplaces" | "disabledTools") => { for (const x of f[k] || []) if (/\s/.test(x)) out.push(`${source}: "${k}" entry "${x}" has a space in it, so it can never match a name`); };
+  spaced("allowedPlugins"); spaced("allowedModels"); spaced("allowedProviders"); spaced("allowedMarketplaces"); spaced("disabledTools");
+  for (const k of ["allowedPlugins", "allowedModels", "allowedProviders", "allowedMarketplaces", "disabledTools"] as const) { const a = f[k] || []; a.forEach((x, i) => { if (a.indexOf(x) !== i) out.push(`${source}: "${k}" lists "${x}" twice`); }); }
   for (const t of f.disabledTools || []) if (!t.includes("*") && !t.startsWith("mcp__") && !TOOL_NAMES.includes(t)) out.push(`${source}: "disabledTools" entry "${t}" is not the name of a built-in tool, so it can never match (tool names are like run_command, web_fetch; a tool server's tools are mcp__<server>__<tool>)`);
   (f.allowedMcpServers || []).forEach((m) => { if (typeof m !== "string" && m.args !== undefined && m.command === undefined) out.push(`${source}: an "allowedMcpServers" entry has "args" but no "command", so args are ignored for matching servers started by url`); });
   // conflicts: a tool server is allowed, but every one of its tools is switched off
