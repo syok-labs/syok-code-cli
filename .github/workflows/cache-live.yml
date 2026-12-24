@@ -28,8 +28,10 @@ jobs:
         run: |
           cat > measure.mjs <<'JS'
           import { createHash } from "node:crypto";
-          const U = (process.env.SYOK_BASE_URL || "").replace(/\/+$/, "").replace(/\/v1$/, "");
-          const KEY = process.env.SYOK_API_KEY || "";
+          const RAW = process.env.SYOK_BASE_URL || "";
+          const U = RAW.trim().replace(/\/+$/, "").replace(/\/v1$/, "");
+          const KEY = (process.env.SYOK_API_KEY || "").trim();
+          console.log("address shape: path=" + JSON.stringify(new URL(RAW.trim()).pathname) + ", had spaces or line breaks around it=" + (RAW !== RAW.trim()) + "; key had them=" + ((process.env.SYOK_API_KEY || "") !== KEY));
           if (!U || !KEY) { console.log("secrets missing: nothing was called"); process.exit(1); }
           console.log("address fingerprint (first 12 of SHA-256 of the host): " + createHash("sha256").update(new URL(U).host).digest("hex").slice(0, 12));
           const lines = []; for (let i = 1; i <= 160; i++) lines.push(`Rule ${i}: when you handle item number ${i}, keep the answer short, exact and in plain words, and never invent a figure.`);
