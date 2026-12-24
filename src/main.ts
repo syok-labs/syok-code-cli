@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { VERSION } from "./version.ts";
 import { join, resolve } from "node:path";
-import { runAgent, askModel, type Msg , emptyUsage, mergeUsage, describeUsage, estimateCost, type Result } from "./agent.ts";
+import { runAgent, askModel, size, type Msg , emptyUsage, mergeUsage, describeUsage, estimateCost, type Result } from "./agent.ts";
 import { makeCtx, undoAll } from "./tools.ts";
 import { sessionDiff } from "./tools.ts";
 import { colorize } from "./diff.ts";
@@ -22,14 +22,16 @@ import { loadCommands, renderCommand, describeCommands } from "./commands.ts";
 import { addPlugin, removePlugin, listPlugins, describePlugins, pluginSettings } from "./plugins.ts";
 import { extractImages } from "./image.ts";
 import { summarizeHistory } from "./compactor.ts";
+import { idleCompactor, idleCompactOn, idleMinChars } from "./idle-compact.ts";
 import { reviewTask, openPr, realRun } from "./pr.ts";
 import { sandboxCall, sandboxExec, sandboxPut } from "./sandbox.ts";
-import { runJobRunner, describeJobs, jobLog, stopJob } from "./jobs.ts";
+import { runJobRunner, describeJobs, jobLog, stopJob, listJobs } from "./jobs.ts";
 import { selfUpdate, sha256 } from "./update.ts";
 import { cleanupParallel } from "./parallel.ts";
 import { renderTodos } from "./todo.ts";
 import { loadSteering, listSteering, initSteering } from "./steering.ts";
 import { addSchedule, listSchedules, removeSchedule, runSchedule, validateScheduleName, parseShortcut } from "./schedule.ts";
+import { policyStop } from "./policy.ts";
 import { loadWorkflows, describeWorkflows, outlineWorkflow, validateWorkflow, runWorkflow, initWorkflow } from "./workflow.ts";
 
 const SPEC_DIR = ".syok/specs";
@@ -992,8 +994,22 @@ if (!rl) { console.error("No task given. Use -p \"task\" or run in a terminal.")
 console.log(`Syok Code in ${root}  (mode: ${mode}, model: ${model}). Type /help.`);
 if (resumed) { console.log("Continuing chat: " + resumed.title); markRunning(root, sessionId); }
 if (has("--voice")) { const V = await import("./voice.ts"); const vs = settings as any; const t = await V.voiceMessage(V.ttyIO(rl), { seconds: vs.voiceSeconds, model: vs.voiceModel, lang: vs.voiceLanguage }); if (t) await turn(t); }
+// Idle compaction (idle-compact.ts): only here, in the chat that waits for a person. One-off runs have left by now.
+const idle = !JSON_OUT && !STREAM && idleCompactOn(settings, cfg) ? idleCompactor({
+  minChars: idleMinChars(profile),
+  request: () => { const r = ctx.chatRequest; return r && r.model === model ? { at: r.at, ttlSec: pickProfile(model, arg("--profile") || undefined, table).cacheTtlSec } : undefined; }, // after /model the new model has no warm cache
+  messages: () => history, chars: () => size(history || []),
+  pending: () => !!rl.line || [...ctx.bg.jobs.values()].some((j) => j.code === null) || !!ctx.pty?.running() || listJobs(root).some((j) => j.state === "running"),
+  summarize: async (m, signal) => policyStop({ model, calls: 0, cost: () => 0, settingsPrices: settings.prices }) ? { messages: m, removed: 0 }
+    : summarizeHistory(m, (p) => askModel(base, key, model, p, fetch, signal), { todos: ctx.todos, task: ctx.chatRequest?.task }),
+  apply: (m) => { history = m; ctx.idleCompactions = (ctx.idleCompactions || 0) + 1; persist(); console.log("\n(idle: the earlier conversation was summarized)"); rl.prompt(true); },
+  debug: (s) => { if (process.env.SYOK_DEBUG === "1") console.error(s); },
+}) : undefined;
+if (idle) process.stdin.on("keypress", () => idle.cancel()); // the person is back
 for (;;) {
+  idle?.arm();
   const line = (await rl.question("\n> ")).trim();
+  idle?.cancel();
   if (!line) continue;
   if (line === "/exit" || line === "/quit") break;
   if (line === "/help") { console.log(HELP); continue; }
@@ -1018,7 +1034,7 @@ for (;;) {
   if (line === "/todo" || line === "/todos") { console.log(ctx.todos?.length ? renderTodos(ctx.todos) : "No todo list in this chat yet. The AI makes one for long tasks with several steps."); continue; }
   if (line === "/sessions" || line.startsWith("/sessions ")) {
     const r = chatSessionsCommand(root, line.split(/\s+/).slice(1), sessionId);
-    if (r.switchTo || r.fresh) { persist(); clearRunning(root, sessionId); sessionId = r.switchTo?.id || newSessionId(); history = r.switchTo?.messages; ctx.todos = r.switchTo?.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (r.switchTo?.model) model = r.switchTo.model; if (r.switchTo) markRunning(root, sessionId); }
+    if (r.switchTo || r.fresh) { persist(); clearRunning(root, sessionId); sessionId = r.switchTo?.id || newSessionId(); ctx.chatRequest = undefined; history = r.switchTo?.messages; ctx.todos = r.switchTo?.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (r.switchTo?.model) model = r.switchTo.model; if (r.switchTo) markRunning(root, sessionId); }
     console.log(r.text); continue;
   }
   if (line === "/voice" || line.startsWith("/voice ")) {
@@ -1032,7 +1048,7 @@ for (;;) {
     if (!ref) { console.log(describeSessions(root) + "\nType /resume <number> to open one."); continue; }
     const s2 = loadSession(root, ref);
     if (!s2) { console.log("No such chat."); continue; }
-    history = s2.messages; sessionId = s2.id; ctx.todos = s2.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (s2.model) model = s2.model; console.log("Continuing: " + s2.title); continue;
+    history = s2.messages; sessionId = s2.id; ctx.todos = s2.todos; ctx.chatRequest = undefined; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (s2.model) model = s2.model; console.log("Continuing: " + s2.title); continue;
   }
   if (line === "/plugins") { console.log(describePlugins(listPlugins(root), (await import("./plugins.ts")).blockedPlugins(root))); continue; }
   if (line === "/commands") { console.log(describeCommands(loadCommands(root))); continue; }

@@ -43,6 +43,8 @@ export interface Settings { allow?: string[]; deny?: string[];
   effort?: string;
   /** The usage history in ~/.syok/usage (token counts per AI call, never the text): false switches it off. */
   usage_log?: boolean;
+  /** Summarize a very long chat that sits idle (interactive chat only): off unless true. */
+  idle_compact?: boolean;
   /** Skills the AI may open by itself (it is shown their names and descriptions): false switches that off; /<skill> still works. */
   skills?: boolean;
   /** Custom helpers (.syok/agents and the files of other tools): false switches them off. */
