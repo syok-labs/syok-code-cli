@@ -647,6 +647,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   const ledger = new ReadLedger(ctx.root);
   const clock = o.now || Date.now;
   const st = { toolCalls: {} as Record<string, number>, duplicateCalls: 0, escalations: 0, compactions: 0, failedEdits: 0, testRuns: 0, providerSwitches: 0, nearRepeats: 0 };
+  if (ctx.depth === 0) { st.compactions = ctx.idleCompactions || 0; ctx.idleCompactions = 0; }
   const nearCounts = new Map<string, number>(); // nearSig of run_command calls since the last successful edit (issue #64)
   let paused = 0; // steps left in a read pause (0 = reading allowed)
   let idle = 0; // actions in a row that made no progress (refused repeat reads, identical calls)
@@ -673,7 +674,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     }
     const maxMsgs = profile.maxMessages || 180;
     { const fr = foldMessages(messages, { maxMessages: maxMsgs, keepRecent: profile.keepRecent, todos: ctx.todos }); if (fr.folded) { st.compactions++; messages.splice(0, messages.length, ...fr.messages); log(`(${fr.folded} older messages folded into one note to stay under ${maxMsgs} messages)`); } }
-    let res: any;
+    let res: any; const sentAt = clock();
     try {
       try { res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log); }
       catch (e: any) {
@@ -685,6 +686,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log);
       }
     } catch (e: any) { if (e instanceof PolicyStopError) { stopped = BUDGET_END; summary = e.message; break; } throw e; } // the answering provider is not allowed: stop here, show nothing, run no tool
+    if (ctx.depth === 0) ctx.chatRequest = { at: sentAt, model, task: runTask };
     tokens += res.usage?.total_tokens || 0;
     if (res.__route) routes.push(res.__route);
     addUsage(usage, res.usage, res.__route);
