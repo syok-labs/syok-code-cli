@@ -129,6 +129,7 @@ Checking your setup:
   syok memory | memory forget p2 | memory clear   the notes kept between chats: show them, remove one, remove all (in chat: /memory). --no-memory switches it off for one run
   syok lang                                    language helpers for this project: which are found, and the one line that installs a missing one
   syok doctor                                  check the address, the key, a real AI answer and the programs Syok Code uses
+  syok completion <bash|zsh|fish|powershell>   print the tab-completion script for your shell (run it with no shell to see how to turn it on)
 Spec-driven development (spec mode):
   syok spec "idea" [--name slug] [--design-first] [--quick] [--force]   create a feature spec (requirements, design, tasks)
   syok spec bug "description" [--name slug] [--quick]                  create a bugfix spec (bugfix, design, tasks)
@@ -217,6 +218,13 @@ Extras (in <project>/.syok/settings.json):
 The AI can also delegate to helper agents (read-only explorers run in parallel) and run background jobs (dev servers).`;
 if (["--version", "-V", "version"].includes(process.argv[2] ?? "")) { console.log("Syok Code " + VERSION); process.exit(0); }
 if (has("--help") || has("-h")) { console.log(HELP); process.exit(0); }
+if (process.argv[2] === "__complete") { const SC = await import("./shellcomp.ts"); console.log(SC.candidates(process.argv.slice(3), resolve(process.env.SYOK_COMPLETE_CWD || process.cwd())).join("\n")); process.exit(0); } // hidden: the completion scripts call this
+if (process.argv[2] === "completion") {
+  const SC = await import("./shellcomp.ts"); const shell = process.argv[3] ?? ""; const script = SC.scriptFor(shell);
+  if (script) { process.stdout.write(script); process.exit(0); }
+  if (shell) { console.error(`Unknown shell "${shell}". Use bash, zsh, fish or powershell.\n${SC.INSTALL_HELP}`); process.exit(2); }
+  console.log(SC.INSTALL_HELP); process.exit(0);
+}
 if (["plugin", "plugins", "sessions", "tabs", "commands"].includes(process.argv[2] ?? "")) {
   const here = resolve(arg("--cwd", process.cwd())); const sub0 = process.argv[2]; const a = process.argv.slice(3).filter((x, i, all) => !x.startsWith("--") && !["--cwd", "--model"].includes(all[i - 1] ?? ""));
   if (sub0 === "sessions") console.log(describeAll(here));
