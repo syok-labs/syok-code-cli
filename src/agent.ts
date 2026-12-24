@@ -1,5 +1,5 @@
 import { recordCall } from "./usage.ts";
-import { policyStop, recordTeamSpend } from "./policy.ts";
+import { modelProblem, policyStop, recordTeamSpend } from "./policy.ts";
 import { effortBody, effortFromEnv } from "./effort.ts";
 import { toMessagesRequest, fromMessagesResponse, readMessagesSSE } from "./anthropic.ts";
 import { foldMessages, isTooManyMessages } from "./fold.ts";
@@ -303,6 +303,7 @@ export function compact(messages: Msg[], p: Profile): number {
 export const PLAN_NOTE = "PLAN MODE: change nothing yet. Explore with the read-only tools, then call finish with a short numbered plan: which files to change, what to change in each, and how you will check it. The user approves the plan before any edit.\n\n";
 /** One plain question to the AI, no tools (used to summarize a long chat). */
 export async function askModel(base: string, key: string, model: string, prompt: string, f: typeof fetch = fetch, signal?: AbortSignal): Promise<string> {
+  const why = modelProblem(model); if (why) throw new Error("Stopped by your organization's policy: " + why); // managed settings: no AI call for a model the policy does not allow
   const res = await chat(base, key, { model, messages: [{ role: "user", content: prompt }], temperature: 0.2 }, f, signal);
   return String(res.choices?.[0]?.message?.content || "");
 }

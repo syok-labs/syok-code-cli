@@ -8,14 +8,16 @@
 // Never loaded without trust: hooks, mcpServers, allow, allow_hosts, check_command, lsp, action.testFileCommand of the project's
 // settings.json; hooks and tool servers of the project's plugins; allow rules of the project's permissions.json.
 // Always loaded: deny and ask rules, "deny" in settings.json, and everything of your own (~/.syok).
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, chmodSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync, chmodSync, copyFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { pluginSettings, listPlugins } from "./plugins.ts";
 import { loadRules, projectAllowCount } from "./rules.ts";
 import type { Settings } from "./perm.ts";
 
-export interface TrustEntry { trusted: boolean; at: string }
+/** hash: fingerprint of the folder's .syok settings files when it was trusted (see configHash). A record without one is an older record: it is trusted once more and the hash is then written. */
+export interface TrustEntry { trusted: boolean; at: string; hash?: string }
 export interface TrustFile { version: 1; folders: Record<string, TrustEntry> }
 export type TrustState = "trusted" | "untrusted" | "unknown";
 export const trustPath = (home = homedir()) => join(home, ".syok", "trusted.json");
@@ -26,7 +28,7 @@ const readJson = (p: string): any => { try { return JSON.parse(readFileSync(p, "
 
 export function readTrust(home = homedir()): TrustFile {
   const j = readJson(trustPath(home)); const folders: Record<string, TrustEntry> = {};
-  if (obj(j) && obj(j.folders)) for (const [k, v] of Object.entries(j.folders)) if (obj(v) && typeof v.trusted === "boolean") folders[k] = { trusted: v.trusted, at: String(v.at || "") };
+  if (obj(j) && obj(j.folders)) for (const [k, v] of Object.entries(j.folders)) if (obj(v) && typeof v.trusted === "boolean") folders[k] = { trusted: v.trusted, at: String(v.at || ""), ...(typeof v.hash === "string" && /^[0-9a-f]{64}$/.test(v.hash) ? { hash: v.hash } : {}) };
   return { version: 1, folders };
 }
 function writeTrust(t: TrustFile, home: string): void {
@@ -36,19 +38,32 @@ function writeTrust(t: TrustFile, home: string): void {
   writeFileSync(tmp, JSON.stringify(t, null, 2) + "\n", { mode: 0o600 }); try { chmodSync(tmp, 0o600); } catch {}
   renameSync(tmp, f);
 }
+/** A fingerprint of every file in the folder's .syok that can run commands or widen permissions: settings.json, permissions.json and the project plugins' settings.json. */
+export function configHash(root: string): string {
+  const h = createHash("sha256"); const files = [".syok/settings.json", ".syok/permissions.json"];
+  try { const pd = join(root, ".syok", "plugins"); for (const n of readdirSync(pd).sort()) files.push(`.syok/plugins/${n}/settings.json`); } catch {}
+  for (const f of files) { let buf: Buffer | string = "-"; try { buf = readFileSync(join(root, f)); } catch {} h.update(f + "\0"); h.update(buf); h.update("\0"); }
+  return h.digest("hex");
+}
 export function setTrust(folder: string, trusted: boolean, home = homedir(), now = new Date()): string {
-  const t = readTrust(home); const k = keyOf(folder); t.folders[k] = { trusted, at: now.toISOString() }; writeTrust(t, home); return k;
+  const t = readTrust(home); const k = keyOf(folder); t.folders[k] = { trusted, at: now.toISOString(), ...(trusted ? { hash: configHash(folder) } : {}) }; writeTrust(t, home); return k;
+}
+/** An older "trusted" record has no hash: write it now (the folder was trusted once, this is that trust being pinned). Keeps the date. */
+function pinHash(folder: string, home: string): void {
+  const t = readTrust(home); const k = keyOf(folder); const e = t.folders[k]; if (!e || !e.trusted || e.hash) return;
+  t.folders[k] = { ...e, hash: configHash(folder) }; writeTrust(t, home);
 }
 const inside = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 
 export interface TrustOpts { root: string; home?: string; env?: Record<string, string | undefined>; /** --trust for this run */ flag?: boolean; /** the GitHub job: its own checkout is trusted */ action?: boolean }
 /** Whether this folder is trusted, and why. The flag and SYOK_TRUST=1 apply to this run only and are never written down. */
-export function trustState(o: TrustOpts): { state: TrustState; why: string } {
+export function trustState(o: TrustOpts): { state: TrustState; why: string; /** trusted before, but the .syok settings files are not the ones that were trusted */ changed?: boolean } {
   const env = o.env ?? process.env;
   if (o.flag) return { state: "trusted", why: "--trust for this run" };
   if (env.SYOK_TRUST === "1") return { state: "trusted", why: "SYOK_TRUST=1" };
   if (o.action && env.GITHUB_ACTIONS === "true" && env.GITHUB_WORKSPACE && inside(keyOf(o.root), keyOf(env.GITHUB_WORKSPACE))) return { state: "trusted", why: "the GitHub job's own checkout" };
   const e = readTrust(o.home).folders[keyOf(o.root)];
+  if (e && e.trusted && e.hash && e.hash !== configHash(o.root)) return { state: "untrusted", why: "the .syok settings of this folder changed since you trusted it on " + e.at.slice(0, 10), changed: true };
   if (e) return e.trusted ? { state: "trusted", why: "trusted by you on " + e.at.slice(0, 10) } : { state: "untrusted", why: "not trusted (you said no, or revoked it)" };
   return { state: "unknown", why: "not asked yet" };
 }
@@ -102,6 +117,13 @@ export async function loadSettings(o: LoadOpts): Promise<Settings> {
     const yes = await (o.ask ?? ttyAsk)(`\nThis folder's .syok settings would run commands or widen what the AI may do:\n  - ${risk.join("\n  - ")}\nFolder: ${keyOf(o.root)}\nOnly trust a folder whose files you have read or written yourself. Trust it?`);
     setTrust(o.root, yes, home); t = trustState({ ...o, home });
   }
+  if (t.changed) { // trusted once, but its settings are not the ones that were trusted: ask again (no terminal: stays untrusted, and says why)
+    if (!risk.length) { setTrust(o.root, true, home); t = trustState({ ...o, home }); }
+    else if (!o.headless) {
+      const yes = await (o.ask ?? ttyAsk)(`\nThis folder's .syok settings have changed since you trusted it. They would now run commands or widen what the AI may do:\n  - ${risk.join("\n  - ")}\nFolder: ${keyOf(o.root)}\nOnly trust a folder whose files you have read or written yourself. Trust the changed settings?`);
+      setTrust(o.root, yes, home); t = trustState({ ...o, home });
+    } else log(`(This folder's .syok settings changed since you trusted it, so they are not trusted any more. Read them, then run "syok trust" here to trust the new settings.)`);
+  } else if (t.state === "trusted" && t.why.startsWith("trusted by you")) pinHash(o.root, home);
   const trusted = t.state === "trusted";
   if (risk.length && !trusted) log(`(Not loaded, because this folder is not trusted: ${risk.join("; ")}. Run "syok trust" here to load them; or "--trust" / SYOK_TRUST=1 for one run.)`);
   const s = pluginSettings(o.root, trusted ? (obj(raw) ? raw : {}) : stripProject(raw), home, trusted);

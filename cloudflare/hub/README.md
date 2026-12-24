@@ -35,3 +35,51 @@ Set `HOOK_SECRET`. Send JSON `{"task": "...", "repo": "owner/name"}` (repo optio
 - A task is cut at 4,000 characters. If the first word looks like `owner/name` it must be on the list.
 - Slack links and formatting in the task are passed through as plain text.
 - The hub only starts jobs. The answer comes back to the Slack thread from the job itself: add the bot token (`xoxb-...`) as a repository secret named `SLACK_BOT_TOKEN` (GitHub > Settings > Secrets and variables > Actions). Optional repository **variable** (not secret) `SLACK_CHANNELS` (comma list of channel IDs; Settings > Secrets and variables > Actions > Variables) limits where a job may answer; set it, so an issue written by an outsider cannot point the answer at another channel. Without that secret the job still works and answers on GitHub only.
+
+## Chat entrances: Discord, Telegram, Teams, GitLab
+Each entrance is **off** (its address answers `404`) until you set its first secret. Each is **default deny**: with an empty allow-list nobody can start a job. Set secrets with `wrangler secret put NAME`, or, if you used `syok hub init`, add them as GitHub repository secrets with the same name (the deploy workflow copies them to the Worker).
+
+| Chat | Address on your Worker | Secrets that turn it on | Who may use it |
+|---|---|---|---|
+| Discord | `POST /discord/interactions` | `DISCORD_PUBLIC_KEY` | `ALLOWED_DISCORD_USERS` (Discord user IDs) |
+| Telegram | `POST /telegram/webhook` | `TELEGRAM_WEBHOOK_SECRET` | `ALLOWED_TELEGRAM_USERS` (numeric user IDs) |
+| Teams | `POST /teams/webhook` | `TEAMS_SECURITY_TOKEN` | `ALLOWED_TEAMS_USERS` (Teams or Entra user IDs) |
+| GitLab | `POST /gitlab` | `GITLAB_WEBHOOK_TOKEN` | `ALLOWED_GITLAB_USERS` (user ID **or** username) |
+
+Every request is checked before any work: Discord by its Ed25519 signature, Telegram and GitLab by a secret header, Teams by its HMAC signature. The secret compare never stops at the first wrong character.
+
+### The job answers in the same chat
+The hub only starts the job. When the job ends, **the job itself** posts a short answer ("Finished" or "Not finished", a summary and the link) back to the chat that asked, and only to that chat. The hub writes where to answer into the issue as a hidden marker; the job reads it. Secrets live in GitHub (Settings > Secrets and variables > Actions) and are only read from the job's environment. They are never printed.
+
+| Chat | Repository secret (job) | Optional repository variable | What to do |
+|---|---|---|---|
+| Discord | `DISCORD_BOT_TOKEN` | `DISCORD_CHANNELS` (comma list of channel IDs the job may answer in) | Discord developer portal > your app > Bot > Reset Token. Invite the bot to the channel with "Send Messages". |
+| Telegram | `TELEGRAM_BOT_TOKEN` | `TELEGRAM_CHATS` (comma list of chat IDs) | The token @BotFather gave you. |
+| Teams | `TEAMS_WEBHOOK_URL` | `TEAMS_CONVERSATION_ID` (**required**) | In the Teams channel: Workflows > "Post to a channel when a webhook request is received", copy the address. Set `TEAMS_CONVERSATION_ID` to that channel's conversation ID (the `conversation.id` Teams sends; it looks like `19:...@thread.v2`). A webhook address posts into one channel, so the job answers only when the asking conversation is this one. |
+
+Without these secrets the job still works and answers on GitHub only.
+
+### GitLab, step by step
+1. Pick a long random secret. Add it to the hub as `GITLAB_WEBHOOK_TOKEN`.
+2. Add `ALLOWED_GITLAB_USERS`: comma list of the GitLab user IDs or usernames who may use it (for example `alice,501`). Empty = nobody.
+3. In GitLab: your project > Settings > Webhooks > Add new webhook.
+   - URL: `https://<your worker address>/gitlab`
+   - **Secret token: the same value as `GITLAB_WEBHOOK_TOKEN`** (this is the one thing you must set; GitLab sends it in the `X-Gitlab-Token` header).
+   - Tick only **Comments**. Click Add webhook.
+4. In any issue or merge request, write a comment that starts with `/syok` or `@syok`, for example `/syok fix the typo in README`. The hub opens a GitHub issue in the first repository of `GITHUB_REPOS` (or the one you name first, like `/syok owner/name fix it`) and the `@syok` workflow does the work.
+Nothing is posted back to GitLab. Edited comments and GitLab's own system notes are ignored.
+
+### Duplicates
+Chats sometimes send the same message twice. With the `SEEN` KV store (the deploy workflow creates it), each message starts one job. Without it, Teams repeats are still ignored from memory, but that memory belongs to one running copy of the Worker and is lost on a restart; Discord, Telegram and GitLab repeats are not caught without `SEEN`.
+
+## `syok hub init`: the quick way
+`syok hub init` copies the hub and a deploy workflow into your repository. No server of ours is involved: the deploy runs in your own GitHub Actions with your own Cloudflare token.
+1. In your repository folder run `syok hub init --with-action`. It writes `cloudflare/hub/**`, `.github/workflows/syok-hub-deploy.yml`, `slack-app-manifest.json` and, because of `--with-action`, also `.github/workflows/syok.yml` (the `@syok` workflow, the same file `syok github-action` writes). Without `--with-action` the `@syok` workflow is not written. Files that already exist are kept; add `--force` to replace them.
+2. In GitHub: Settings > Secrets and variables > Actions > New repository secret. Add `CLOUDFLARE_API_TOKEN` (permissions Workers Scripts: Edit and Workers KV Storage: Edit) and `CLOUDFLARE_ACCOUNT_ID`.
+3. Add `SLACK_SIGNING_SECRET`, `GITHUB_TOKEN_FOR_HUB` and `ALLOWED_SLACK_USERS` (required). Add any chat secrets from the tables above (all optional).
+4. Add `SYOK_BASE_URL` and `SYOK_API_KEY` (from Syok, Work, API Keys) for the `@syok` job.
+5. Commit and push. In the Actions tab, run "Syok hub deploy". The log shows your Worker address.
+6. Open the Worker address in a browser: it says "Syok hub is running". Then connect the chat you want using the tables above.
+
+## One money cap for a whole chain of jobs
+If `action.maxCostUsd` is set in `.syok/settings.json` and a job runs out of time and continues itself (`action.autoContinue`), the cap counts the **whole chain**, not each job. Each follow-up carries the amount spent so far in its note (`[syok-spent:…]`), may spend only what is left, and no further follow-up starts once the total reaches the cap.

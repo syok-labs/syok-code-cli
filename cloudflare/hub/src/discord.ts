@@ -24,7 +24,7 @@ export async function verifyDiscordSignature(a: DiscordSigArgs): Promise<boolean
 
 export type DiscordParsed =
   | { kind: "ping" }
-  | { kind: "command"; userId: string; interactionId: string; appId: string; token: string; text: string }
+  | { kind: "command"; userId: string; interactionId: string; appId: string; token: string; channelId: string; text: string }
   | { kind: "ignore" };
 /** The /syok command: one string option (any name) holds the task. Type 1 = ping, type 2 = application command. */
 export function parseDiscordInteraction(j: any): DiscordParsed {
@@ -38,7 +38,8 @@ export function parseDiscordInteraction(j: any): DiscordParsed {
   const opt = Array.isArray(j.data.options) ? j.data.options.find((o: any) => o && typeof o.value === "string") : null;
   const appId = String(j.application_id ?? ""), token = String(j.token ?? "");
   if (!/^\d{1,25}$/.test(appId) || !/^[A-Za-z0-9._-]{1,500}$/.test(token)) return ignore;
-  return { kind: "command", userId, interactionId: String(j.id ?? ""), appId, token, text: opt ? String(opt.value) : "" };
+  const channelId = /^\d{1,25}$/.test(String(j.channel_id ?? "")) ? String(j.channel_id) : "";
+  return { kind: "command", userId, interactionId: String(j.id ?? ""), appId, token, channelId, text: opt ? String(opt.value) : "" };
 }
 
 /** The address that edits the "thinking..." answer. Only Discord's own host; the ids were checked by parseDiscordInteraction. */

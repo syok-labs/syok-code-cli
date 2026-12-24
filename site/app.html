@@ -13,11 +13,17 @@
 <meta property="og:description" content="AI coding workspace on your own AI provider keys: three-member council vote, file-reference check, security ship gate, repository health score, pull requests with CI and one-click revert, MCP server for Codex, Claude Code and Cursor." />
 <meta property="og:url" content="https://syok-ai.com/syok-code/app" />
 <meta name="twitter:card" content="summary" />
-<meta name="theme-color" content="#0b0b10" />
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Syok Code","url":"https://syok-ai.com/syok-code/app","applicationCategory":"DeveloperApplication","operatingSystem":"Web","description":"AI coding workspace on your own AI provider keys: three-member council vote, file-reference check, security ship gate, repository health score, pull requests with CI and one-click revert, MCP server for Codex, Claude Code and Cursor.","isPartOf":{"@type":"SoftwareApplication","name":"Syok AI","url":"https://syok-ai.com/"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c3aed'/%3E%3Cpath d='M12 9l-5 7 5 7M20 9l5 7-5 7' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="/syok-code/site.css" />
 <link rel="stylesheet" href="/syok-code/app.css" />
+<link rel="manifest" href="/syok-code/manifest.webmanifest" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Syok Code" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="apple-touch-icon" href="/syok-code/icon.svg" />
+<meta name="theme-color" content="#0b0b10" />
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -31,6 +37,7 @@
 </ul>
 </nav>
 <div class="nav-r">
+<button class="icon-btn" id="open-settings" type="button" aria-label="Settings: GitHub token"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M19.4 13a7.7 7.7 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6c-.6.3-1.2.6-1.7 1l-2.5-1-2 3.5L6.6 11a7.7 7.7 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="currentColor"/></svg></button>
 <button class="icon-btn" id="theme" type="button" aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="currentColor"/></svg></button>
 </div>
 </div>
@@ -44,21 +51,21 @@
 <div class="brand"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</div>
 <button id="new-session" class="icon-btn new-session" type="button" aria-label="New session"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" fill="currentColor"/></svg></button>
 </div>
+<div class="repo-box">
+<label for="repo-select">Repository</label>
+<select id="repo-select" aria-label="Choose one of your repositories"><option value="syok-labs/syok-code-cli">syok-labs/syok-code-cli</option></select>
+<div class="repo-row"><input id="repo-input" type="text" placeholder="owner/name" autocomplete="off" spellcheck="false" aria-label="Type a repository as owner/name" /><button class="btn ghost small" type="button" id="repo-use">Use</button></div>
+<p class="note" id="repo-note">Without a token this page is read-only on a public repository.</p>
+</div>
 <h2>SESSIONS</h2>
 <div class="session-list" id="session-list">
 <div class="session-loading">Loading sessions...</div>
 </div>
 <div class="sidebar-footer">
-<nav aria-label="Sidebar navigation">
-<ul class="links">
-<li><a href="#">Schedule</a></li>
-<li><a href="#">Agent Config</a></li>
-<li><a href="#">Settings</a></li>
-</ul>
-</nav>
+<p class="note" id="rate">API calls left: not checked yet</p>
 <div class="account-row">
-<div class="avatar" aria-hidden="true">SC</div>
-<span class="account-name">Account</span>
+<div class="avatar" aria-hidden="true">GH</div>
+<span class="account-name" id="account-name">No token</span>
 </div>
 </div>
 </div>
@@ -72,13 +79,13 @@
 </div>
 </div>
 <div class="transcript" id="transcript">
-<div class="empty-state">Select a session from the sidebar to view its transcript</div>
+<div class="empty-state">Select a session from the sidebar to view its transcript, or type a task below.</div>
 </div>
 <div class="composer">
 <textarea id="composer-input" placeholder="Ask a question or describe a task..." rows="1"></textarea>
 <div class="composer-footer">
-<div class="composer-chip">syok-labs/syok-code-cli</div>
-<div class="composer-model">Auto</div>
+<div class="composer-chip" id="composer-repo">syok-labs/syok-code-cli</div>
+<div class="composer-model" id="compose-note" role="status" aria-live="polite"></div>
 <button class="btn primary send" type="button">Send</button>
 </div>
 </div>
@@ -91,26 +98,33 @@
 <button role="tab" type="button" aria-selected="false" aria-controls="panel-mcp" tabindex="-1">MCP</button>
 </div>
 <div class="panel-content">
-<div class="panel" role="tabpanel" id="panel-spec" aria-labelledby="tab-spec" tabindex="0">
-<h3>Requirements</h3>
-<p>Select a session to view its requirements.</p>
-</div>
-<div class="panel" role="tabpanel" id="panel-steering" aria-labelledby="tab-steering" tabindex="0" hidden>
-<h3>Steering</h3>
-<p>Select a session to view its steering information.</p>
-</div>
-<div class="panel" role="tabpanel" id="panel-hooks" aria-labelledby="tab-hooks" tabindex="0" hidden>
-<h3>Hooks</h3>
-<p>Select a session to view its hooks configuration.</p>
-</div>
-<div class="panel" role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" tabindex="0" hidden>
-<h3>MCP</h3>
-<p>Select a session to view its MCP configuration.</p>
-</div>
+<div class="panel" role="tabpanel" id="panel-spec" tabindex="0"><h3>Specs</h3><p class="note">Folders in <code>.syok/specs</code> of the chosen repository.</p><div id="spec-body"><p>Not loaded yet.</p></div></div>
+<div class="panel" role="tabpanel" id="panel-steering" tabindex="0" hidden><h3>Steering</h3><p class="note">Files in <code>.syok/steering</code>.</p><div id="steering-body"><p>Not loaded yet.</p></div></div>
+<div class="panel" role="tabpanel" id="panel-hooks" tabindex="0" hidden><h3>Hooks</h3><p class="note">The <code>hooks</code> entry in <code>.syok/settings.json</code>.</p><div id="hooks-body"><p>Not loaded yet.</p></div></div>
+<div class="panel" role="tabpanel" id="panel-mcp" tabindex="0" hidden><h3>MCP</h3><p class="note">The <code>mcpServers</code> entry in <code>.syok/settings.json</code>.</p><div id="mcp-body"><p>Not loaded yet.</p></div></div>
 </div>
 </div>
 </div>
 </main>
+<dialog id="settings" aria-labelledby="settings-h">
+<form method="dialog" class="dlg">
+<h2 id="settings-h">Settings: GitHub token</h2>
+<p>A token lets this page list your repositories and start tasks. Without one the page is read-only.</p>
+<ol class="steps">
+<li>Open <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">github.com/settings/personal-access-tokens</a> and choose Generate new token (fine-grained).</li>
+<li>Under Repository access pick Only select repositories, and choose just the ones you want to use.</li>
+<li>Set these permissions: Metadata read, Contents read and write, Issues read and write, Pull requests read and write, Actions read.</li>
+<li>Generate the token, copy it, paste it below and press Save token.</li>
+</ol>
+<label for="token-input">GitHub token</label>
+<input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="paste your token here" />
+<p class="note" id="token-state">No token saved in this browser.</p>
+<p class="note">The token stays in this browser (localStorage). It is only sent to api.github.com. It is never shown again.</p>
+<p class="note">Each repository also needs the Syok workflow once: run <code>syok github-action</code> in it.</p>
+<div class="dlg-btns"><button class="btn primary" type="button" id="token-save">Save token</button><button class="btn ghost" type="button" id="token-forget">Forget token</button><button class="btn ghost" value="close">Close</button></div>
+</form>
+</dialog>
+
 
 <footer>
 <div class="wrap foot">

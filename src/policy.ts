@@ -325,3 +325,26 @@ export function describePolicy(p: Policy = activePolicy(), o: { blockedPlugins?:
 export function policyJson(p: Policy = activePolicy(), o: { settingsPrices?: Prices; now?: Date } = {}) {
   return { active: policyActive(p), broken: p.fatal.length > 0, sources: p.layers.map((l) => ({ source: l.source, settings: l.file })), problems: p.fatal, notes: p.notes, looked: p.looked, teamBudget: p.fatal.length ? [] : teamBudgetStatus(p, { now: o.now, settingsPrices: o.settingsPrices }) };
 }
+
+// ---------- syok policy check <file> ----------
+const TOOL_NAMES = ["list_files", "read_file", "search", "find_files", "find_symbol", "remember", "lsp", "outline", "peek_file", "edit_file", "write_file", "run_command", "bg_start", "bg_output", "bg_stop", "pty_start", "pty_send", "pty_read", "pty_stop", "job_start", "job_output", "job_stop", "web_search", "web_fetch", "delegate", "parallel_edit", "todo", "finish", "view_image", "skill"];
+/** Every problem in one managed-settings file's text: not JSON, wrong type, unknown name, a rule that can never match, rules that fight. [] when clean. */
+export function lintPolicy(text: string, source = "policy"): string[] {
+  let j: unknown; try { j = JSON.parse(text); } catch (e: any) { return [`${source}: cannot be read as JSON (${String(e?.message || e).slice(0, 120)})`]; }
+  const r = parsePolicy(j, source); const out = [...r.fatal, ...r.notes]; const f = r.file;
+  const o = (j && typeof j === "object" && !Array.isArray(j) ? j : {}) as Record<string, any>;
+  const empty = (k: string, what: string) => { if (Array.isArray(o[k]) && o[k].length === 0) out.push(`${source}: "${k}" is an empty list, so ${what}`); };
+  empty("allowedPlugins", "no plugin can ever match (every plugin is blocked)"); empty("allowedMarketplaces", "no plugin source can ever match"); empty("allowedModels", "no model can ever match (every AI call is refused)"); empty("allowedMcpServers", "no tool server can ever match (every tool server is blocked)");
+  const spaced = (k: "allowedPlugins" | "allowedModels" | "allowedMarketplaces" | "disabledTools") => { for (const x of f[k] || []) if (/\s/.test(x)) out.push(`${source}: "${k}" entry "${x}" has a space in it, so it can never match a name`); };
+  spaced("allowedPlugins"); spaced("allowedModels"); spaced("allowedMarketplaces"); spaced("disabledTools");
+  for (const k of ["allowedPlugins", "allowedModels", "allowedMarketplaces", "disabledTools"] as const) { const a = f[k] || []; a.forEach((x, i) => { if (a.indexOf(x) !== i) out.push(`${source}: "${k}" lists "${x}" twice`); }); }
+  for (const t of f.disabledTools || []) if (!t.includes("*") && !t.startsWith("mcp__") && !TOOL_NAMES.includes(t)) out.push(`${source}: "disabledTools" entry "${t}" is not the name of a built-in tool, so it can never match (tool names are like run_command, web_fetch; a tool server's tools are mcp__<server>__<tool>)`);
+  (f.allowedMcpServers || []).forEach((m) => { if (typeof m !== "string" && m.args !== undefined && m.command === undefined) out.push(`${source}: an "allowedMcpServers" entry has "args" but no "command", so args are ignored for matching servers started by url`); });
+  // conflicts: a tool server is allowed, but every one of its tools is switched off
+  const names = (f.allowedMcpServers || []).map((m) => typeof m === "string" ? m : m.name).filter((x): x is string => !!x);
+  for (const n of names) for (const t of f.disabledTools || []) if (globMatch(t, `mcp__${n}__x`) && (t.endsWith("*") || t === `mcp__${n}`)) out.push(`${source}: the tool server "${n}" is allowed in "allowedMcpServers" but "disabledTools" entry "${t}" switches all its tools off`);
+  if (f.disabledTools?.includes("*")) out.push(`${source}: "disabledTools" has "*", which switches off every tool, including the ones that read files`);
+  // conflicts: a model allowed twice over with a pattern that excludes it cannot happen in one list; across lists, a floor and a cost cap need prices
+  if ((f.maxCostUsd !== undefined || f.teamBudget) && !(f.prices && Object.keys(f.prices).length)) out.push(`${source}: "${f.teamBudget ? "teamBudget" : "maxCostUsd"}" needs "prices" in the same file (or in a project's settings) to turn tokens into dollars; without prices a team budget refuses all work`);
+  return out;
+}

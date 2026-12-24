@@ -183,7 +183,7 @@ test("whole program: syok mcp login, list, logout (needs no Syok key)", async ()
   try {
     const list0 = await syok(["mcp"], proj, home); expect(list0.code).toBe(0); expect(list0.out).toMatch(/stock\s+\S+\s+not signed in/);
     let opened = false;
-    const r = await syok(["mcp", "login", "stock", "--no-browser"], proj, home, (text) => { const m = /^\s+(http:\/\/127\.0\.0\.1:\d+\/authorize\?\S+)$/m.exec(text); if (m && !opened && text.includes("Waiting for you")) { opened = true; browser(m[1]); } });
+    const r = await syok(["mcp", "login", "stock", "--no-browser", "--trust"], proj, home, (text) => { const m = /^\s+(http:\/\/127\.0\.0\.1:\d+\/authorize\?\S+)$/m.exec(text); if (m && !opened && text.includes("Waiting for you")) { opened = true; browser(m[1]); } });
     expect(r.out).toContain("Signed in to stock"); expect(r.code).toBe(0);
     const tok = readStore(home)[s.mcp].tokens!.access_token; expect(r.out + r.err).not.toContain(tok);
     expect(new URL(s.log.authorize[0].get("redirect_uri")!).port).toBe(String(CALLBACK_PORTS[0])); // the real fixed address is used

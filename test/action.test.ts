@@ -138,7 +138,7 @@ test("the workflow file: written once, asks for the right permissions, and passe
   expect(WORKFLOW).toContain("contents: write"); expect(WORKFLOW).toContain("pull-requests: write"); expect(WORKFLOW).toContain("issues: write");
   expect(WORKFLOW).toContain("curl -fsSL https://syok-ai.com/syok-code/install.sh | sh"); expect(WORKFLOW).toContain("run: syok action");
   // No user-written text is ever pasted into a shell line (that would let a comment run commands): expressions appear only in if:, env: and concurrency:.
-  for (const line of WORKFLOW.split("\n")) if (line.includes("${{")) expect(/^\s*(if:|group:|SYOK_BASE_URL:|SYOK_API_KEY:|GH_TOKEN:|SLACK_BOT_TOKEN:|SLACK_CHANNELS:)/.test(line), line).toBe(true);
+  for (const line of WORKFLOW.split("\n")) if (line.includes("${{")) expect(/^\s*(if:|group:|SYOK_BASE_URL:|SYOK_API_KEY:|GH_TOKEN:|SLACK_BOT_TOKEN:|SLACK_CHANNELS:|DISCORD_BOT_TOKEN:|DISCORD_CHANNELS:|TELEGRAM_BOT_TOKEN:|TELEGRAM_CHATS:|TEAMS_WEBHOOK_URL:|TEAMS_CONVERSATION_ID:)/.test(line), line).toBe(true);
   expect(WORKFLOW).toContain("SLACK_CHANNELS: ${{ vars.SLACK_CHANNELS }}"); // the channel list the job reads comes from a repository variable
   expect(WORKFLOW).not.toMatch(/pull_request_target/);
 });

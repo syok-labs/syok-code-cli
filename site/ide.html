@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Syok Code: Editor and review</title>
+<meta name="description" content="A small code editor and pull request review page in your browser. Look at what Syok Code changed and fix things by hand, then commit to a new branch." />
+<link rel="canonical" href="https://syok-ai.com/syok-code/ide" />
+<meta name="robots" content="noindex,follow" />
+<meta name="theme-color" content="#0b0b10" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c3aed'/%3E%3Cpath d='M12 9l-5 7 5 7M20 9l5 7-5 7' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/syok-code/site.css" />
+<link rel="stylesheet" href="/syok-code/ide.css" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+<div class="wrap nav-in">
+<a class="brand" href="/syok-code/" aria-label="Syok Code, back to home"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
+<nav aria-label="Main">
+<ul class="links">
+<li><a href="/syok-code/">Home</a></li>
+<li><a href="/syok-code/app">App</a></li>
+<li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li>
+</ul>
+</nav>
+<div class="nav-r">
+<button class="icon-btn" id="theme" type="button" aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="currentColor"/></svg></button>
+</div>
+</div>
+</header>
+
+<main id="main">
+<section id="start" class="start" hidden>
+<h1>Editor and review</h1>
+<p>Type a repository to open it here. Example: <code>owner/name</code></p>
+<form id="start-form" class="row">
+<label class="sr" for="start-repo">Repository</label>
+<input id="start-repo" type="text" placeholder="owner/name" autocomplete="off" spellcheck="false" />
+<button class="btn primary" type="submit">Open</button>
+</form>
+<p id="start-err" class="err" role="alert"></p>
+</section>
+
+<div id="ide" class="ide" hidden>
+<div class="topbar">
+<div class="crumb"><strong id="repo-name"></strong> <span class="mu" id="ref-name"></span></div>
+<div id="chips" class="chips"></div>
+<div class="topbtns"><a id="gh-open" class="btn ghost sm" href="https://github.com" target="_blank" rel="noopener">Open on GitHub</a></div>
+</div>
+<p id="tokline" class="tokline" hidden></p>
+<p id="status" class="status" role="status" aria-live="polite"></p>
+<div class="cols">
+<aside class="side" aria-label="Files">
+<div class="side-tools">
+<label class="sr" for="filter">Filter files</label>
+<input id="filter" type="search" placeholder="Filter files" autocomplete="off" spellcheck="false" />
+<label class="chk"><input id="show-noise" type="checkbox" /> Show node_modules and .git</label>
+</div>
+<p id="tree-note" class="note" hidden></p>
+<div id="tree" class="tree" role="tree" aria-label="File tree" tabindex="0"></div>
+</aside>
+<section class="work">
+<div class="tabs" role="tablist" aria-label="View">
+<button id="tab-edit" class="tab" role="tab" aria-selected="true" aria-controls="pane-edit" type="button">Editor</button>
+<button id="tab-diff" class="tab" role="tab" aria-selected="false" aria-controls="pane-diff" type="button" hidden>Changes</button>
+</div>
+<div id="pane-edit" role="tabpanel" aria-labelledby="tab-edit">
+<div class="bar">
+<span id="file-name" class="mono fname">No file open</span>
+<span id="dirty" class="dirty" hidden>Unsaved</span>
+<span class="sp"></span>
+<label class="chk"><input id="wrap" type="checkbox" /> Word wrap</label>
+<button id="btn-find" class="btn ghost sm" type="button">Find</button>
+<button id="btn-commit" class="btn primary sm" type="button" disabled>Commit</button>
+</div>
+<div id="findbar" class="findbar" hidden>
+<label class="sr" for="find-in">Find in file</label>
+<input id="find-in" type="text" placeholder="Find (Enter = next, Shift+Enter = previous)" autocomplete="off" spellcheck="false" />
+<span id="find-count" class="mu" aria-live="polite"></span>
+<button id="find-close" class="btn ghost sm" type="button">Close</button>
+</div>
+<div id="msgbox" class="msgbox" hidden></div>
+<div id="ed" class="ed" hidden>
+<pre id="gutter" class="gutter" aria-hidden="true">1</pre>
+<textarea id="ta" class="ta" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="File text"></textarea>
+</div>
+<form id="commit-form" class="cform" hidden>
+<h2>Commit this file</h2>
+<label for="cm-msg">Message</label>
+<input id="cm-msg" type="text" maxlength="200" />
+<label for="cm-branch">New branch name</label>
+<input id="cm-branch" type="text" maxlength="100" spellcheck="false" />
+<label class="chk"><input id="cm-direct" type="checkbox" /> <span id="cm-direct-t">Commit straight to this branch instead</span></label>
+<div class="row">
+<button class="btn primary" id="cm-go" type="submit">Commit</button>
+<button class="btn ghost" id="cm-cancel" type="button">Cancel</button>
+</div>
+<p id="cm-out" class="cm-out" role="status" aria-live="polite"></p>
+</form>
+</div>
+<div id="pane-diff" role="tabpanel" aria-labelledby="tab-diff" hidden>
+<div id="diff"></div>
+</div>
+</section>
+</div>
+</div>
+</main>
+<script src="/syok-code/ide.js"></script>
+</body>
+</html>

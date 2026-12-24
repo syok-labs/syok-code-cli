@@ -19,7 +19,7 @@ export async function verifyTeamsSignature(a: { securityToken: string | undefine
   } catch { return false; }
 }
 
-export type TeamsParsed = { kind: "command"; userIds: string[]; text: string } | { kind: "ignore" };
+export type TeamsParsed = { kind: "command"; userIds: string[]; text: string; activityId: string; conversationId: string } | { kind: "ignore" };
 /** The person's ids: aadObjectId (a GUID) and the Teams id; either one on the allow-list is enough. The <at>Syok</at> mention and HTML are removed. */
 export function parseTeamsMessage(j: any): TeamsParsed {
   const ignore: TeamsParsed = { kind: "ignore" };
@@ -27,6 +27,7 @@ export function parseTeamsMessage(j: any): TeamsParsed {
   const ids = [j.from?.aadObjectId, j.from?.id].map((x: unknown) => String(x ?? "")).filter((x: string) => /^[A-Za-z0-9:._@-]{1,200}$/.test(x));
   if (ids.length === 0) return ignore;
   const text = j.text.replace(/<at>[^<]*<\/at>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-  return { kind: "command", userIds: ids, text };
+  const okId = (x: unknown) => typeof x === "string" && /^[A-Za-z0-9:._@;=-]{1,200}$/.test(x) ? x : "";
+  return { kind: "command", userIds: ids, text, activityId: okId(j.id), conversationId: okId(j.conversation?.id) };
 }
 export const teamsReply = (text: string) => ({ type: "message", text: text.slice(0, 1500) });

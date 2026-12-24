@@ -119,5 +119,5 @@ test("workflow template: label + slash triggers, no new secrets exposure", () =>
   expect(WORKFLOW).toContain("'/syok'");
   expect(WORKFLOW).toContain("contains(github.event.comment.body || github.event.issue.body || '', '@syok')");
   expect(WORKFLOW).not.toMatch(/pull_request_target/);
-  for (const line of WORKFLOW.split("\n")) if (line.includes("${{")) expect(/^\s*(if:|group:|SYOK_BASE_URL:|SYOK_API_KEY:|GH_TOKEN:|SLACK_BOT_TOKEN:|SLACK_CHANNELS:)/.test(line), line).toBe(true);
+  for (const line of WORKFLOW.split("\n")) if (line.includes("${{")) expect(/^\s*(if:|group:|SYOK_BASE_URL:|SYOK_API_KEY:|GH_TOKEN:|SLACK_BOT_TOKEN:|SLACK_CHANNELS:|DISCORD_BOT_TOKEN:|DISCORD_CHANNELS:|TELEGRAM_BOT_TOKEN:|TELEGRAM_CHATS:|TEAMS_WEBHOOK_URL:|TEAMS_CONVERSATION_ID:)/.test(line), line).toBe(true);
 });
