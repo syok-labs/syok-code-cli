@@ -63,7 +63,9 @@ describe("scripts", () => {
     const f = join(tmp, "s.ps1"); writeFileSync(f, all.pwsh);
     const r = Bun.spawnSync(["pwsh", "-NoProfile", "-Command", `$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('${f}',[ref]$null,[ref]$e); if($e.Count){$e|Out-String|Write-Error; exit 1}`]);
     expect(r.exitCode).toBe(0);
-  });
+    // PowerShell itself needs 0.3 to 4.5 seconds to start on GitHub's machines (measured in 6 runs, 24 Dec 2026) and twice took
+    // more than the usual 5: this test waits for a cold start. What it checks is unchanged: the script parses, exit code 0.
+  }, 30_000);
 });
 
 describe("real bash completion", () => {
