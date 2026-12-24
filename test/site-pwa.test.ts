@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
 const SITE = join(ROOT, "site");
-const SNIP = process.env.PWA_SNIPPETS || "/tmp/h27-pwa.snippets";
 const rd = (f: string) => readFileSync(join(SITE, f), "utf8");
 const manifest = () => JSON.parse(rd("manifest.webmanifest"));
 
@@ -80,20 +79,16 @@ test("sw.js has the lifecycle pieces: precache, old caches deleted, claim, navig
   expect(s).toContain("caches.match");
 });
 
-test("the three snippets exist, are clean and are small", () => {
-  for (const [f, cap] of [["head.html", 2048], ["register.js", 6144], ["mobile.css", 6144], ["README.txt", 4096]] as const) {
-    const p = join(SNIP, f);
-    expect(existsSync(p)).toBe(true);
-    const t = readFileSync(p, "utf8");
-    expect(statSync(p).size).toBeLessThanOrEqual(cap);
-    expect(/malaysia|\bKL\b|founder/i.test(t)).toBe(false);
-  }
-  expect(readFileSync(join(SNIP, "head.html"), "utf8")).toContain('rel="manifest"');
-  const reg = readFileSync(join(SNIP, "register.js"), "utf8");
-  expect(reg).toContain("install-app");
-  expect(reg).toContain("beforeinstallprompt");
-  expect(reg).toContain("Tap Share, then Add to Home Screen");
-  expect(readFileSync(join(SNIP, "mobile.css"), "utf8")).toContain("safe-area-inset");
+test("the app page links the manifest and registers the service worker, with the phone layout and install button", () => {
+  const h = rd("app.html"), j = rd("app.js"), c = rd("app.css");
+  expect(h).toContain('rel="manifest"');
+  expect(h).toContain("apple-mobile-web-app-capable");
+  expect((h.match(/name="theme-color"/g) || []).length).toBe(1);
+  expect(j).toContain("install-app");
+  expect(j).toContain("beforeinstallprompt");
+  expect(j).toContain("Tap Share, then Add to Home Screen");
+  expect(j).toContain("serviceWorker");
+  expect(c).toContain("safe-area-inset");
 });
 
 test("PWA site files carry no country or founder words", () => {
