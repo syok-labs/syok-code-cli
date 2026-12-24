@@ -1,5 +1,5 @@
 import { recordCall } from "./usage.ts";
-import { modelProblem, policyStop, recordTeamSpend } from "./policy.ts";
+import { modelProblem, providerProblem, policyStop, recordTeamSpend } from "./policy.ts";
 import { effortBody, effortFromEnv } from "./effort.ts";
 import { toMessagesRequest, fromMessagesResponse, readMessagesSSE } from "./anthropic.ts";
 import { foldMessages, isTooManyMessages } from "./fold.ts";
@@ -304,7 +304,7 @@ export const PLAN_NOTE = "PLAN MODE: change nothing yet. Explore with the read-o
 /** One plain question to the AI, no tools (used to summarize a long chat). */
 export async function askModel(base: string, key: string, model: string, prompt: string, f: typeof fetch = fetch, signal?: AbortSignal): Promise<string> {
   const why = modelProblem(model); if (why) throw new Error("Stopped by your organization's policy: " + why); // managed settings: no AI call for a model the policy does not allow
-  const res = await chat(base, key, { model, messages: [{ role: "user", content: prompt }], temperature: 0.2 }, f, signal);
+  const res = await chat(base, key, { model, messages: [{ role: "user", content: prompt }], temperature: 0.2 }, f, signal); // a provider the policy does not allow throws "Stopped by your organization's policy: ..." from inside chat()
   return String(res.choices?.[0]?.message?.content || "");
 }
 const EXPLORER = `You are a read-only research helper for Syok Code. Answer the question you were given using find_symbol, outline, search, find_files, list_files and read_file. Change nothing. When done call finish with a compact answer: exact file paths with line numbers and the facts needed, no padding.`;
@@ -374,6 +374,15 @@ export function describeSwitch(from: string, r: Route): string {
   return `(switched provider: ${from} -> ${r.provider}${why})`;
 }
 /** Which provider answered. A Syok router says so in its X-Syok-* reply headers; without them (your own key used directly), the provider comes from the address ("anthropic" for api.anthropic.com, otherwise "direct") and the model from the answer itself. */
+/** Thrown when the answering provider is not allowed by the managed policy. Never retried; ends the call at once. */
+export class PolicyStopError extends Error {}
+/** Policy check on the reply HEADERS (before any of the body is read): who answered must be allowed by `allowedProviders`. No list in the policy: nothing is read or checked. */
+function checkProvider(base: string, r: { headers: Headers; body?: any }) {
+  const h = r.headers; const said = h.get("x-syok-provider") || "";
+  const provider = said || (h.get("x-syok-model") ? "" : isAnthropicHost(base) ? "anthropic" : "direct");
+  const why = providerProblem(provider);
+  if (why) { try { r.body?.cancel?.(); } catch {} throw new PolicyStopError("Stopped by your organization's policy: " + why); }
+}
 export function routeOf(base: string, h: Headers, bodyModel?: unknown): Route {
   const route = { provider: h.get("x-syok-provider") || "", model: h.get("x-syok-model") || "", attempts: h.get("x-syok-attempts") || "", details: h.get("x-syok-attempt-details") || "" };
   if (route.provider || route.model) return route;
@@ -399,6 +408,7 @@ async function anthropicChat(base: string, key: string, body: any, f: typeof fet
       if (onToken) payload.stream = true;
       const r = await f(url, { method: "POST", headers: { "content-type": "application/json", "x-api-key": key.trim(), "anthropic-version": "2023-06-01" }, body: JSON.stringify(payload), signal });
       if (r.ok) {
+        checkProvider(base, r);
         if (onToken && r.body && (r.headers.get("content-type") || "").includes("text/event-stream")) { const sse = await readMessagesSSE(r.body, (s) => { emitted = true; onToken(s); }); sse.__route = routeOf(base, r.headers, sse.__model); return sse; }
         const data = fromMessagesResponse(await r.json() as any);
         data.__route = routeOf(base, r.headers, data.model);
@@ -414,7 +424,7 @@ async function anthropicChat(base: string, key: string, body: any, f: typeof fet
         const ra = Number(r.headers.get("retry-after")); if (ra > 0) wait = Math.min(30000, Math.max(wait, ra * 1000));
       } else break;
     } catch (e: any) {
-      if (signal?.aborted) throw e;
+      if (signal?.aborted || e instanceof PolicyStopError) throw e;
       if (emitted) throw new Error("The connection dropped while the answer was streaming: " + (e.message || e));
       last = e.message || String(e);
       if (++normal >= 6) break;
@@ -436,6 +446,7 @@ async function chat(base: string, key: string, body: any, f: typeof fetch, signa
       const payload = onToken ? { ...shaped, stream: true, stream_options: { include_usage: true } } : shaped;
       const r = await f(chatUrl(base), { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + key.trim() }, body: JSON.stringify(payload), signal });
       if (r.ok) {
+        checkProvider(base, r);
         if (onToken && r.body && (r.headers.get("content-type") || "").includes("text/event-stream")) { const sse = await readSSE(r.body, (s) => { emitted = true; onToken(s); }); sse.__route = routeOf(base, r.headers, sse.__model); return sse; }
         const data = await r.json() as any;
         if (data && typeof data === "object") data.__route = routeOf(base, r.headers, data.model);
@@ -457,7 +468,7 @@ async function chat(base: string, key: string, body: any, f: typeof fetch, signa
         const ra = Number(r.headers.get("retry-after")); if (ra > 0) wait = Math.min(30000, Math.max(wait, ra * 1000));
       } else break;
     } catch (e: any) {
-      if (signal?.aborted) throw e;
+      if (signal?.aborted || e instanceof PolicyStopError) throw e;
       if (emitted) throw new Error("The connection dropped while the answer was streaming: " + (e.message || e));
       last = e.message || String(e);
       if (++normal >= 6) break;
@@ -663,15 +674,17 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     const maxMsgs = profile.maxMessages || 180;
     { const fr = foldMessages(messages, { maxMessages: maxMsgs, keepRecent: profile.keepRecent, todos: ctx.todos }); if (fr.folded) { st.compactions++; messages.splice(0, messages.length, ...fr.messages); log(`(${fr.folded} older messages folded into one note to stay under ${maxMsgs} messages)`); } }
     let res: any;
-    try { res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log); }
-    catch (e: any) {
-      if (!isTooManyMessages(e) || o.signal?.aborted) throw e;
-      // The server still refused the number of messages: fold harder once and retry this step once.
-      const fr = foldMessages(messages, { maxMessages: Math.max(4, Math.floor(Math.min(maxMsgs, messages.length) / 2)), keepRecent: Math.max(1, Math.floor(profile.keepRecent / 2)), todos: ctx.todos });
-      if (fr.folded) messages.splice(0, messages.length, ...fr.messages);
-      log(`(the AI service refused the number of messages; folded ${fr.folded} more and retrying once)`);
-      res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log);
-    }
+    try {
+      try { res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log); }
+      catch (e: any) {
+        if (!isTooManyMessages(e) || o.signal?.aborted) throw e;
+        // The server still refused the number of messages: fold harder once and retry this step once.
+        const fr = foldMessages(messages, { maxMessages: Math.max(4, Math.floor(Math.min(maxMsgs, messages.length) / 2)), keepRecent: Math.max(1, Math.floor(profile.keepRecent / 2)), todos: ctx.todos });
+        if (fr.folded) messages.splice(0, messages.length, ...fr.messages);
+        log(`(the AI service refused the number of messages; folded ${fr.folded} more and retrying once)`);
+        res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log);
+      }
+    } catch (e: any) { if (e instanceof PolicyStopError) { stopped = BUDGET_END; summary = e.message; break; } throw e; } // the answering provider is not allowed: stop here, show nothing, run no tool
     tokens += res.usage?.total_tokens || 0;
     if (res.__route) routes.push(res.__route);
     addUsage(usage, res.usage, res.__route);
