@@ -2,7 +2,7 @@
 
 Syok Code for your own computer: an AI coding agent that reads your project, edits files, runs your tests and fixes what it broke. It talks to **your own Syok AI key**, so automatic key switching (when one provider hits a limit) keeps working in the middle of a long task.
 
-Status: early (v0.27). Built for computers that are fast and stable.
+Status: early (v0.28). Built for computers that are fast and stable.
 
 ## Quick start
 1. Install (one line; you do not need to install anything else first):
@@ -123,6 +123,7 @@ The workflow "cli-anything live test" does exactly this with a real AI and check
   - Each worker uses your Syok key at the same time, so provider limits are reached sooner.
   - The copies live inside the project's `.git` folder while the workers run and are removed afterwards. Files that git ignores are not copied; `node_modules`, `.venv` and `venv` are linked so tests can run.
 - **`syok doctor`**: checks your address, your key (never shown), a real AI answer, and the programs Syok Code uses. Each problem comes with what to do.
+- **`syok completion <bash|zsh|fish|powershell>`**: prints a tab-completion script for your shell (commands, flags, model, skill, chat and plugin names). For example `source <(syok completion bash)`; run `syok completion` alone to see how for each shell.
 - **Your own helpers**: a file `.syok/agents/reviewer.md` with a few lines of instructions makes a helper the AI can hand work to. `tools: read, search` makes it read-only. Files written for Claude Code (`.claude/agents/`) and GitHub Copilot (`.github/agents/*.agent.md`) are used as they are. `syok agents` lists them.
 - **Hosted tool servers**: in `.syok/settings.json`, `"mcpServers": { "name": { "url": "https://...", "headers": { "Authorization": "Bearer ${MY_KEY}" } } }`. `${MY_KEY}` is read from your environment, so the key is not written in the file. Syok's own keys are never handed to a tool server.
 - **Confinement** (on by default on Linux and Mac): the operating system holds every command the AI runs inside the project folder. Commands can read the computer but write only in the project and the temporary folder, cannot read folders that hold keys (`.ssh`, `.aws` and others), and cannot find your keys by looking at other running programs.
