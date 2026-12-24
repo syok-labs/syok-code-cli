@@ -1,10 +1,10 @@
-// Idle compaction: when the interactive chat sits idle, summarize a long chat shortly before the provider's prompt cache of its
-// last request expires, so the next turn starts small instead of re-reading everything cold.
+// Idle compaction (off unless switched on): when the interactive chat sits idle, summarize a long chat shortly before the
+// provider's prompt cache of its last request expires, so the next turn starts small instead of re-reading everything cold.
 // The timing rule follows T3 Code (MIT) as ported in Caveman Code (Apache-2.0); the code is Syok's own.
 import type { Msg } from "./agent.ts";
 import type { Profile } from "./profiles.ts";
 
-/** Start this long before the cache expires, so the summary is finished while it is still warm. */
+/** Start this long before the cache expires, so the small chat is ready by the time it has. */
 export const IDLE_LEAD_SEC = 120;
 /** About 100,000 tokens (4 characters each). Below this a cold re-read is cheap, and a summary mostly loses context. */
 export const IDLE_MIN_CHARS = 400_000;
@@ -19,10 +19,12 @@ export function idleCompactAt(s: { /** when the chat's last model request was se
   return s.now < expires ? expires - lead * 1000 : null; // past it (the computer slept): the cache is cold, leave the chat alone
 }
 
-/** On unless "idle_compact": false (your config or the project's settings) or SYOK_IDLE_COMPACT=0. Never inside GitHub Actions. */
+/** Off unless switched on: "idle_compact": true (your config or the project's settings; a false in either wins) or
+ * SYOK_IDLE_COMPACT=1. SYOK_IDLE_COMPACT=0 forces it off. Never inside GitHub Actions. */
 export function idleCompactOn(settings: { idle_compact?: boolean }, cfg: { idle_compact?: boolean; defaults?: { idle_compact?: boolean } }, env: Record<string, string | undefined> = process.env): boolean {
-  if (/^(0|false|off|no)$/i.test(env.SYOK_IDLE_COMPACT || "") || env.GITHUB_ACTIONS === "true") return false;
-  return settings.idle_compact !== false && cfg.idle_compact !== false && cfg.defaults?.idle_compact !== false;
+  const e = env.SYOK_IDLE_COMPACT || "", set = [settings.idle_compact, cfg.idle_compact, cfg.defaults?.idle_compact];
+  if (env.GITHUB_ACTIONS === "true" || /^(0|false|off|no)$/i.test(e)) return false;
+  return /^(1|true|on|yes)$/i.test(e) || (set.includes(true) && !set.includes(false));
 }
 
 export interface IdleDeps {

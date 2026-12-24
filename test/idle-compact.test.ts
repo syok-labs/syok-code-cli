@@ -1,6 +1,6 @@
 // Idle compaction: a long chat is summarized shortly before the provider's prompt cache expires.
 import { test, expect, describe } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { idleCompactAt, idleCompactOn, idleMinChars, idleCompactor, IDLE_MIN_CHARS } from "../src/idle-compact.ts";
 import { pickProfile, DEFAULT, type Profile } from "../src/profiles.ts";
@@ -44,13 +44,22 @@ describe("when idle compaction starts", () => {
     expect(pickProfile("gpt-6", "x", { x: { maxSteps: 3 } }).cacheTtlSec).toBe(1800);
     expect(pickProfile("gpt-6", "x", { x: { cacheTtlSec: 121 } }).cacheTtlSec).toBe(121);
   });
-  test("switched off by the setting or the environment variable", () => {
-    expect(idleCompactOn({}, {}, {})).toBe(true);
-    expect(idleCompactOn({ idle_compact: false }, {}, {})).toBe(false);
-    expect(idleCompactOn({}, { idle_compact: false }, {})).toBe(false);
-    expect(idleCompactOn({}, { defaults: { idle_compact: false } }, {})).toBe(false);
-    for (const v of ["0", "false", "off", "no"]) expect(idleCompactOn({}, {}, { SYOK_IDLE_COMPACT: v })).toBe(false);
-    expect(idleCompactOn({}, {}, { GITHUB_ACTIONS: "true" })).toBe(false);
+  test("off unless switched on", () => {
+    expect(idleCompactOn({}, {}, {})).toBe(false);
+    expect(idleCompactOn({}, {}, { SYOK_IDLE_COMPACT: "" })).toBe(false);
+  });
+  test("switched on by either settings file or the environment variable", () => {
+    expect(idleCompactOn({ idle_compact: true }, {}, {})).toBe(true);
+    expect(idleCompactOn({}, { idle_compact: true }, {})).toBe(true);
+    expect(idleCompactOn({}, { defaults: { idle_compact: true } }, {})).toBe(true);
+    for (const v of ["1", "true", "on", "yes"]) expect(idleCompactOn({}, {}, { SYOK_IDLE_COMPACT: v })).toBe(true);
+  });
+  test("a false setting beats a true one, the environment variable 0 beats both, and never in GitHub Actions", () => {
+    expect(idleCompactOn({ idle_compact: false }, { idle_compact: true }, {})).toBe(false);
+    expect(idleCompactOn({ idle_compact: true }, { idle_compact: false }, {})).toBe(false);
+    expect(idleCompactOn({ idle_compact: true }, { defaults: { idle_compact: false } }, {})).toBe(false);
+    for (const v of ["0", "false", "off", "no"]) expect(idleCompactOn({ idle_compact: true }, { idle_compact: true }, { SYOK_IDLE_COMPACT: v })).toBe(false);
+    expect(idleCompactOn({ idle_compact: true }, {}, { SYOK_IDLE_COMPACT: "1", GITHUB_ACTIONS: "true" })).toBe(false);
   });
 });
 
@@ -131,11 +140,12 @@ describe("the agent loop", () => {
 
 // The real program in a real terminal, against a local pretend AI service.
 const MAIN = join(import.meta.dir, "..", "src", "main.ts");
-type Opts = { config?: object; env?: Record<string, string>; summary?: () => Response | Promise<Response>; args?: string[] };
+type Opts = { /** your own config; the feature is switched on unless a test says otherwise */ config?: object; /** the project's .syok/settings.json */ project?: object; env?: Record<string, string>; summary?: () => Response | Promise<Response>; args?: string[] };
 const answer = (content: string) => Response.json({ choices: [{ message: { role: "assistant", content } }], usage: { total_tokens: 10 } });
 function world(o: Opts) {
   const root = tmpProject({ "profiles.json": JSON.stringify({ idle: { compactAtChars: 400_000, cacheTtlSec: 121 } }) });
-  const home = tmpProject({ ".syok/config.json": JSON.stringify(o.config || {}) });
+  const home = tmpProject({ ".syok/config.json": JSON.stringify(o.config || { idle_compact: true }) });
+  if (o.project) { mkdirSync(join(root, ".syok"), { recursive: true }); writeFileSync(join(root, ".syok", "settings.json"), JSON.stringify(o.project)); }
   saveSession(root, { id: "s1", model: "syok-coder", mode: "ask", messages: longChat() });
   const summaries: any[] = [];
   const server = Bun.serve({ port: 0, fetch: async (req) => {
@@ -158,7 +168,7 @@ async function chat(o: Opts, during: (h: { w: ReturnType<typeof world>; type: (s
     await during({ w, type: (s) => p.terminal.write(s), screen: () => out });
   } finally { p.kill(9); w.server.stop(true); }
 }
-const NOTE = "(idle: the earlier conversation was summarized while the provider's cache was still warm)";
+const NOTE = "(idle: the earlier conversation was summarized)";
 
 describe.skipIf(process.platform === "win32")("in the interactive chat", () => {
   test("summarizes once, and the saved chat has the same shape as after a normal summary", async () => {
@@ -185,9 +195,14 @@ describe.skipIf(process.platform === "win32")("in the interactive chat", () => {
       expect(screen()).not.toContain("idle:"); expect(screen()).not.toContain("rror"); expect(summaryIndex(w.saved())).toBe(-1);
     });
   }, 30_000);
-  for (const [name, o] of [["the setting", { config: { idle_compact: false } }], ["the environment variable", { env: { SYOK_IDLE_COMPACT: "0" } }]] as Array<[string, Opts]>)
-    test("switched off by " + name, async () => {
-      await chat(o, async ({ w }) => { await Bun.sleep(2500); expect(w.summaries.length).toBe(0); });
+  for (const [name, o] of [["the project's settings", { config: {}, project: { idle_compact: true } }], ["the environment variable", { config: {}, env: { SYOK_IDLE_COMPACT: "1" } }]] as Array<[string, Opts]>)
+    test("switched on by " + name, async () => {
+      await chat(o, async ({ w }) => { await until(() => w.summaries.length === 1); });
+    }, 30_000);
+  // Each case below has the feature switched on somewhere, so it fails if the "off" is ignored.
+  for (const [name, o] of [["with default settings", { config: {} }], ["when your config says false and the project says true", { config: { idle_compact: false }, project: { idle_compact: true } }], ["when the project says false and your config says true", { project: { idle_compact: false } }], ["when the environment variable is 0 and the setting is true", { env: { SYOK_IDLE_COMPACT: "0" } }]] as Array<[string, Opts]>)
+    test("does not arm " + name, async () => {
+      await chat(o, async ({ w, screen }) => { await Bun.sleep(2500); expect(w.summaries.length).toBe(0); expect(screen()).not.toContain("idle:"); });
     }, 30_000);
   test("a one-off -p run never arms it", async () => {
     const w = world({ args: ["-p", "say hello"] });

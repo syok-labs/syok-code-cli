@@ -1002,7 +1002,7 @@ const idle = !JSON_OUT && !STREAM && idleCompactOn(settings, cfg) ? idleCompacto
   pending: () => !!rl.line || [...ctx.bg.jobs.values()].some((j) => j.code === null) || !!ctx.pty?.running() || listJobs(root).some((j) => j.state === "running"),
   summarize: async (m, signal) => policyStop({ model, calls: 0, cost: () => 0, settingsPrices: settings.prices }) ? { messages: m, removed: 0 }
     : summarizeHistory(m, (p) => askModel(base, key, model, p, fetch, signal), { todos: ctx.todos, task: ctx.chatRequest?.task }),
-  apply: (m) => { history = m; ctx.idleCompactions = (ctx.idleCompactions || 0) + 1; persist(); console.log("\n(idle: the earlier conversation was summarized while the provider's cache was still warm)"); rl.prompt(true); },
+  apply: (m) => { history = m; ctx.idleCompactions = (ctx.idleCompactions || 0) + 1; persist(); console.log("\n(idle: the earlier conversation was summarized)"); rl.prompt(true); },
   debug: (s) => { if (process.env.SYOK_DEBUG === "1") console.error(s); },
 }) : undefined;
 if (idle) process.stdin.on("keypress", () => idle.cancel()); // the person is back
