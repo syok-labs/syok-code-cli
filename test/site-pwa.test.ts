@@ -72,7 +72,7 @@ test("sw.js never fetches or caches another address", () => {
 
 test("sw.js has the lifecycle pieces: precache, old caches deleted, claim, navigation fallback", () => {
   const s = rd("sw.js");
-  for (const f of ["app", "app.css", "app.js", "site.css", "icon.svg", "manifest.webmanifest", "ide.html", "ide.css", "ide.js"]) expect(s).toContain(`"${f}"`);
+  for (const f of ["app", "app.css", "app.js", "base.css", "base.js", "icon.svg", "manifest.webmanifest", "ide.html", "ide.css", "ide.js"]) expect(s).toContain(`"${f}"`);
   expect(s).toContain("caches.delete");
   expect(s).toContain("clients.claim");
   expect(s).toContain('req.mode === "navigate"');

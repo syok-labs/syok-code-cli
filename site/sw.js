@@ -1,6 +1,6 @@
 /* Syok Code service worker. Caches the app shell so the last page shows offline. */
-var CACHE = "syok-code-v1";
-var SHELL = ["app", "app.css", "app.js", "site.css", "icon.svg", "manifest.webmanifest"];
+var CACHE = "syok-code-v2";
+var SHELL = ["app", "app.css", "app.js", "base.css", "base.js", "icon.svg", "manifest.webmanifest"];
 var LATER = ["ide.html", "ide.css", "ide.js"];
 
 self.addEventListener("install", function (e) {
@@ -38,14 +38,14 @@ self.addEventListener("fetch", function (e) {
     return;
   }
 
-  e.respondWith(caches.match(req).then(function (hit) {
-    var net = fetch(req).then(function (res) {
-      if (res && res.ok) {
-        var copy = res.clone();
-        caches.open(CACHE).then(function (c) { c.put(req, copy); });
-      }
-      return res;
-    }).catch(function () { return hit; });
-    return hit || net;
+  // Newest file first, saved copy only when offline: a page never meets an older style or script file.
+  e.respondWith(fetch(req).then(function (res) {
+    if (res && res.ok) {
+      var copy = res.clone();
+      caches.open(CACHE).then(function (c) { c.put(req, copy); });
+    }
+    return res;
+  }).catch(function () {
+    return caches.match(req).then(function (hit) { return hit || Response.error(); });
   }));
 });

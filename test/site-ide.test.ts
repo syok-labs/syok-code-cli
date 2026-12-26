@@ -95,7 +95,7 @@ test("ide.html: only site files, no inline handlers, no inline script", () => {
   const h = rd("ide.html");
   for (const m of h.matchAll(/<(?:link|script|img)\b[^>]*?\s(?:href|src)="([^"]*)"/g)) {
     if (m[0].includes('rel="canonical"') || m[0].includes('rel="icon"')) continue;
-    expect(m[1]).toMatch(/^\/syok-code\/(site\.css|ide\.css|ide\.js)$/);
+    expect(m[1]).toMatch(/^\/syok-code\/(base\.css|ide\.css|ide\.js)$/);
   }
   expect(h).not.toMatch(/\son[a-z]+\s*=/i);
   expect(h).not.toMatch(/<script(?![^>]*\ssrc=)/);

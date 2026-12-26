@@ -90,3 +90,19 @@ test("mirrored rows give the picture the wide column", () => {
 test("underlined list items are real links", () => {
   for (const m of html.matchAll(/<li><svg[^>]*>.*?<\/svg>(.*?)<\/li>/g)) expect(m[1]).toMatch(/^<a href="/);
 });
+
+test("the app and the editor use their own base files, never the landing page's", () => {
+  for (const f of ["app.html", "ide.html"]) {
+    expect(rd(f)).toContain('href="/syok-code/base.css"');
+    expect(rd(f)).not.toMatch(/\/syok-code\/site\.(css|js)/);
+  }
+  expect(rd("app.html")).toContain('src="/syok-code/base.js"');
+  expect(rd("base.js")).toContain('getElementById("theme")'); // the app's light/dark button
+  expect(rd("app.html")).toContain('id="theme"');
+});
+
+test("the phone app's saved files are used only when offline", () => {
+  const s = rd("sw.js"), at = s.lastIndexOf("e.respondWith(");
+  expect(s.slice(at, at + 40)).toContain("e.respondWith(fetch(req)");
+  expect(s).not.toContain("hit || net");
+});
