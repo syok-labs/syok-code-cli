@@ -17,6 +17,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c3aed'/%3E%3Cpath d='M12 9l-5 7 5 7M20 9l5 7-5 7' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="/syok-code/base.css" />
 <link rel="stylesheet" href="/syok-code/app.css" />
+<script src="/syok-code/header-adapter.js"></script>
 <link rel="manifest" href="/syok-code/manifest.webmanifest" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -29,6 +30,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="nav">
 <div class="wrap nav-in">
+<button id="sidebar-toggle" class="icon-btn sidebar-toggle" type="button" aria-label="Show the left pane" title="Show or hide the left pane" aria-expanded="false" aria-controls="app-sidebar"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" fill="currentColor"/></svg></button>
 <a class="brand" href="/syok-code/" aria-label="Syok Code, back to home"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
 <nav aria-label="Main">
 <ul class="links">
@@ -36,20 +38,14 @@
 <li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li>
 </ul>
 </nav>
-<div class="nav-r">
-<button class="icon-btn" id="open-settings" type="button" aria-label="Settings: GitHub token"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M19.4 13a7.7 7.7 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6c-.6.3-1.2.6-1.7 1l-2.5-1-2 3.5L6.6 11a7.7 7.7 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="currentColor"/></svg></button>
-<button class="icon-btn" id="theme" type="button" aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="currentColor"/></svg></button>
-</div>
 </div>
 </header>
 
 <main id="main">
 <div class="app-wrap">
-<button id="sidebar-toggle" class="icon-btn sidebar-toggle" type="button" aria-label="Toggle sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" fill="currentColor"/></svg></button>
-<div class="app-sidebar">
+<div class="app-sidebar" id="app-sidebar">
 <div class="sidebar-header">
-<div class="brand"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</div>
-<button id="new-session" class="icon-btn new-session" type="button" aria-label="New session"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" fill="currentColor"/></svg></button>
+<button id="new-session" class="btn ghost new-session" type="button"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" fill="currentColor"/></svg>New session</button>
 </div>
 <div class="repo-box">
 <label for="repo-select">Repository</label>
@@ -64,11 +60,12 @@
 <div class="sidebar-footer">
 <p class="note" id="rate">API calls left: not checked yet</p>
 <div class="account-row">
-<div class="avatar" aria-hidden="true">GH</div>
-<span class="account-name" id="account-name">No token</span>
+<button id="account-btn" class="account-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Account menu"><span class="avatar" aria-hidden="true">GH</span><span class="account-name" id="account-name">No token</span><svg class="account-down" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+<div id="account-menu" class="account-menu" role="menu" aria-label="Account" hidden><button type="button" role="menuitem" id="open-settings">Settings</button></div>
 </div>
 </div>
 </div>
+<div class="pane-scrim" id="pane-scrim" hidden></div>
 <div class="app-main">
 <div class="main-header">
 <h1 id="session-title">Select a session</h1>
@@ -96,6 +93,7 @@
 <button role="tab" type="button" aria-selected="false" aria-controls="panel-steering" tabindex="-1">Steering</button>
 <button role="tab" type="button" aria-selected="false" aria-controls="panel-hooks" tabindex="-1">Hooks</button>
 <button role="tab" type="button" aria-selected="false" aria-controls="panel-mcp" tabindex="-1">MCP</button>
+<button id="right-panel-close" class="panel-close" type="button" aria-label="Close the right panel" title="Close">&#215;</button>
 </div>
 <div class="panel-content">
 <div class="panel" role="tabpanel" id="panel-spec" tabindex="0"><h3>Specs</h3><p class="note">Folders in <code>.syok/specs</code> of the chosen repository.</p><div id="spec-body"><p>Not loaded yet.</p></div></div>
@@ -108,7 +106,8 @@
 </main>
 <dialog id="settings" aria-labelledby="settings-h">
 <form method="dialog" class="dlg">
-<h2 id="settings-h">Settings: GitHub token</h2>
+<div class="dlg-head"><h2 id="settings-h">Settings</h2><button class="dlg-x" value="close" aria-label="Close settings" title="Close">&#215;</button></div>
+<h3>GitHub token</h3>
 <p>A token lets this page list your repositories and start tasks. Without one the page is read-only.</p>
 <ol class="steps">
 <li>Open <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">github.com/settings/personal-access-tokens</a> and choose Generate new token (fine-grained).</li>
@@ -121,7 +120,10 @@
 <p class="note" id="token-state">No token saved in this browser.</p>
 <p class="note">The token stays in this browser (localStorage). It is only sent to api.github.com. It is never shown again.</p>
 <p class="note">Each repository also needs the Syok workflow once: run <code>syok github-action</code> in it.</p>
-<div class="dlg-btns"><button class="btn primary" type="button" id="token-save">Save token</button><button class="btn ghost" type="button" id="token-forget">Forget token</button><button class="btn ghost" value="close">Close</button></div>
+<div class="dlg-btns"><button class="btn primary" type="button" id="token-save">Save token</button><button class="btn ghost" type="button" id="token-forget">Forget token</button></div>
+<fieldset class="appear"><legend>Appearance</legend><label><input type="radio" name="appearance" value="light" /> Light</label><label><input type="radio" name="appearance" value="dark" /> Dark</label><label><input type="radio" name="appearance" value="device" /> Same as my device</label></fieldset>
+<div id="install-slot"></div>
+<div class="dlg-btns"><button class="btn ghost" value="close">Close</button></div>
 </form>
 </dialog>
 

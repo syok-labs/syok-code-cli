@@ -53,6 +53,7 @@ test("icon.svg is plain SVG with no outside references or scripts", () => {
 test("sw.js stays under its size cap and has a versioned cache name", () => {
   expect(statSync(join(SITE, "sw.js")).size).toBeLessThanOrEqual(6 * 1024);
   expect(rd("sw.js")).toMatch(/var CACHE = "syok-code-v\d+"/);
+  expect(Number(/syok-code-v(\d+)/.exec(rd("sw.js"))![1])).toBeGreaterThanOrEqual(3); // raised when the saved list changed
 });
 
 test("sw.js never fetches or caches another address", () => {
@@ -72,7 +73,7 @@ test("sw.js never fetches or caches another address", () => {
 
 test("sw.js has the lifecycle pieces: precache, old caches deleted, claim, navigation fallback", () => {
   const s = rd("sw.js");
-  for (const f of ["app", "app.css", "app.js", "base.css", "base.js", "icon.svg", "manifest.webmanifest", "ide.html", "ide.css", "ide.js"]) expect(s).toContain(`"${f}"`);
+  for (const f of ["app", "app.css", "app.js", "header-adapter.js", "base.css", "base.js", "icon.svg", "manifest.webmanifest", "ide.html", "ide.css", "ide.js"]) expect(s).toContain(`"${f}"`);
   expect(s).toContain("caches.delete");
   expect(s).toContain("clients.claim");
   expect(s).toContain('req.mode === "navigate"');
