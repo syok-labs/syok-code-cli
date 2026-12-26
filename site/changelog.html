@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Changelog: Syok Code</title>
+<meta name="description" content="What changed in each version of Syok Code, newest first: commands, web app, editors, team rules and the website." />
+<link rel="canonical" href="https://syok-ai.com/syok-code/changelog" />
+<meta property="og:title" content="Changelog: Syok Code" />
+<meta property="og:description" content="What changed in each version of Syok Code, newest first: commands, web app, editors, team rules and the website." />
+<link rel="icon" href="/syok-code/icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/syok-code/font.css?v=68ce3c7a46" />
+<link rel="stylesheet" href="/syok-code/site.css?v=0eb63c6a55" />
+<script src="/syok-code/site.js?v=7738dc0a71"></script>
+</head>
+<body>
+<svg class="sr" width="0" height="0" aria-hidden="true"><defs>
+<symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11m-5-4 5 5 5-5M5 20h14"/></symbol>
+<symbol id="i-q" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+<symbol id="i-v" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-s" viewBox="0 0 24 24"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></symbol>
+<symbol id="i-c" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+<symbol id="i-go" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+</defs></svg>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="brand" href="/syok-code/#top" aria-label="Syok Code, back to top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
+  <nav aria-label="Main">
+    <ul class="menu">
+      <li class="dd"><button type="button" aria-expanded="false">Apps <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="/syok-code/cli">Command line</a></li><li><a href="/syok-code/web">Web app</a></li><li><a href="/syok-code/mobile">Phone app</a></li><li><a href="/syok-code/editors">Editors</a></li></ul></li>
+      <li><a href="/syok-code/enterprise">Enterprise</a></li>
+      <li><a href="/syok-code/pricing" data-plans>Pricing</a></li>
+      <li><a href="/syok-code/docs/">Docs</a></li>
+      <li class="dd"><button type="button" aria-expanded="false">Community <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></li>
+      <li class="dd"><button type="button" aria-expanded="false">Resources <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="/syok-code/docs/getting-started/first-project">Quick start</a></li><li><a href="/syok-code/changelog">Changelog</a></li><li><a href="/syok-code/#faq">FAQ</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="/privacy-policy">Privacy</a></li></ul></li>
+    </ul>
+  </nav>
+  <div class="bar-r">
+    <a class="ib" href="/syok-code/docs/" aria-label="Search the docs"><svg class="i" aria-hidden="true"><use href="#i-q"/></svg></a>
+    <a class="kb out signin" href="/syok-code/app">Sign in</a>
+    <a class="kb dark" href="/syok-code/downloads">Downloads</a>
+    <button class="ib menu-btn" id="menu-btn" type="button" aria-label="Open the menu" aria-expanded="false"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </div>
+</header>
+
+<main id="main">
+<section class="ph" style="padding-bottom:40px"><div class="k">
+  <h1>Changelog</h1>
+  <p class="lede">What changed in Syok Code, newest first. Run <code>syok update</code> to get the latest version.</p>
+  <div class="btns"><a class="more" href="https://github.com/syok-labs/syok-code-cli">Source on GitHub &gt;</a><a class="more" href="/syok-code/docs/">Docs &gt;</a></div>
+</div></section>
+<section><div class="k"><div class="cl-w">
+<article class="cl"><div class="cl-d"><p>26 Dec 2026</p><p>Website</p></div><div class="cl-t"><h2>A new website</h2><ul><li>New home page.</li><li>New pages for pricing, teams, downloads, the command line, editors, the web app, the phone app and this changelog.</li><li>Pricing opens the Syok plans in a pop-up.</li><li>The browser editor: its start screen no longer shows an empty editor, and the find box closes.</li><li>The web app loads the newest files first and uses its saved copy only when you are offline.</li></ul></div></article>
+<article class="cl"><div class="cl-d"><p>26 Dec 2026</p><p>0.28.1</p></div><div class="cl-t"><h2>Clearer directions, and an optional summary for long breaks</h2><ul><li>Messages now say "Home, then API Keys", to match the menu in Syok.</li><li>Optional, off by default: when a chat has been idle, the earlier conversation can be summarized before the next message. Turn it on with <code>"idle_compact": true</code>.</li><li>A ninth plugin in the reviewed list: work-patterns, six short working habits and a <code>/pattern</code> command.</li></ul></div></article>
+<article class="cl"><div class="cl-d"><p>24 Dec 2026</p><p>0.28.0</p></div><div class="cl-t"><h2>Tab completion and provider rules</h2><ul><li>Press Tab to complete commands in bash, zsh, fish and PowerShell: <a href="/syok-code/docs/surfaces/shell-completion">set it up</a>.</li><li>A company policy can list which AI providers may answer. If another one answers, the run stops: <a href="/syok-code/docs/security/managed-settings">managed settings</a>.</li></ul></div></article>
+<article class="cl"><div class="cl-d"><p>24 Dec 2026</p><p>0.27.0</p></div><div class="cl-t"><h2>Web app, phone install and a browser editor</h2><ul><li>The <a href="/syok-code/docs/surfaces/web-app">web app</a> can start a task in your GitHub repository and show its status.</li><li>Add the web app to your <a href="/syok-code/docs/surfaces/phone-app">phone's home screen</a>.</li><li>A small <a href="/syok-code/docs/surfaces/ide">browser editor</a> to read files, review pull requests and commit a fix.</li><li>The chat hub you host can answer in Discord, Telegram and Teams, and take GitLab notes: <a href="/syok-code/docs/surfaces/chat-replies">chat replies</a>.</li><li><code>syok policy check</code> finds mistakes in a policy file.</li><li>You are asked to trust a folder again when its Syok settings change.</li></ul></div></article>
+<article class="cl"><div class="cl-d"><p>24 Dec 2026</p><p>0.26.0</p></div><div class="cl-t"><h2>Permission rules, trust and team policy</h2><ul><li>Permission rules (allow, ask, deny) and <a href="/syok-code/docs/core/rules-and-trust">workspace trust</a>.</li><li>Spec tasks that do not depend on each other can run together, in <a href="/syok-code/docs/core/spec-waves-and-properties">waves</a>.</li><li>More ways to start a job: a GitHub label, a slash command, <a href="/syok-code/docs/surfaces/gitlab">GitLab</a>, Discord, Telegram and Teams.</li><li><a href="/syok-code/docs/security/managed-settings">Managed settings</a> and a <a href="/syok-code/docs/security/team-budget">team budget</a>.</li><li><a href="/syok-code/docs/core/memory-sync">Memory sync</a>, <a href="/syok-code/docs/core/sessions-tabs">sessions in tabs</a> and <a href="/syok-code/docs/core/voice">voice input</a>.</li></ul></div></article>
+<article class="cl"><div class="cl-d"><p>24 Dec 2026</p><p>0.25.0</p></div><div class="cl-t"><h2>Start jobs from Slack</h2><ul><li>A small hub on your own Cloudflare account turns a <a href="/syok-code/docs/surfaces/slack">Slack</a> message into a job, and the job answers in the same thread.</li><li><code>syok github-action --minutes</code> sets a longer time limit for GitHub jobs.</li></ul></div></article>
+<article class="cl"><div class="cl-d"><p>23 Dec 2026</p><p>0.24.0</p></div><div class="cl-t"><h2>Private files, effort and live output</h2><ul><li>A <a href="/syok-code/docs/core/syokignore">.syokignore</a> file keeps the paths you list away from the file tools.</li><li><code>/effort</code> sets how hard the AI thinks: <a href="/syok-code/docs/core/effort">low, medium, high or max</a>.</li><li>Scripts can read the run live, one JSON object per line: <a href="/syok-code/docs/surfaces/stream-json">stream-json</a>.</li></ul></div></article>
+<article class="cl"><div class="cl-d"><p>23 Dec 2026</p><p>0.23.0</p></div><div class="cl-t"><h2>Specs, workflows and schedules</h2><ul><li><a href="/syok-code/docs/core/spec-mode">Specs</a>: requirements, a design and a task list before the code.</li><li><a href="/syok-code/docs/core/workflows">Workflows</a> for jobs you repeat, and <a href="/syok-code/docs/surfaces/schedule">schedules</a> to run them.</li><li><a href="/syok-code/docs/core/steering">Steering files</a> that apply always, for some files, or on request.</li><li>Other editors can use Syok Code through the <a href="/syok-code/docs/surfaces/acp">Agent Client Protocol</a>.</li><li>The first full set of docs pages.</li></ul></div></article>
+<p class="fine">Older versions are described in the <a href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md">README</a>.</p>
+</div></div></section>
+<div style="height:100px"></div>
+</main>
+
+<footer>
+  <div class="k">
+    <div class="fg">
+      <div><a class="brand" href="/syok-code/#top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a></div>
+      <div><h3>Product</h3><ul><li><a href="/syok-code/#showcase">How it works</a></li><li><a href="/syok-code/#features">Features</a></li><li><a href="/syok-code/pricing" data-plans>Pricing</a></li><li><a href="/syok-code/enterprise">Enterprise</a></li><li><a href="/syok-code/downloads">Downloads</a></li><li><a href="/syok-code/changelog">Changelog</a></li><li><a href="/syok-code/#faq">FAQ</a></li></ul></div>
+      <div><h3>For</h3><ul><li><a href="/syok-code/cli">Terminal users</a></li><li><a href="/syok-code/web">Web app</a></li><li><a href="/syok-code/mobile">Phone</a></li><li><a href="/syok-code/editors">Editors</a></li></ul></div>
+      <div><h3>Community</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></div>
+      <div><h3>Resources</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md">README</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="/terms-of-service">Terms</a></li><li><a href="/privacy-policy">Privacy</a></li><li><a href="/acceptable-use">Acceptable use</a></li></ul></div>
+      <div><h3>Social</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">GitHub issues</a></li><li><a href="/">Syok AI home</a></li></ul></div>
+    </div>
+    <div class="fe">
+      <p>Syok Code is MIT licensed. Part of Syok AI.</p>
+      <div class="sw" role="group" aria-label="Theme">
+        <button type="button" data-theme-set="system" aria-pressed="true">System</button>
+        <button type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
+        <button type="button" data-theme-set="light" aria-pressed="false">Light</button>
+      </div>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

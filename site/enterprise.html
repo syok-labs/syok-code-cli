@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Enterprise: Syok Code</title>
+<meta name="description" content="Rules for Syok Code across a team: a managed settings file, allowed models and providers, a policy check and a team budget." />
+<link rel="canonical" href="https://syok-ai.com/syok-code/enterprise" />
+<meta property="og:title" content="Enterprise: Syok Code" />
+<meta property="og:description" content="Rules for Syok Code across a team: a managed settings file, allowed models and providers, a policy check and a team budget." />
+<link rel="icon" href="/syok-code/icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/syok-code/font.css?v=68ce3c7a46" />
+<link rel="stylesheet" href="/syok-code/site.css?v=0eb63c6a55" />
+<script src="/syok-code/site.js?v=7738dc0a71"></script>
+</head>
+<body>
+<svg class="sr" width="0" height="0" aria-hidden="true"><defs>
+<symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11m-5-4 5 5 5-5M5 20h14"/></symbol>
+<symbol id="i-q" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+<symbol id="i-v" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-s" viewBox="0 0 24 24"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></symbol>
+<symbol id="i-c" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+<symbol id="i-go" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+</defs></svg>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="brand" href="/syok-code/#top" aria-label="Syok Code, back to top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
+  <nav aria-label="Main">
+    <ul class="menu">
+      <li class="dd"><button type="button" aria-expanded="false">Apps <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="/syok-code/cli">Command line</a></li><li><a href="/syok-code/web">Web app</a></li><li><a href="/syok-code/mobile">Phone app</a></li><li><a href="/syok-code/editors">Editors</a></li></ul></li>
+      <li><a href="/syok-code/enterprise">Enterprise</a></li>
+      <li><a href="/syok-code/pricing" data-plans>Pricing</a></li>
+      <li><a href="/syok-code/docs/">Docs</a></li>
+      <li class="dd"><button type="button" aria-expanded="false">Community <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></li>
+      <li class="dd"><button type="button" aria-expanded="false">Resources <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="/syok-code/docs/getting-started/first-project">Quick start</a></li><li><a href="/syok-code/changelog">Changelog</a></li><li><a href="/syok-code/#faq">FAQ</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="/privacy-policy">Privacy</a></li></ul></li>
+    </ul>
+  </nav>
+  <div class="bar-r">
+    <a class="ib" href="/syok-code/docs/" aria-label="Search the docs"><svg class="i" aria-hidden="true"><use href="#i-q"/></svg></a>
+    <a class="kb out signin" href="/syok-code/app">Sign in</a>
+    <a class="kb dark" href="/syok-code/downloads">Downloads</a>
+    <button class="ib menu-btn" id="menu-btn" type="button" aria-label="Open the menu" aria-expanded="false"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </div>
+</header>
+
+<main id="main">
+<section class="ph"><div class="k">
+  <h1 class="enterprise-h1">Your team moves faster.<br />You stay in control.</h1>
+  <p class="lede">Set the rules for Syok Code on your team's computers with one file. No hosted service is needed for it.</p>
+  <div class="btns"><a class="pb" href="/syok-code/pricing" data-plans>See plans</a><a class="ob" href="mailto:support@syok-ai.com">Email us</a></div>
+  <p class="fine">Each person has their own Syok plan: $5 a month or $30 a year. No team surcharge.</p>
+</div></section>
+<section><div class="k">
+    <article class="row">
+      <div class="rt">
+        <h2>One file sets the rules</h2>
+        <p>Put a JSON file on each computer. Syok Code reads it every time it starts. Its rules are stronger than personal and project settings, and can only make things stricter.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/security/managed-settings">Permission modes, tools, tool servers and plugins</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/security/managed-settings">A cost cap for each task</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/security/managed-settings">Refuses to work if the policy file is broken</a></li>
+        </ul>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a managed settings file that sets a permission floor, forced confinement, a cost cap and a switched off tool.">
+        <div class="tb"><i></i><i></i><i></i><span>managed-settings.json</span></div>
+<pre class="term enterprise-term">{
+  "permissionModeFloor": "ask",
+  "forceConfine": true,
+  "maxCostUsd": 5,
+  "prices": {
+    "*": { "in": 3, "out": 15 }
+  },
+  "disabledTools": ["web_fetch"],
+  "allowedPlugins": ["reviewer"]
+}</pre>
+      </div>
+    </article>
+    <article class="row flip">
+      <div class="rt">
+        <h2>Choose the models and providers</h2>
+        <p>List the models people may ask for, and the providers that may answer. If a provider that is not on your list answers, the run stops. The answer is not shown and its actions do not run. The call has already been made by then, and may have cost money.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/security/managed-settings">Allowed models and allowed providers</a></li>
+        </ul>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a terminal: the router switched to a provider that is not allowed, so the run was stopped.">
+        <div class="tb"><i></i><i></i><i></i><span>syok</span></div>
+<pre class="term enterprise-term"><span class="d">"allowedProviders": ["claude", "groq"]</span>
+
+switched provider: claude -&gt; gemini
+<span class="m">Stopped by your organization's policy:</span>
+the provider gemini answered, which is not allowed.
+Allowed: claude, groq.</pre>
+      </div>
+    </article>
+    <article class="row">
+      <div class="rt">
+        <h2>Check the policy before you share it</h2>
+        <p>A small typing mistake can leave a rule switched off. <code>syok policy check</code> reports mistakes and exits with code 2, so your CI can stop.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/security/policy-check">How the policy check works</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/security/managed-settings"><code>syok policy</code> shows what is in force</a></li>
+        </ul>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a terminal: the policy check finds one problem, a cost limit written as text instead of a number.">
+        <div class="tb"><i></i><i></i><i></i><span>policy check</span></div>
+<pre class="term enterprise-term"><span class="m">$ </span>syok policy check managed-settings.json
+PROBLEM: managed-settings.json: "maxCostUsd"
+must be a number above 0
+1 problem found in managed-settings.json.
+<span class="d"># after the fix</span>
+<span class="m">$ </span>syok policy check managed-settings.json
+<span class="ok">managed-settings.json: no problems found.</span></pre>
+      </div>
+    </article>
+    <article class="row flip">
+      <div class="rt">
+        <h2>A monthly budget for the team</h2>
+        <p>Set a monthly dollar budget. When it is used up, work stops until next month or until you raise it. It is shared only if the tracking file is on storage that every computer can reach. Costs are estimates from the prices you list, not a bill.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/security/team-budget">Team budget without a server</a></li>
+        </ul>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a terminal showing how much of this month's team budget is used.">
+        <div class="tb"><i></i><i></i><i></i><span>syok policy</span></div>
+<pre class="term enterprise-term"><span class="m">$ </span>syok policy
+Team budget 2026-12 (UTC):
+<span class="ok">$84.10 of $200.00 used.</span>
+Counted from /mnt/team/syok-budget.jsonl
+(6 computers have written to it this month)
+and this computer's usage log.</pre>
+      </div>
+    </article>
+</div></section>
+<section><div class="k">
+  <div class="sec-h"><h2>Safeguards on every computer</h2></div>
+  <div class="g3">
+    <div class="card"><h3>Workflow edit protection</h3><p>By default the AI cannot edit the workflow files in <code>.github/workflows</code>. Only the person running it can allow that.</p><a class="more" href="/syok-code/docs/security/workflow-edit-protection">What is protected &gt;</a></div>
+    <div class="card"><h3>Folder trust</h3><p>A project's hooks, tool servers and allow rules stay off until you trust the folder. If its settings files change, Syok Code asks again.</p><a class="more" href="/syok-code/docs/security/trust-changes">How trust works &gt;</a></div>
+    <div class="card"><h3>Confinement</h3><p>On Linux and Mac, commands can write only in the project and a few temporary and cache folders, and cannot read key folders. It is on by default where it works. On Windows it is off by default and only limits writing.</p><a class="more" href="/syok-code/docs/core/confinement-and-sandbox">Its limits &gt;</a></div>
+    <div class="card"><h3>Keys and secrets</h3><p>Your Syok key is hidden from commands. Text shaped like a key is refused in file edits and web addresses. These checks use patterns, so they are not a guarantee.</p><a class="more" href="/syok-code/docs/security/keys-and-secrets">Where keys are kept &gt;</a></div>
+    <div class="card"><h3>What is sent to the AI</h3><p>Your messages, the files the AI reads, command output and fetched web pages go to your Syok address. The source code has no telemetry or analytics code.</p><a class="more" href="/syok-code/docs/security/overview">Security overview &gt;</a></div>
+    <div class="card"><h3>Prompt injection</h3><p>Text in files or web pages can try to steer the AI. Blocked commands and approvals lower the risk. They do not remove it.</p><a class="more" href="/syok-code/docs/security/prompt-injection">What to do about it &gt;</a></div>
+  </div>
+</div></section>
+<section class="faq"><div class="k"><div class="col">
+  <h2>Questions from teams</h2>
+  <details><summary>Is single sign-on available?</summary><p>No. Syok Code has no sign-in server or user directory and does not talk to an identity provider. You can require the key to come from the <code>SYOK_API_KEY</code> environment variable, set by your own sign-in tooling. That does not check who the person is. <a href="/syok-code/docs/security/sso">Read the details</a>.</p></details>
+  <details><summary>Is there a central dashboard?</summary><p>No. There is no central dashboard, no user accounts for your organization and no remote policy update. You put the file on each computer yourself, for example with your device management tool.</p></details>
+  <details><summary>Can someone get around the policy?</summary><p>Yes, an administrator of their own computer can. They can edit or delete the file or run another build. It protects against project settings, personal settings and honest mistakes. The rules apply inside Syok Code, not to other programs.</p></details>
+  <details><summary>What does a team pay?</summary><p>Each person has their own Syok plan at $5 a month or $30 a year, with no team surcharge. Your AI providers bill you directly for what your keys use. <a href="/syok-code/pricing" data-plans>See the plans</a>.</p></details>
+</div></div></section>
+<section class="band">
+  <h2>Set your team's rules</h2>
+  <p class="sub">Start with one file and one computer.</p>
+  <div class="btns"><a class="wb" href="/syok-code/docs/security/managed-settings">Read the setup page</a><a class="wb" href="mailto:support@syok-ai.com">Email us</a></div>
+</section>
+</main>
+
+<footer>
+  <div class="k">
+    <div class="fg">
+      <div><a class="brand" href="/syok-code/#top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a></div>
+      <div><h3>Product</h3><ul><li><a href="/syok-code/#showcase">How it works</a></li><li><a href="/syok-code/#features">Features</a></li><li><a href="/syok-code/pricing" data-plans>Pricing</a></li><li><a href="/syok-code/enterprise">Enterprise</a></li><li><a href="/syok-code/downloads">Downloads</a></li><li><a href="/syok-code/changelog">Changelog</a></li><li><a href="/syok-code/#faq">FAQ</a></li></ul></div>
+      <div><h3>For</h3><ul><li><a href="/syok-code/cli">Terminal users</a></li><li><a href="/syok-code/web">Web app</a></li><li><a href="/syok-code/mobile">Phone</a></li><li><a href="/syok-code/editors">Editors</a></li></ul></div>
+      <div><h3>Community</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></div>
+      <div><h3>Resources</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md">README</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="/terms-of-service">Terms</a></li><li><a href="/privacy-policy">Privacy</a></li><li><a href="/acceptable-use">Acceptable use</a></li></ul></div>
+      <div><h3>Social</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">GitHub issues</a></li><li><a href="/">Syok AI home</a></li></ul></div>
+    </div>
+    <div class="fe">
+      <p>Syok Code is MIT licensed. Part of Syok AI.</p>
+      <div class="sw" role="group" aria-label="Theme">
+        <button type="button" data-theme-set="system" aria-pressed="true">System</button>
+        <button type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
+        <button type="button" data-theme-set="light" aria-pressed="false">Light</button>
+      </div>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
