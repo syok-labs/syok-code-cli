@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Syok Code: the AI engineer that runs on your own keys</title>
-<meta name="description" content="Syok Code plans code changes with a three-proposal vote, checks every file it mentions against the files it actually read, runs a security gate before each commit, and ships pull requests - on your own AI keys." />
+<meta name="description" content="Syok Code plans code changes with a three-proposal vote, checks every file it mentions against the files it actually read, runs a security gate before each commit, and ships pull requests on your own AI keys." />
 <link rel="canonical" href="https://syok-ai.com/syok-code" />
 <meta name="robots" content="index,follow" />
 <meta property="og:type" content="website" />
@@ -16,339 +16,258 @@
 <meta name="theme-color" content="#0b0b10" />
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Syok Code","url":"https://syok-ai.com/syok-code","applicationCategory":"DeveloperApplication","operatingSystem":"Web","description":"AI coding workspace on your own AI provider keys: three-member council vote, file-reference check, security ship gate, repository health score, pull requests with CI and one-click revert, MCP server for Codex, Claude Code and Cursor.","isPartOf":{"@type":"SoftwareApplication","name":"Syok AI","url":"https://syok-ai.com/"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c3aed'/%3E%3Cpath d='M12 9l-5 7 5 7M20 9l5 7-5 7' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+<style>/* Sono, Copyright 2020 The Sono Project Authors (github.com/sursly/sono), SIL Open Font License 1.1, cut to basic Latin */
+@font-face{font-family:"Syok Sono";src:url(data:font/woff2;base64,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) format("woff2");font-weight:400 700;font-display:swap}</style>
 <link rel="stylesheet" href="/syok-code/site.css" />
 <script src="/syok-code/site.js"></script>
 </head>
 <body>
+<svg class="sr" width="0" height="0" aria-hidden="true"><defs>
+<symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11m-5-4 5 5 5-5M5 20h14"/></symbol>
+<symbol id="i-q" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+<symbol id="i-v" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-s" viewBox="0 0 24 24"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></symbol>
+<symbol id="i-c" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+<symbol id="i-go" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+</defs></svg>
 <a class="skip" href="#main">Skip to content</a>
-<header class="nav">
-  <div class="wrap nav-in">
-    <a class="brand" href="#top" aria-label="Syok Code, back to top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
-    <nav aria-label="Main">
-      <ul class="links">
-        <li><a href="#showcase">How it works</a></li>
-        <li><a href="#features">Features</a></li>
-        <li><a href="#downloads">Install</a></li>
-        <li><a href="#faq">FAQ</a></li>
-        <li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li>
-      </ul>
-    </nav>
-    <div class="nav-r">
-      <a class="btn ghost signin" href="/syok-code/app">Sign in</a>
-      <a class="btn primary" href="#downloads">Download</a>
-      <button class="icon-btn" id="theme" type="button" aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="currentColor"/></svg></button>
-    </div>
+<header class="bar">
+  <a class="brand" href="#top" aria-label="Syok Code, back to top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
+  <nav aria-label="Main">
+    <ul class="menu">
+      <li class="dd"><button type="button" aria-expanded="false">Apps <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="#downloads">Command line</a></li><li><a href="/syok-code/app">Web app</a></li><li><a href="/syok-code/app">Phone app</a></li><li><a href="/syok-code/syok-code.vsix" download>VS Code extension</a></li><li><a href="/syok-code/syok-code-jetbrains.zip" download>JetBrains add-on</a></li></ul></li>
+      <li><a href="/syok-code/docs/security/managed-settings">Enterprise</a></li>
+      <li><a href="#downloads">Pricing</a></li>
+      <li><a href="/syok-code/docs/">Docs</a></li>
+      <li class="dd"><button type="button" aria-expanded="false">Community <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></li>
+      <li class="dd"><button type="button" aria-expanded="false">Resources <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="/syok-code/docs/getting-started/first-project">Quick start</a></li><li><a href="#faq">FAQ</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="/privacy-policy">Privacy</a></li></ul></li>
+    </ul>
+  </nav>
+  <div class="bar-r">
+    <a class="ib" href="/syok-code/docs/" aria-label="Search the docs"><svg class="i" aria-hidden="true"><use href="#i-q"/></svg></a>
+    <a class="kb out signin" href="/syok-code/app">Sign in</a>
+    <a class="kb dark" href="#downloads">Downloads</a>
+    <button class="ib menu-btn" id="menu-btn" type="button" aria-label="Open the menu" aria-expanded="false"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </div>
 </header>
 
 <main id="main">
 <section id="top" class="hero">
-  <div class="wrap hero-in">
-    <p class="eyebrow">Syok Code</p>
-    <h1>The AI engineer that runs on your own keys</h1>
-    <p class="lede">Three engineers (Council, Debate and Red team) each write the change, a lead model picks the winner, and a security gate checks it before anything is committed. Every file and version it tells you about is one it actually read. You approve, it opens the pull request, your tests decide.</p>
-    <div class="cta-row">
-      <a class="btn primary big" href="/syok-code/app">Open Syok Code</a>
-      <a class="btn ghost big" href="#downloads">See all downloads</a>
+  <div class="k">
+    <div class="hero-in">
+      <div>
+        <h1>The AI engineer that runs on your own keys</h1>
+        <p class="lede">Three engineers write the change, a lead model picks the winner, and a security gate checks it before anything is committed. You approve, it opens the pull request, your tests decide.</p>
+        <div class="btns">
+          <a class="pb" href="#downloads">Download CLI <svg class="i" aria-hidden="true"><use href="#i-dl"/></svg></a>
+          <a class="pb" href="/syok-code/app">Open web app <svg class="i" aria-hidden="true"><use href="#i-go"/></svg></a>
+          <a class="pb" href="/syok-code/syok-code.vsix" download>Install in VS Code <svg class="i" aria-hidden="true"><use href="#i-dl"/></svg></a>
+        </div>
+      </div>
+      <aside class="new" aria-label="What is new">
+        <h2>What's new</h2>
+        <a href="/syok-code/docs/surfaces/shell-completion">Tab completion for your shell</a>
+        <a href="/syok-code/docs/security/managed-settings">Managed policy can limit which provider answers</a>
+        <a href="/syok-code/docs/surfaces/ide">Browser editor and phone install</a>
+        <a href="/syok-code/docs/surfaces/chat-adapters">Start a task from Slack, Teams or Discord</a>
+      </aside>
     </div>
-    <div class="cmd" role="group" aria-label="Install the command-line version on Mac and Linux">
-      <span class="cmd-l">Mac and Linux</span>
-      <code>curl -fsSL https://syok-ai.com/syok-code/install.sh | sh</code>
-      <button class="cp" type="button" data-copy="curl -fsSL https://syok-ai.com/syok-code/install.sh | sh">Copy</button>
-    </div>
-    <div class="cmd small" role="group" aria-label="Install the command-line version on Windows">
-      <span class="cmd-l">Windows (PowerShell)</span>
-      <code>irm https://syok-ai.com/syok-code/install.ps1 | iex</code>
-      <button class="cp" type="button" data-copy="irm https://syok-ai.com/syok-code/install.ps1 | iex">Copy</button>
+  </div>
+  <div class="k" style="margin-top:56px">
+    <div class="lav">
+      <div class="lbl"><svg class="i" aria-hidden="true"><use href="#i-s"/></svg>See Syok Code at work</div>
+      <div class="phone" role="img" aria-label="Drawing of the Syok Code phone app with sample tasks, repository names and pull request labels.">
+        <div class="notch"></div>
+        <h3><span>Syok Code</span><span aria-hidden="true">&lt;/&gt;</span></h3>
+        <div class="task">Fix the failing cart test<small>acme/shop · 9 min ago</small></div>
+        <div class="task">@syok: add rate limit to the API<small>acme/shop · issue #42 · PR <span class="pill">open</span></small></div>
+        <div class="task">Update the install docs<small>acme/docs · 1 day ago · PR <span class="pill m">merged</span></small></div>
+        <div class="task">Security gate: 0 critical, 0 high<small>acme/shop · before commit</small></div>
+        <div class="task">Revert the checkout change<small>acme/shop · PR <span class="pill">open</span></small></div>
+        <div class="task">Health score: 82 of 100<small>acme/api · 17 checks</small></div>
+        <div class="task">Plan: move config to env vars<small>acme/api · waiting for you</small></div>
+        <div class="task">Add tests for the parser<small>acme/lib · PR <span class="pill m">merged</span></small></div>
+        <div class="task">Rename the config module<small>acme/lib · 2 days ago</small></div>
+        <div class="task">Review: login change<small>acme/api · PR <span class="pill">open</span></small></div>
+        <div class="task">Fix the date format<small>acme/shop · PR <span class="pill m">merged</span></small></div>
+      </div>
     </div>
   </div>
 </section>
 
-<section id="showcase" class="sec">
-  <div class="wrap">
-    <p class="eyebrow">One engineer, five places</p>
-    <h2>Use it where you already work</h2>
-    <p class="sub">The same Syok Code runs in your terminal, inside your editor, on the web and as a tool server for other coding assistants. The windows below are drawings of what each one does.</p>
-    <div class="tabs">
-      <div class="tablist" role="tablist" aria-label="Where to use Syok Code" hidden>
-        <button role="tab" type="button" id="tab-cli" aria-controls="panel-cli" aria-selected="true">CLI</button>
-        <button role="tab" type="button" id="tab-vscode" aria-controls="panel-vscode" aria-selected="false" tabindex="-1">VS Code</button>
-        <button role="tab" type="button" id="tab-jb" aria-controls="panel-jb" aria-selected="false" tabindex="-1">JetBrains</button>
-        <button role="tab" type="button" id="tab-web" aria-controls="panel-web" aria-selected="false" tabindex="-1">Web</button>
-        <button role="tab" type="button" id="tab-mcp" aria-controls="panel-mcp" aria-selected="false" tabindex="-1">MCP server</button>
+<section id="showcase">
+  <div class="k">
+    <article class="row">
+      <div class="rt">
+        <h2>Hand off work, then close your laptop</h2>
+        <p>The web app and the phone app run the same engineer. Start a task, watch the plan, approve the pull request.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/app">Council, Debate and Red team proposals</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/app">Answers checked against real files</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/surfaces/phone-app">Installs on your phone as an app</a></li>
+        </ul>
+        <a class="more" href="/syok-code/app">Open the web app &gt;</a>
       </div>
-
-      <div class="panel" role="tabpanel" id="panel-cli" aria-labelledby="tab-cli" tabindex="0">
-        <div class="panel-txt">
-          <h3>In your terminal</h3>
-          <p>Type <code>syok</code> in a project folder and say what you want. It reads your project, edits files, runs your tests and fixes what it broke. In the default mode it asks before every edit and every command except safe ones.</p>
+      <div class="card" role="img" aria-label="Drawing of the Syok Code web app: a sessions list on the left and a chat on the right.">
+        <div class="tb"><i></i><i></i><i></i><span class="url">syok-ai.com/syok-code/app</span></div>
+        <div class="web">
+          <aside><b>Sessions</b><p>Fix the failing cart test<small>acme/shop</small></p><p>Add rate limit<small>acme/api</small></p><p>Update install docs<small>acme/docs</small></p></aside>
+          <div class="chat"><div class="bub me">Why is the total red?</div><div class="bub"><code>cart.ts</code> line 18 adds negative quantities.<br /><span class="badge">references checked</span></div><div class="bub">Council, Debate and Red team each wrote a fix. One was picked.</div><div class="bub">Security gate: 0 critical. Tests passed.</div><div class="bub me">Open the pull request</div><div class="bub">Pull request opened. You decide when it merges.</div></div>
         </div>
-        <div class="win" role="img" aria-label="Drawing of a terminal: syok is started, a task is typed, the edit is shown as a diff, and the project check passes.">
-          <div class="win-bar"><i></i><i></i><i></i><span>Terminal</span></div>
-          <pre class="term"><span class="m">$ </span>syok
+      </div>
+    </article>
+    <article class="row flip">
+      <div class="rt">
+        <h2>Works how you do</h2>
+        <p>Run it in your terminal, in your editor, or from an issue. It asks before every edit and every command except safe ones.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/getting-started/installation">In your terminal with <code>syok</code></a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/surfaces/vscode">In VS Code and JetBrains editors</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/surfaces/github-job">From an @syok issue on GitHub</a></li>
+        </ul>
+        <a class="more" href="/syok-code/docs/getting-started/first-project">Read the quick start &gt;</a>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a terminal: syok is started, a task is typed, the edit is shown as a diff, and the project check passes.">
+        <div class="tb"><i></i><i></i><i></i><span>syok</span></div>
+<pre class="term"><span class="m">$ </span>syok
 <span class="m">&gt; </span>fix the failing test
 <span class="d"># it shows each edit as a diff and asks first</span>
-<span class="del">- if (qty) total += qty * price</span>
-<span class="add">+ if (qty &gt; 0) total += qty * price</span>
-<span class="d"># then a quick syntax check of that file</span>
+<span class="del">- if (qty) total += qty * price</span><span class="add">+ if (qty &gt; 0) total += qty * price</span><span class="d"># then a quick syntax check of that file</span>
 &gt; project check: npm run typecheck
 <span class="ok">(project check passed)</span></pre>
-        </div>
       </div>
+    </article>
+  </div>
+</section>
 
-      <div class="panel" role="tabpanel" id="panel-vscode" aria-labelledby="tab-vscode" tabindex="0">
-        <div class="panel-txt">
-          <h3>Inside VS Code</h3>
-          <p>A small extension adds Syok Code commands and a Syok button in the status bar. Each one starts the same <code>syok</code> program in the editor's own terminal. It also works in Cursor and Windsurf.</p>
-        </div>
-        <div class="win" role="img" aria-label="Drawing of VS Code with four Syok Code commands in the command list and a Syok button in the status bar.">
-          <div class="win-bar"><i></i><i></i><i></i><span>VS Code</span></div>
-          <div class="ed">
-            <ul class="pal">
-              <li>Syok Code: Open chat</li>
-              <li>Syok Code: Give it a task...</li>
-              <li>Syok Code: Ask about the selected code...</li>
-              <li>Syok Code: Fix the problems in this file</li>
-            </ul>
-            <div class="term mini"><span class="d"># editor terminal</span>
-<span class="m">$ </span>syok</div>
-            <div class="status"><span>main</span><b>Syok</b></div>
-          </div>
+<section id="features">
+  <div class="k">
+    <article class="row">
+      <div class="rt">
+        <h2>Workflows with guard rails</h2>
+        <p>Write a repeatable job once and let steps run in parallel or in a loop. Steering files and hooks keep it on your rules.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/core/workflows">Workflows, steering and hooks</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/security/workflow-edit-protection">Workflow edit protection</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/extend/mcp">MCP and ACP for your other tools</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/security/managed-settings">Managed policy for teams</a></li>
+        </ul>
+        <a class="more" href="/syok-code/docs/">Explore the docs &gt;</a>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a workflow with steps: plan, three proposals in parallel, vote, security gate, tests, pull request.">
+        <div class="tb"><i></i><i></i><i></i><span>workflow</span></div>
+        <ul class="steps">
+          <li><span class="c">&#10003;</span>Read the issue and plan</li>
+          <li><span class="c">&#10003;</span>Three proposals<em>parallel</em></li>
+          <li><span class="c">&#10003;</span>Lead model picks one</li>
+          <li><span class="c">&#10003;</span>Security gate<em>blocks on critical</em></li>
+          <li><span class="c">&#10003;</span>Run tests<em>loop, twice at most</em></li>
+          <li><span class="c">&#10003;</span>Open the pull request</li>
+        </ul>
+      </div>
+    </article>
+    <article class="row flip">
+      <div class="rt">
+        <h2>Specs before code</h2>
+        <p>For bigger changes, turn a request into requirements, a design and a task list, then build it task by task.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/docs/core/spec-mode">Requirements, Design and Task list</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/app">References checked against real files</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/app">A repository health score from 0 to 100</a></li>
+        </ul>
+        <a class="more" href="/syok-code/docs/core/spec-mode">Read about specs &gt;</a>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a spec with tabs Requirements, Design and Task list, and one example requirement.">
+        <div class="tb"><i></i><i></i><i></i><span>spec (example)</span></div>
+        <div class="spec">
+          <div class="tabs"><b>Requirements</b><span>Design</span><span>Task list</span></div>
+          <p class="req">WHEN a pull request is ready, THE SYSTEM SHALL run the security gate before the commit.</p>
+          <p class="req">IF a critical finding remains after one fix attempt, THEN THE SYSTEM SHALL NOT commit.</p>
+          <p class="d" style="color:var(--k-mu)">Example only. Your specs describe your own project.</p>
         </div>
       </div>
+    </article>
+  </div>
+</section>
 
-      <div class="panel" role="tabpanel" id="panel-jb" aria-labelledby="tab-jb" tabindex="0">
-        <div class="panel-txt">
-          <h3>Inside JetBrains editors</h3>
-          <p>For IntelliJ IDEA, PyCharm, WebStorm, GoLand and the others (2024.3 and newer). Under Tools, Syok Code, you can open a chat or give it a task. Selected code has a right-click entry too. It starts <code>syok</code> in the editor's terminal.</p>
-        </div>
-        <div class="win" role="img" aria-label="Drawing of the JetBrains Tools menu with a Syok Code submenu: Open Chat, Give It a Task, and Ask Syok Code About the Selected Code.">
-          <div class="win-bar"><i></i><i></i><i></i><span>JetBrains</span></div>
-          <div class="ed">
-            <ul class="menu"><li>Tools</li><li class="on">Syok Code</li></ul>
-            <ul class="pal">
-              <li>Open Chat</li>
-              <li>Give It a Task...</li>
-              <li>Ask Syok Code About the Selected Code...</li>
-            </ul>
-          </div>
-        </div>
+<section id="pipeline">
+  <div class="k">
+    <div class="dia">
+      <h2>From a signal to a pull request</h2>
+      <p>You stay in charge of what changes. Each lane is a step the engineer takes on one task.</p>
+      <div class="lanes">
+        <div class="lane"><h3>01 Signals</h3><div>GitHub issue</div><div>Slack message</div><div>Schedule</div></div>
+        <div class="lane"><h3>02 Triggers</h3><div>@syok mention</div></div>
+        <div class="lane"><h3>03 Triage</h3><div>Plan, read-only</div></div>
+        <div class="lane"><h3>04 Build</h3><div>Three proposals</div><div>Vote</div></div>
+        <div class="lane"><h3>05 Review</h3><div>Security gate</div><div>Tests</div></div>
+        <div class="lane"><h3>06 Production</h3><div>Pull request</div><div>You approve</div></div>
       </div>
-
-      <div class="panel" role="tabpanel" id="panel-web" aria-labelledby="tab-web" tabindex="0">
-        <div class="panel-txt">
-          <h3>On the web</h3>
-          <p>Three panes side by side: Code, Preview and Advisor. The three engineers write the change, the security gate reports what it found, and the advisor answers with references it has checked.</p>
-        </div>
-        <div class="win" role="img" aria-label="Drawing of three panes. Code: three members propose, one is picked, security gate shows 0 critical and 0 high. Preview: a cart page. Advisor: a question and a checked answer.">
-          <div class="win-bar"><i></i><i></i><i></i><span>acme/shop, main</span></div>
-          <div class="panes">
-            <div class="pane"><b>Code</b>
-              <div class="vote"><span>Council</span><span>proposed</span><span>Debate</span><span>proposed</span><span class="win-r">Red team</span><span class="win-r">picked</span></div>
-              <pre class="term mini"><span class="del">- if (qty) total += qty * price</span>
-<span class="add">+ if (Number.isFinite(qty) &amp;&amp; qty &gt; 0)</span></pre>
-              <span class="d">Security gate: 0 critical, 0 high</span></div>
-            <div class="pane"><b>Preview</b><div class="prev">Cart</div></div>
-            <div class="pane"><b>Advisor</b><div class="bub me">Why is the total red?</div><div class="bub"><code>cart.ts</code> line 18 adds negative quantities.<br /><span class="badge">references checked</span></div></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="panel" role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" tabindex="0">
-        <div class="panel-txt">
-          <h3>An MCP server for your other tools</h3>
-          <p>Syok Code is also an MCP server. Codex, Claude Code and Cursor get checked answers, the council vote, the security gate and the health score as tools. The exact lines, with your own address, are in Syok Code, Connect.</p>
-        </div>
-        <div class="win" role="img" aria-label="Drawing of a terminal with the claude mcp add command for the syok-code server.">
-          <div class="win-bar"><i></i><i></i><i></i><span>Terminal</span></div>
-          <pre class="term"><span class="d"># key: Work, API Keys, Create key</span>
-<span class="m">$ </span>export SYOK_API_KEY=...
-<span class="m">$ </span>claude mcp add --transport http syok-code \
-    &lt;your Syok address&gt;/v1/code/mcp \
-    --header "Authorization: Bearer $SYOK_API_KEY"</pre>
-        </div>
-      </div>
+      <p class="loop">If a check fails, the output goes back to the AI to fix, twice at most. <code>/undo</code> restores every file changed in the session.</p>
     </div>
   </div>
 </section>
 
-<section id="features" class="sec alt">
-  <div class="wrap">
-    <p class="eyebrow">Features</p>
-    <h2>Built so a wrong guess does not reach your code</h2>
-    <p class="sub">Most coding assistants ship one model's first guess. Syok Code ships the winner of a vote, and only after every reference in it has been checked against your real files.</p>
-
-    <article class="row">
-      <div class="row-t">
-        <h3>Three proposals, one winner, before a commit</h3>
+<section id="open-source">
+  <div class="k">
+    <article class="row" style="padding-top:0">
+      <div class="rt">
+        <h2>Open code you can read, change and run</h2>
+        <p>Syok Code is open source under the MIT licence. The code and its tests live in one public repository, and the tests run on every change.</p>
         <ul>
-          <li>Council, Debate and Red team each write the change at the same time. With several AI keys they are answered by different AIs.</li>
-          <li>A separate lead model compares them and picks one, with its reason.</li>
-          <li>Quick, Careful or Max decide how cheap or strong each member is.</li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">MIT licence</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="https://github.com/syok-labs/syok-code-cli">Code and tests in one place</a></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="https://github.com/syok-labs/syok-code-cli/issues">Report problems in the issue list</a></li>
         </ul>
-        <a class="more" href="/app/?code=build">Try it in the app</a>
+        <a class="more" href="https://github.com/syok-labs/syok-code-cli">Open the repository &gt;</a>
       </div>
-      <div class="row-v" aria-hidden="true"><div class="chip">Council</div><div class="chip">Debate</div><div class="chip win-c">Red team: picked</div></div>
-    </article>
-
-    <article class="row flip">
-      <div class="row-t">
-        <h3>Answers checked against real files</h3>
-        <ul>
-          <li>Every file path and version number is compared with the files it read in that same turn.</li>
-          <li>If one was not read, the answer is held back, the real file is fetched and the model answers again, up to twice.</li>
-          <li>Anything still unconfirmed is marked with a warning sign instead of being stated as fact.</li>
-        </ul>
-        <a class="more" href="/app/?code=build">Try it in the app</a>
+      <div class="card oss">
+        <a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE"><span>Read the licence</span><span aria-hidden="true">&gt;</span></a>
+        <a href="https://github.com/syok-labs/syok-code-cli/blob/main/.github/workflows/ci.yml"><span>See the test workflow</span><span aria-hidden="true">&gt;</span></a>
+        <a href="https://github.com/syok-labs/syok-code-cli/issues"><span>Browse the issues</span><span aria-hidden="true">&gt;</span></a>
+        <a href="https://github.com/syok-labs/syok-code-cli/releases"><span>Follow the changes</span><span aria-hidden="true">&gt;</span></a>
       </div>
-      <div class="row-v" aria-hidden="true"><div class="chip">cart.ts line 18</div><div class="chip ok-c">references checked</div></div>
-    </article>
-
-    <article class="row">
-      <div class="row-t">
-        <h3>A security gate before each commit</h3>
-        <ul>
-          <li>25 checks run on the changed lines: leaked keys and tokens, <code>.env</code> files, <code>eval</code>, SQL built from strings, unsafe HTML, switched-off TLS and more.</li>
-          <li>A critical finding gets one automatic fix attempt.</li>
-          <li>If it is still there, nothing is committed.</li>
-        </ul>
-        <a class="more" href="/app/?code=build">Try it in the app</a>
-      </div>
-      <div class="row-v" aria-hidden="true"><div class="chip">0 critical</div><div class="chip">0 high</div><div class="chip ok-c">safe to commit</div></div>
-    </article>
-
-    <article class="row flip">
-      <div class="row-t">
-        <h3>A repository health score</h3>
-        <ul>
-          <li>A free check from 0 to 100 of 17 things healthy projects have.</li>
-          <li>Tests, CI, no committed secrets, a lockfile, a licence and risky patterns are all looked at.</li>
-          <li>Every problem has a Fix button that hands the job to the council.</li>
-        </ul>
-        <a class="more" href="/app/?code=build">Try it in the app</a>
-      </div>
-      <div class="row-v" aria-hidden="true"><div class="chip big-n">0 to 100</div><div class="chip">17 checks</div></div>
-    </article>
-
-    <article class="row">
-      <div class="row-t">
-        <h3>Pull requests with CI and one-click revert</h3>
-        <ul>
-          <li>You approve, then it makes one commit and opens the pull request. Your own CI, such as GitHub Actions, runs the tests.</li>
-          <li>If the tests fail, it reads the failure and tries a fix.</li>
-          <li>Undo opens a revert pull request, so your history is never rewritten.</li>
-        </ul>
-        <a class="more" href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md#syok-code-on-github-write-syok--in-an-issue-or-pull-request">Read about @syok on GitHub</a>
-      </div>
-      <div class="row-v" aria-hidden="true"><div class="chip">Pull request</div><div class="chip ok-c">Your CI</div><div class="chip">Revert</div></div>
-    </article>
-
-    <article class="row flip">
-      <div class="row-t">
-        <h3>Your own keys, no lock-in</h3>
-        <ul>
-          <li>It uses the provider keys you connected to Syok AI and moves to the next key when one is rate-limited or out of credit.</li>
-          <li>You pay your AI providers directly, at their prices.</li>
-          <li>The code is open source under the MIT licence.</li>
-        </ul>
-        <a class="more" href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md#quick-start">Read the quick start</a>
-      </div>
-      <div class="row-v" aria-hidden="true"><div class="chip">Key A: limit</div><div class="chip">Key B: next</div></div>
-    </article>
-
-    <article class="row">
-      <div class="row-t">
-        <h3>An MCP server for Codex, Claude Code and Cursor</h3>
-        <ul>
-          <li>Your editor gets checked answers, the council vote, the security gate and the health score as tools.</li>
-          <li>Make a key in Syok, keep it in <code>SYOK_API_KEY</code>, then add the server.</li>
-          <li>It speaks plain MCP, so anything that speaks MCP can use it.</li>
-        </ul>
-        <a class="more" href="#downloads">See the steps</a>
-      </div>
-      <div class="row-v" aria-hidden="true"><div class="chip">Codex</div><div class="chip">Claude Code</div><div class="chip">Cursor</div></div>
     </article>
   </div>
 </section>
 
-<section id="pipeline" class="sec">
-  <div class="wrap">
-    <p class="eyebrow">What happens to one task</p>
-    <h2>From a sentence to a pull request</h2>
-    <p class="sub">This is the command-line version, step by step. You stay in charge of what changes.</p>
-    <ol class="flow">
-      <li><span class="n">1</span><h3>Describe</h3><p>You type what you want, for example <code>fix the failing test</code>.</p></li>
-      <li><span class="n">2</span><h3>Plan</h3><p>With <code>/plan</code> it explores read-only and writes a numbered plan. It asks before anything changes.</p></li>
-      <li><span class="n">3</span><h3>Approve</h3><p>In the default mode it shows a diff and asks before every edit.</p></li>
-      <li><span class="n">4</span><h3>Edit and check</h3><p>After every edit, a fast syntax check of that file.</p></li>
-      <li><span class="n">5</span><h3>Project check</h3><p>Before finishing, your project's own <code>typecheck</code>, <code>check</code> or <code>lint</code> runs once.</p></li>
-      <li><span class="n">6</span><h3>Pull request</h3><p><code>syok pr "title"</code> commits to a branch, pushes it and opens a pull request, after you approve.</p></li>
-    </ol>
-    <p class="loop"><span aria-hidden="true">&#8630;</span> If the check fails, the output goes back to the AI to fix, twice at most. <code>/undo</code> restores every file changed in the session.</p>
-  </div>
-</section>
-
-<section id="open-source" class="sec alt">
-  <div class="wrap">
-    <p class="eyebrow">Open source</p>
-    <h2>Open code you can read, change and run</h2>
-    <div class="cards3">
-      <div class="card"><h3>MIT licence</h3><p>You may use, copy, change and share it, including commercially, as long as the copyright and licence notice stay with it.</p><a class="more" href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Read the licence</a></div>
-      <div class="card"><h3>Code and tests in one place</h3><p>The code and its tests live in the public repository syok-labs/syok-code-cli. The tests run on every change.</p><a class="more" href="https://github.com/syok-labs/syok-code-cli/blob/main/.github/workflows/ci.yml">See the test workflow</a></div>
-      <div class="card"><h3>Read it on GitHub</h3><p>Browse the source, follow the changes and report problems in the issue list.</p><a class="more" href="https://github.com/syok-labs/syok-code-cli">Open the repository</a></div>
+<section id="downloads" class="pick">
+  <div class="k">
+    <h2>Pick the app that's right for you</h2>
+    <div class="five">
+      <div class="card dl"><div class="th" aria-hidden="true"><div class="win t"><u><i></i><i></i><i></i></u><b>$ syok</b><p>&gt; fix the failing test</p><p class="r">- if (qty) total += qty</p><p class="a">+ if (qty &gt; 0) total += qty</p><p>(project check passed)</p></div></div><h3>CLI</h3><p>Mac, Linux and Windows. Commands are below.</p><button class="pb full" type="button" data-copy="curl -fsSL https://syok-ai.com/syok-code/install.sh | sh">Copy install</button></div>
+      <div class="card dl"><div class="th" aria-hidden="true"><div class="win"><u><i></i><i></i><i></i></u><b>Sessions</b><p>Fix the failing cart test</p><p>Add rate limit</p><p>Update install docs</p></div></div><h3>Web app</h3><p>Nothing to install. Connect a GitHub repository.</p><a class="pb full" href="/syok-code/app">Open <svg class="i" aria-hidden="true"><use href="#i-go"/></svg></a></div>
+      <div class="card dl"><div class="th p" aria-hidden="true"><div class="win ph"><b>Syok Code</b><p>Fix cart test</p><p>Add rate limit</p><p>Install docs</p><p>Parser tests</p></div></div><h3>Phone app</h3><p>Install the web app on your phone from the browser menu.</p><a class="pb full" href="/syok-code/app">Open <svg class="i" aria-hidden="true"><use href="#i-go"/></svg></a></div>
+      <div class="card dl"><div class="th" aria-hidden="true"><div class="win t"><u><i></i><i></i><i></i></u><b>cart.ts</b><p>17 for (const i of items)</p><p class="a">18+ if (i.qty &gt; 0)</p><p>19 &nbsp; total += i.price</p></div></div><h3>VS Code</h3><p>Also works in Cursor and Windsurf.</p><a class="pb full" href="/syok-code/syok-code.vsix" download>Download <svg class="i" aria-hidden="true"><use href="#i-dl"/></svg></a></div>
+      <div class="card dl"><div class="th" aria-hidden="true"><div class="win"><u><i></i><i></i><i></i></u><b>Tools &gt; Syok Code</b><p>Open chat</p><p>Give it a task</p></div></div><h3>JetBrains</h3><p>IntelliJ IDEA, PyCharm, WebStorm and more, 2024.3 and newer.</p><a class="pb full" href="/syok-code/syok-code-jetbrains.zip" download>Download <svg class="i" aria-hidden="true"><use href="#i-dl"/></svg></a></div>
     </div>
-  </div>
-</section>
-
-<section id="downloads" class="sec">
-  <div class="wrap">
-    <p class="eyebrow">Downloads</p>
-    <h2>Pick how you want to use it</h2>
-    <p class="sub">Nothing else needs to be installed first. Everything goes into one <code>.syok</code> folder in your home folder, and both downloads are checked before they are used.</p>
-    <div class="cards">
-      <div class="card dl">
-        <h3>CLI</h3>
-        <p>Mac and Linux (Terminal):</p>
-        <div class="cmd" role="group" aria-label="Mac and Linux install command"><code>curl -fsSL https://syok-ai.com/syok-code/install.sh | sh</code><button class="cp" type="button" data-copy="curl -fsSL https://syok-ai.com/syok-code/install.sh | sh">Copy</button></div>
-        <p>Windows (PowerShell):</p>
-        <div class="cmd" role="group" aria-label="Windows install command"><code>irm https://syok-ai.com/syok-code/install.ps1 | iex</code><button class="cp" type="button" data-copy="irm https://syok-ai.com/syok-code/install.ps1 | iex">Copy</button></div>
+    <div class="how">
+      <div class="card"><h3>Install the CLI</h3>
+        <div class="inst">
+          <div role="tablist" aria-label="Install the command-line version" hidden>
+            <button role="tab" type="button" id="tab-mac" aria-controls="panel-mac" aria-selected="true">Mac and Linux</button>
+            <button role="tab" type="button" id="tab-win" aria-controls="panel-win" aria-selected="false" tabindex="-1">Windows</button>
+          </div>
+          <div role="tabpanel" id="panel-mac" aria-labelledby="tab-mac" class="cmd"><code>curl -fsSL https://syok-ai.com/syok-code/install.sh | sh</code><button class="cp" type="button" data-copy="curl -fsSL https://syok-ai.com/syok-code/install.sh | sh">Copy</button></div>
+          <div role="tabpanel" id="panel-win" aria-labelledby="tab-win" class="cmd"><code>irm https://syok-ai.com/syok-code/install.ps1 | iex</code><button class="cp" type="button" data-copy="irm https://syok-ai.com/syok-code/install.ps1 | iex">Copy</button></div>
+        </div>
         <p>Then run <code>syok login</code>. It shows a link and a code: open the link where you are signed in to Syok, check the code and press Allow. After that, type <code>syok</code> in a project folder. <code>syok update</code> gets the newest version.</p>
-        <p class="note">sha256 is published at <a href="/syok-code/syok.js.sha256">/syok-code/syok.js.sha256</a>. Already have Bun? <a href="/syok-code/syok.js">Download syok.js</a> and run <code>bun syok.js</code>.</p>
-      </div>
-      <div class="card dl">
-        <h3>VS Code extension</h3>
-        <p>Also works in Cursor and Windsurf.</p>
-        <a class="btn primary" href="/syok-code/syok-code.vsix" download>Download syok-code.vsix</a>
-        <ol><li>In the editor, open Extensions.</li><li>Open the "..." menu.</li><li>Choose "Install from VSIX...".</li></ol>
-        <p class="note">Needs Syok Code 0.13 or newer (<code>syok update</code>).</p>
-      </div>
-      <div class="card dl">
-        <h3>JetBrains add-on</h3>
-        <p>IntelliJ IDEA, PyCharm, WebStorm and the others, 2024.3 and newer.</p>
-        <a class="btn primary" href="/syok-code/syok-code-jetbrains.zip" download>Download syok-code-jetbrains.zip</a>
-        <ol><li>In the editor, open Settings, then Plugins.</li><li>Click the gear icon.</li><li>Choose "Install Plugin from Disk...".</li></ol>
-        <p class="note">It needs the <code>syok</code> program. If it is missing, the add-on shows the one line that installs it.</p>
-      </div>
-      <div class="card dl">
-        <h3>Web</h3>
-        <p>Nothing to install. Open Syok Code in your browser and connect a GitHub repository.</p>
-        <a class="btn primary" href="/app/?code=build">Open Syok Code</a>
-        <p class="note">It needs a GitHub repository and a fine-grained GitHub token that you paste in yourself, limited to the repositories you choose. Part of the Syok AI plan, with a 14-day free trial and no card.</p>
-      </div>
-      <div class="card dl">
-        <h3>MCP server</h3>
-        <p>For Codex, Claude Code, Cursor or anything that speaks MCP.</p>
+        <p>sha256 is published at <a href="/syok-code/syok.js.sha256">/syok-code/syok.js.sha256</a>. Already have Bun? <a href="/syok-code/syok.js">Download syok.js</a> and run <code>bun syok.js</code>.</p></div>
+      <div class="card"><h3>Editors and the MCP server</h3>
+        <p>VS Code: open Extensions, the "..." menu, then "Install from VSIX...". JetBrains: Settings, Plugins, the gear icon, then "Install Plugin from Disk...". Both need the <code>syok</code> program; <code>syok update</code> keeps it current.</p>
+        <p>MCP server for Codex, Claude Code, Cursor or anything that speaks MCP:</p>
         <ol><li>In Syok, open Work, then API Keys, then Create key.</li><li>Keep the key in the <code>SYOK_API_KEY</code> environment variable.</li><li>Add the server. The exact lines, with your own address, are in Syok Code, Connect.</li></ol>
-        <a class="btn ghost" href="/app/?code=build">Open Syok Code</a>
-      </div>
+        <p>The web app needs a GitHub repository and a fine-grained token you paste in yourself. It is part of the Syok AI plan, with a 14-day free trial and no card.</p></div>
     </div>
   </div>
 </section>
 
-<section id="faq" class="sec alt">
-  <div class="wrap narrow">
-    <p class="eyebrow">FAQ</p>
-    <h2>Good questions</h2>
+<section id="faq" class="faq">
+  <div class="k"><div class="col">
+    <h2>Common questions</h2>
     <details><summary>Which AI does it use?</summary><p>Yours. Syok Code uses the provider keys you connected to Syok AI, and Syok's automatic switching moves to the next key when one is rate-limited or out of credit. Quick, Careful and Max decide how cheap or strong each member is.</p></details>
     <details><summary>Does it really never make things up?</summary><p>It can't present a file or version it didn't read as fact: those answers are held back and redone with the real file, and anything still unconfirmed is marked with a warning sign. The models can still be wrong about what the code <i>does</i>. That is why there is a vote, a security gate, your approval and your tests.</p></details>
     <details><summary>What does it need?</summary><p>A GitHub repository and a fine-grained GitHub token that you paste in yourself (limited to the repositories you choose). The token is encrypted in your own Syok storage. Tests run in your own CI, such as GitHub Actions.</p></details>
@@ -356,28 +275,40 @@
     <details><summary>Can the command-line version run dangerous commands?</summary><p>No. Some things are always blocked: <code>sudo</code>, <code>rm -rf /</code>, <code>curl ... | sh</code>, forced git push, and editing <code>.git</code>, <code>.env</code> or keys. It can only touch files inside the folder you started it in, and <code>/undo</code> restores every file changed in the session.</p></details>
     <details><summary>What are the limits?</summary><p>GitHub only for now. One plan changes up to six files. The live preview shows HTML (with its own CSS and JavaScript), Markdown and SVG from the repository, or any web address that allows being shown inside another page. It doesn't run your server.</p></details>
     <details><summary>Is it open source?</summary><p>Yes. Syok Code is open source under the MIT licence. The Syok name and logo are not covered by the licence.</p></details>
-  </div>
+  </div></div>
 </section>
 
-<section id="start" class="sec cta">
-  <div class="wrap center">
-    <h2>Let the AI engineer ship it, and let your tests decide</h2>
-    <div class="cta-row">
-      <a class="btn primary big" href="/app/?code=build">Open Syok Code</a>
-      <a class="btn ghost big" href="#downloads">Install the CLI</a>
-    </div>
+<section id="start" class="band">
+  <h2>Build something real in minutes</h2>
+  <p class="sub">Get started for free</p>
+  <div class="btns">
+    <a class="wb" href="#downloads">Download CLI</a>
+    <a class="wb" href="/syok-code/app">Open web app</a>
+    <a class="wb" href="/syok-code/syok-code.vsix" download>Install in VS Code</a>
   </div>
+  <div class="mark" aria-hidden="true">&lt;/&gt;</div>
 </section>
 </main>
 
 <footer>
-  <div class="wrap foot">
-    <div class="foot-b"><a class="brand" href="#top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a><p>The AI engineer that runs on your own keys.</p></div>
-    <div><h3>Product</h3><ul><li><a href="#showcase">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#downloads">Downloads</a></li><li><a href="#faq">FAQ</a></li><li><a href="/app/?code=build">Open Syok Code</a></li></ul></div>
-    <div><h3>Open source</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md">README</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></div>
-    <div><h3>Legal</h3><ul><li><a href="/terms-of-service">Terms</a></li><li><a href="/privacy-policy">Privacy</a></li><li><a href="/acceptable-use">Acceptable use</a></li><li><a href="/">Syok AI home</a></li></ul></div>
+  <div class="k">
+    <div class="fg">
+      <div><a class="brand" href="#top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a></div>
+      <div><h3>Product</h3><ul><li><a href="#showcase">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#pipeline">Pipeline</a></li><li><a href="#downloads">Downloads</a></li><li><a href="#faq">FAQ</a></li></ul></div>
+      <div><h3>For</h3><ul><li><a href="#downloads">Terminal users</a></li><li><a href="/syok-code/app">Web app</a></li><li><a href="/syok-code/app">Phone</a></li><li><a href="/syok-code/syok-code.vsix" download>VS Code</a></li><li><a href="/syok-code/syok-code-jetbrains.zip" download>JetBrains</a></li></ul></div>
+      <div><h3>Community</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></div>
+      <div><h3>Resources</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md">README</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="/terms-of-service">Terms</a></li><li><a href="/privacy-policy">Privacy</a></li><li><a href="/acceptable-use">Acceptable use</a></li></ul></div>
+      <div><h3>Social</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">GitHub issues</a></li><li><a href="/">Syok AI home</a></li></ul></div>
+    </div>
+    <div class="fe">
+      <p>Syok Code is MIT licensed. Part of Syok AI.</p>
+      <div class="sw" role="group" aria-label="Theme">
+        <button type="button" data-theme-set="system" aria-pressed="true">System</button>
+        <button type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
+        <button type="button" data-theme-set="light" aria-pressed="false">Light</button>
+      </div>
+    </div>
   </div>
-  <div class="wrap foot-end"><p>Syok Code is MIT licensed. Part of Syok AI.</p></div>
 </footer>
 </body>
 </html>
