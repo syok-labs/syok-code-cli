@@ -51,7 +51,7 @@ test("outgoing links come only from the allowed list", () => {
   const list = hrefs(html());
   expect(list.length).toBeGreaterThan(10);
   for (const l of list) {
-    const ok = exact.has(l) || l.startsWith("#") || /^https:\/\/github\.com\/syok-labs\/syok-code-cli\/(blob\/main\/|issues|releases)/.test(l);
+    const ok = exact.has(l) || l.startsWith("#") || /^https:\/\/github\.com\/syok-labs\/syok-code-cli\/(blob\/main\/|issues|releases)/.test(l) || /^\/syok-code\/docs\/([a-z-]+\/[a-z0-9-]+)?$/.test(l); // our own docs pages
     expect(ok, "link not allowed: " + l).toBe(true);
   }
 });
