@@ -2,20 +2,11 @@
   var root = document.documentElement;
   var KEY = "syok-code-theme";
   function saved() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
-  function systemLight() { return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches); }
-  function current() { return root.getAttribute("data-theme") || (systemLight() ? "light" : "dark"); }
   var s = saved();
   if (s === "light" || s === "dark") root.setAttribute("data-theme", s);
   root.classList.add("js");
 
   document.addEventListener("DOMContentLoaded", function () {
-    var t = document.getElementById("theme");
-    if (t) t.addEventListener("click", function () {
-      var next = current() === "light" ? "dark" : "light";
-      root.setAttribute("data-theme", next);
-      try { localStorage.setItem(KEY, next); } catch (e) {}
-    });
-
     // Copy buttons
     document.querySelectorAll("[data-copy]").forEach(function (b) {
       b.addEventListener("click", function () {

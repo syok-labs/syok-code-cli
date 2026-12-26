@@ -97,8 +97,12 @@ test("the app and the editor use their own base files, never the landing page's"
     expect(rd(f)).not.toMatch(/\/syok-code\/site\.(css|js)/);
   }
   expect(rd("app.html")).toContain('src="/syok-code/base.js"');
-  expect(rd("base.js")).toContain('getElementById("theme")'); // the app's light/dark button
-  expect(rd("app.html")).toContain('id="theme"');
+  // the app's light/dark choice lives in Settings (no button in a bar), saved under the key base.js reads at load
+  const app = rd("app.html"), dlg = app.slice(app.indexOf('<dialog id="settings"'), app.indexOf("</dialog>"));
+  expect([...dlg.matchAll(/name="appearance" value="([a-z]+)"/g)].map((m) => m[1])).toEqual(["light", "dark", "device"]);
+  expect(app).not.toContain('id="theme"');
+  expect(rd("base.js")).toContain('var KEY = "syok-code-theme";');
+  expect(rd("app.js")).toContain('var THEME_KEY = "syok-code-theme";');
 });
 
 test("the phone app's saved files are used only when offline", () => {

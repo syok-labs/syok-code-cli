@@ -1,6 +1,6 @@
 /* Syok Code service worker. Caches the app shell so the last page shows offline. */
-var CACHE = "syok-code-v2";
-var SHELL = ["app", "app.css", "app.js", "base.css", "base.js", "icon.svg", "manifest.webmanifest"];
+var CACHE = "syok-code-v3";
+var SHELL = ["app", "app.css", "app.js", "header-adapter.js", "base.css", "base.js", "icon.svg", "manifest.webmanifest"];
 var LATER = ["ide.html", "ide.css", "ide.js"];
 
 self.addEventListener("install", function (e) {
@@ -26,6 +26,9 @@ self.addEventListener("fetch", function (e) {
   var url = new URL(req.url);
   // Other addresses (for example the GitHub API) are never touched: they go straight to the network.
   if (url.origin !== self.location.origin) return;
+  // Only Syok Code's own files are saved. The shared header and the account bridge live outside /syok-code/
+  // and always come straight from the network.
+  if (url.pathname.indexOf("/syok-code/") !== 0) return;
 
   if (req.mode === "navigate") {
     e.respondWith(fetch(req).then(function (res) {

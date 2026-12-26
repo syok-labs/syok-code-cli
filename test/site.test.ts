@@ -17,7 +17,7 @@ const hrefs = (h: string) => [...h.matchAll(/<a\b[^>]*?\shref="([^"]*)"/g)].map(
 
 test("only the site files exist, within their size limits", () => {
     const files = readdirSync(DIR).sort();
-    expect(files).toEqual(["404.html", "app.css", "app.html", "app.js", "base.css", "base.js", "changelog.html", "cli.html", "downloads.html", "editors.html", "enterprise.html", "font.css", "icon.svg", "ide.css", "ide.html", "ide.js", "index.html", "manifest.webmanifest", "mobile.html", "pricing.html", "site.css", "site.js", "sw.js", "web.html"]);
+    expect(files).toEqual(["404.html", "app.css", "app.html", "app.js", "base.css", "base.js", "changelog.html", "cli.html", "downloads.html", "editors.html", "enterprise.html", "font.css", "header-adapter.js", "icon.svg", "ide.css", "ide.html", "ide.js", "index.html", "manifest.webmanifest", "mobile.html", "pricing.html", "site.css", "site.js", "sw.js", "web.html"]);
   expect(statSync(join(DIR, "index.html")).size).toBeLessThanOrEqual(60 * 1024);
   expect(statSync(join(DIR, "site.css")).size).toBeLessThanOrEqual(40 * 1024);
   expect(statSync(join(DIR, "site.js")).size).toBeLessThanOrEqual(10 * 1024);
@@ -28,6 +28,7 @@ test("only the site files exist, within their size limits", () => {
     expect(statSync(join(DIR, "ide.css")).size).toBeLessThanOrEqual(20 * 1024);
     expect(statSync(join(DIR, "ide.js")).size).toBeLessThanOrEqual(30 * 1024);
     expect(statSync(join(DIR, "sw.js")).size).toBeLessThanOrEqual(6 * 1024);
+    expect(statSync(join(DIR, "header-adapter.js")).size).toBeLessThanOrEqual(3 * 1024);
 });
 
 test("self-contained: nothing is loaded from another address, no shared theme files", () => {

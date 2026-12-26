@@ -4,6 +4,8 @@ var TOKEN_KEY = "syok-code-gh-token";
 var REPO_KEY = "syok-code-repo";
 var WORKFLOW = ".github/workflows/syok.yml";
 var TRIGGER = "@syok";
+var PANE_KEY = "syok-code-pane"; // "0" when the person hid the left pane
+var THEME_KEY = "syok-code-theme"; // the same key base.js reads
 
 // ---------- pure functions (tested without a page) ----------
 function escapeHtml(s) {
@@ -99,7 +101,10 @@ return { error: false, hooks: hooks, mcp: mcp };
 (function () {
 if (typeof document === "undefined" || !document.getElementById || !document.getElementById("session-list")) return;
 var $ = function (id) { return document.getElementById(id); };
-var state = { repo: DEFAULT_REPO, issue: null, runs: [], timer: null };
+var state = { repo: DEFAULT_REPO, issue: null, runs: [], timer: null, issues: [], route: 0 };
+var root = document.documentElement;
+var page = { handle: null }; // what the shared header needs to know about this page (header-adapter.js)
+function chrome() { if (page.handle) page.handle.refresh(); }
 function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; } }
 function setNote(id, t) { var e = $(id); if (e) e.textContent = t; }
 
@@ -123,18 +128,115 @@ return gh(path, init).then(function (res) { if (!res.ok) { var e = new Error("Gi
 }
 function showError(el, err) { el.innerHTML = '<div class="session-error">' + escapeHtml(err.message) + "</div>"; }
 
+function showEmpty() {
+state.issue = null;
+$("session-title").textContent = "Select a session";
+$("transcript").innerHTML = '<div class="empty-state">Select a session from the sidebar to view its transcript, or type a task below.</div>';
+markActive(); chrome();
+}
+function markActive() {
+var n = state.issue ? String(state.issue.number) : "";
+[].forEach.call($("session-list").children, function (c) { if (c.classList) c.classList.toggle("active", !!n && c.getAttribute("data-n") === n); });
+}
 function setRepo(r) {
-state.repo = r; state.issue = null;
+state.repo = r; state.issues = [];
 try { localStorage.setItem(REPO_KEY, r); } catch (e) {}
 $("composer-repo").textContent = r;
 $("repo-input").value = r;
 var sel = $("repo-select");
 if (![].some.call(sel.options, function (o) { return o.value === r; })) { var op = document.createElement("option"); op.value = r; op.textContent = r; sel.appendChild(op); }
 sel.value = r;
-$("session-title").textContent = "Select a session";
-$("transcript").innerHTML = '<div class="empty-state">Select a session from the sidebar to view its transcript, or type a task below.</div>';
+showEmpty();
 fetchSessions(); loadPanels();
 }
+
+// ---------- browser history: each repository and session is a step, so Back and Forward work ----------
+// Kept in history.state, so the address of the page stays as it is.
+function entry() { return { sc: 1, repo: state.repo, n: state.issue ? state.issue.number : 0 }; }
+function remember(replace) {
+if (!window.history || !history.pushState) return;
+var e = entry(), now = history.state;
+if (replace) history.replaceState(e, "");
+else if (!now || now.repo !== e.repo || now.n !== e.n) history.pushState(e, "");
+chrome();
+}
+function chooseRepo(r) { state.route++; setRepo(r); remember(); }
+function openSession(issue) { state.route++; closeDrawer(); loadSession(issue); remember(); }
+function newSession() { state.route++; closeDrawer(); showEmpty(); remember(); $("composer-input").focus(); }
+function goTo(e) {
+var ticket = ++state.route;
+if (e.repo !== state.repo) setRepo(e.repo);
+if (!e.n) { showEmpty(); return; }
+if (state.issue && state.issue.number === e.n) return;
+var known = state.issues.filter(function (i) { return i.number === e.n; })[0];
+if (known) { loadSession(known); return; }
+showEmpty();
+json("/repos/" + e.repo + "/issues/" + e.n).then(function (issue) { if (ticket === state.route) loadSession(issue); }).catch(function (err) { if (ticket === state.route) showError($("transcript"), err); });
+}
+
+// ---------- the left pane: hidden completely on a wide screen, a drawer on a narrow one ----------
+function narrow() { return !!(window.matchMedia && window.matchMedia("(max-width: 820px)").matches); }
+function paneOpen() { return narrow() ? $("app-sidebar").classList.contains("open") : !root.classList.contains("pane-off"); }
+function paneState() {
+var on = paneOpen(), t = $("sidebar-toggle");
+t.setAttribute("aria-expanded", String(on)); t.setAttribute("aria-label", on ? "Hide the left pane" : "Show the left pane");
+$("pane-scrim").hidden = !(on && narrow());
+chrome();
+}
+function setPane(on) {
+if (narrow()) $("app-sidebar").classList.toggle("open", on);
+else { root.classList.toggle("pane-off", !on); try { localStorage.setItem(PANE_KEY, on ? "1" : "0"); } catch (e) {} }
+paneState();
+}
+function closeDrawer() { if (narrow() && paneOpen()) setPane(false); }
+function paneWidth() { return $("app-sidebar").offsetWidth || 0; }
+
+// ---------- Settings: GitHub token and appearance ----------
+function savedTheme() { try { var t = localStorage.getItem(THEME_KEY); return t === "light" || t === "dark" ? t : "device"; } catch (e) { return "device"; } }
+function theme() { return root.getAttribute("data-theme") || (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"); }
+function setTheme(t) {
+if (t === "light" || t === "dark") { root.setAttribute("data-theme", t); try { localStorage.setItem(THEME_KEY, t); } catch (e) {} }
+else { root.removeAttribute("data-theme"); try { localStorage.removeItem(THEME_KEY); } catch (e) {} }
+chrome();
+}
+function openSettings() {
+var dlg = $("settings"), now = savedTheme();
+setNote("token-state", getToken() ? "A token is saved in this browser." : "No token saved in this browser.");
+$("token-input").value = "";
+[].forEach.call(document.querySelectorAll("input[name=appearance]"), function (i) { i.checked = i.value === now; });
+if (dlg.open) return;
+if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", "");
+}
+
+// ---------- the account row: a menu that holds Settings (and, on Syok's site, help and the Syok sign-in) ----------
+function ownMenu(on) { $("account-menu").hidden = !on; $("account-btn").setAttribute("aria-expanded", String(on)); }
+function accountMenu() {
+var h = page.handle, btn = $("account-btn");
+if (!h) { ownMenu($("account-menu").hidden); return; }
+ownMenu(false);
+h.bridge().then(function () {
+var a = h.account();
+h.menu(btn, [{ label: "Settings", run: openSettings }, { label: "Get help", run: function () { h.popup("help"); } }, 0,
+a.inn ? { label: "Log out of Syok", run: function () { h.signOut("/syok-code/"); } } : { label: "Sign in to Syok", href: a.signInUrl }]);
+});
+}
+
+// ---------- what the shared header asks for ----------
+page.theme = theme;
+page.path = function () {
+return [
+{ t: state.repo.split("/")[1] || state.repo, run: function () { setPane(true); var s = $("repo-select"); s.focus(); try { if (s.showPicker) s.showPicker(); } catch (e) {} } },
+{ t: state.issue ? state.issue.title : "Select a session" }
+];
+};
+page.pane = { open: paneOpen, toggle: function () { setPane(!paneOpen()); }, width: paneWidth };
+page.busy = function () { return !!$("composer-input").value.trim(); };
+page.search = function () {
+var out = [{ t: "New session", s: "Code", k: "new task start", run: newSession }, { t: "Settings", s: "Code", k: "github token appearance dark light theme install app", run: openSettings }];
+state.issues.forEach(function (i) { out.push({ t: i.title, s: "Session", k: "#" + i.number, run: function () { openSession(i); } }); });
+[].forEach.call($("repo-select").options, function (o) { out.push({ t: o.value, s: "Repository", k: "repo", run: function () { chooseRepo(o.value); } }); });
+return out;
+};
 
 function loadRepos() {
 var tk = getToken();
@@ -170,6 +272,7 @@ if (repo !== state.repo) return;
 state.runs = r[1];
 list.innerHTML = "";
 var issues = r[0].filter(function (i) { return !i.pull_request; });
+state.issues = issues;
 if (!issues.length) list.innerHTML = '<div class="session-loading">No tasks yet in this repository.</div>';
 issues.forEach(function (issue) {
 var st = statusFromRun(matchRun(state.runs, issue));
@@ -177,10 +280,10 @@ var cls = st && st !== "skipped" ? st : issue.state === "open" ? "needs-input" :
 var txt = { queued: "Queued", running: "Running", success: "Succeeded", failed: "Failed" }[st] || (issue.state === "open" ? "Open" : "Done");
 var item = document.createElement("div");
 item.className = "session-item" + (state.issue && state.issue.number === issue.number ? " active" : "");
-item.setAttribute("role", "button"); item.setAttribute("tabindex", "0");
+item.setAttribute("role", "button"); item.setAttribute("tabindex", "0"); item.setAttribute("data-n", String(issue.number));
 item.innerHTML = '<div class="session-title">' + escapeHtml(issue.title) + '</div><div class="session-time">#' + issue.number + " " + escapeHtml(formatTimeAgo(issue.updated_at)) + '</div><span class="session-status ' + cls + '">' + txt + "</span>";
-item.addEventListener("click", function () { loadSession(issue); });
-item.addEventListener("keydown", function (e) { if (e.key === "Enter") loadSession(issue); });
+item.addEventListener("click", function () { openSession(issue); });
+item.addEventListener("keydown", function (e) { if (e.key === "Enter") openSession(issue); });
 list.appendChild(item);
 });
 }).catch(function (err) { showError(list, err); });
@@ -189,6 +292,7 @@ list.appendChild(item);
 function loadSession(issue) {
 state.issue = issue;
 $("session-title").textContent = issue.title;
+markActive(); chrome();
 var tr = $("transcript");
 tr.innerHTML = '<div class="session-loading">Loading transcript...</div>';
 json("/repos/" + state.repo + "/issues/" + issue.number + "/comments?per_page=100").then(function (comments) {
@@ -240,7 +344,7 @@ if (!res.ok) throw new Error("GitHub answered " + res.status);
 return json("/repos/" + state.repo + "/issues", { method: "POST", body: JSON.stringify({ title: buildIssueTitle(text), body: buildIssueBody(text) }) }).then(function (iss) {
 inp.value = "";
 note.innerHTML = 'Started: <a href="' + escapeHtml(iss.html_url) + '" target="_blank" rel="noopener noreferrer">#' + iss.number + "</a>";
-fetchSessions(); loadSession(iss);
+fetchSessions(); openSession(iss);
 });
 }).catch(function (e) { note.textContent = e.message; });
 }
@@ -269,17 +373,25 @@ fill($("mcp-body"), d ? d.mcp : [], d && d.error ? ".syok/settings.json could no
 }
 
 function init() {
-var sidebarToggle = $("sidebar-toggle");
-sidebarToggle.addEventListener("click", function () { var o = document.querySelector(".app-sidebar").classList.toggle("open"); sidebarToggle.setAttribute("aria-expanded", String(o)); });
+try { if (localStorage.getItem(PANE_KEY) === "0") root.classList.add("pane-off"); } catch (e) {}
+$("sidebar-toggle").addEventListener("click", function () { setPane(!paneOpen()); });
+$("pane-scrim").addEventListener("click", function () { setPane(false); });
+document.addEventListener("keydown", function (e) { if (e.key !== "Escape") return; if (!$("account-menu").hidden) { ownMenu(false); $("account-btn").focus(); } else if (!$("settings").open) closeDrawer(); });
+window.addEventListener("resize", function () { if (!narrow()) $("app-sidebar").classList.remove("open"); paneState(); });
 var rp = $("right-panel-toggle");
 rp.addEventListener("click", function () { var o = $("right-panel").classList.toggle("open"); rp.setAttribute("aria-expanded", String(o)); });
+$("right-panel-close").addEventListener("click", function () { $("right-panel").classList.remove("open"); rp.setAttribute("aria-expanded", "false"); rp.focus(); });
 var tabs = document.querySelectorAll(".panel-tabs [role=tab]");
 tabs.forEach(function (btn) { btn.addEventListener("click", function () { tabs.forEach(function (b) { var on = b === btn; b.setAttribute("aria-selected", on ? "true" : "false"); b.tabIndex = on ? 0 : -1; var p = $(b.getAttribute("aria-controls")); if (p) p.hidden = !on; }); }); });
-$("new-session").addEventListener("click", function () { $("composer-input").focus(); });
+$("new-session").addEventListener("click", newSession);
 $("refresh-session").addEventListener("click", function () { fetchSessions(); if (state.issue) loadSession(state.issue); });
 $("copy-link").addEventListener("click", function () { if (state.issue && navigator.clipboard) navigator.clipboard.writeText(state.issue.html_url).catch(function () {}); });
-var dlg = $("settings");
-$("open-settings").addEventListener("click", function () { setNote("token-state", getToken() ? "A token is saved in this browser." : "No token saved in this browser."); $("token-input").value = ""; if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", ""); });
+$("account-btn").addEventListener("click", accountMenu);
+$("open-settings").addEventListener("click", function () { ownMenu(false); openSettings(); });
+document.addEventListener("mousedown", function (e) { if (!$("account-menu").hidden && !$("account-menu").contains(e.target) && !$("account-btn").contains(e.target)) ownMenu(false); });
+[].forEach.call(document.querySelectorAll("input[name=appearance]"), function (i) { i.addEventListener("change", function () { if (i.checked) setTheme(i.value); }); });
+var light = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
+if (light && light.addEventListener) light.addEventListener("change", chrome);
 $("token-save").addEventListener("click", function () {
 var v = $("token-input").value.trim();
 if (!v) { setNote("token-state", "Paste a token first."); return; }
@@ -287,15 +399,21 @@ try { localStorage.setItem(TOKEN_KEY, v); } catch (e) { setNote("token-state", "
 $("token-input").value = ""; setNote("token-state", "Saved in this browser."); loadRepos(); fetchSessions();
 });
 $("token-forget").addEventListener("click", function () { try { localStorage.removeItem(TOKEN_KEY); } catch (e) {} $("token-input").value = ""; setNote("token-state", "Token removed from this browser."); loadRepos(); });
-$("repo-select").addEventListener("change", function () { setRepo($("repo-select").value); });
-function useTyped() { var r = parseRepo($("repo-input").value); if (!r) { setNote("repo-note", "Type it as owner/name, for example " + DEFAULT_REPO + "."); return; } setRepo(r); }
+$("repo-select").addEventListener("change", function () { chooseRepo($("repo-select").value); });
+function useTyped() { var r = parseRepo($("repo-input").value); if (!r) { setNote("repo-note", "Type it as owner/name, for example " + DEFAULT_REPO + "."); return; } chooseRepo(r); }
 $("repo-use").addEventListener("click", useTyped);
 $("repo-input").addEventListener("keydown", function (e) { if (e.key === "Enter") useTyped(); });
 $("composer-input").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
 document.querySelector(".send").addEventListener("click", send);
 var saved = ""; try { saved = parseRepo(localStorage.getItem(REPO_KEY)) || ""; } catch (e) {}
-state.repo = saved || DEFAULT_REPO;
+var was = window.history && history.state && history.state.sc ? history.state : null; // a reload keeps its place
+state.repo = (was && parseRepo(was.repo)) || saved || DEFAULT_REPO;
 loadRepos(); setRepo(state.repo);
+if (was && was.n) goTo(was); else remember(true);
+window.addEventListener("popstate", function (e) { if (e.state && e.state.sc && parseRepo(e.state.repo)) { goTo(e.state); chrome(); } });
+paneState();
+window.SyokCodePage = page;
+if (window.dispatchEvent && window.Event) window.dispatchEvent(new window.Event("syok-code-page"));
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 /* Paste at the end of the existing IIFE in app.js, before the closing "})();". */
@@ -315,11 +433,11 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
     n.hidden = true;
     return n;
   }
-  var bar = document.querySelector(".nav-r") || document.body;
+  var bar = document.getElementById("install-slot") || document.body; // in Settings
   var btn = el("button", "install-app", "Install app");
   btn.type = "button";
   btn.className = "btn";
-  bar.insertBefore(btn, bar.firstChild);
+  bar.appendChild(btn);
   var deferred = null;
   window.addEventListener("beforeinstallprompt", function (ev) {
     ev.preventDefault();
