@@ -17,7 +17,7 @@ const hrefs = (h: string) => [...h.matchAll(/<a\b[^>]*?\shref="([^"]*)"/g)].map(
 
 test("only the site files exist, within their size limits", () => {
     const files = readdirSync(DIR).sort();
-    expect(files).toEqual(["app.css", "app.html", "app.js", "icon.svg", "ide.css", "ide.html", "ide.js", "index.html", "manifest.webmanifest", "site.css", "site.js", "sw.js"]);
+    expect(files).toEqual(["app.css", "app.html", "app.js", "base.css", "base.js", "icon.svg", "ide.css", "ide.html", "ide.js", "index.html", "manifest.webmanifest", "site.css", "site.js", "sw.js"]);
   expect(statSync(join(DIR, "index.html")).size).toBeLessThanOrEqual(60 * 1024);
   expect(statSync(join(DIR, "site.css")).size).toBeLessThanOrEqual(40 * 1024);
   expect(statSync(join(DIR, "site.js")).size).toBeLessThanOrEqual(10 * 1024);
@@ -42,7 +42,9 @@ test("self-contained: nothing is loaded from another address, no shared theme fi
   }
   expect(j).not.toMatch(/\bimport\s*\(|importScripts|XMLHttpRequest/);
   for (const bad of ["/theme.css", "/theme.js", "/icons/"]) { expect(h).not.toContain(bad); expect(c).not.toContain(bad); }
-  expect(h).toContain('href="/syok-code/site.css"'); expect(h).toContain('src="/syok-code/site.js"');
+  // The address carries the file's own fingerprint, so a new page never meets an old saved copy.
+  const v = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex").slice(0, 10);
+  expect(h).toContain(`href="/syok-code/site.css?v=${v(c)}"`); expect(h).toContain(`src="/syok-code/site.js?v=${v(j)}"`);
   expect(existsSync(join(DIR, "site.css"))).toBe(true); expect(existsSync(join(DIR, "site.js"))).toBe(true);
 });
 
