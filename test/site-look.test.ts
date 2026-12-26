@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 const DIR = join(import.meta.dir, "..", "site");
 const rd = (f: string) => readFileSync(join(DIR, f), "utf8");
-const html = rd("index.html"), css = rd("site.css"), js = rd("site.js");
+const html = rd("index.html"), css = rd("site.css"), font = rd("font.css"), js = rd("site.js");
 
 test("page background variable and text colors", () => {
   expect(css).toMatch(/--k-bg:#f2f1f4/);
@@ -24,8 +24,8 @@ test("primary button is #9046ff with a 16px radius and 48px height", () => {
 test("plain body text; headings and buttons use the built-in rounded font", () => {
   expect(css).toMatch(/--k-mono:ui-monospace,"SF Mono","Cascadia Mono","Roboto Mono",Menlo,Consolas,"Liberation Mono",monospace/);
   expect(css).toMatch(/body\{[^}]*font:16px\/24px var\(--k-sans\)/);
-  expect(html).toMatch(/@font-face\{font-family:"Syok Sono";src:url\(data:font\/woff2;base64,/);
-  expect(html).toContain("SIL Open Font License");
+  expect(font).toMatch(/@font-face\{font-family:"Syok Sono";src:url\(data:font\/woff2;base64,/);
+  expect(font).toContain("SIL Open Font License");
   expect(css).toMatch(/h1\{font-size:60px;line-height:66px/);
 });
 

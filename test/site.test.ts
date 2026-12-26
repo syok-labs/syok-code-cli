@@ -17,7 +17,7 @@ const hrefs = (h: string) => [...h.matchAll(/<a\b[^>]*?\shref="([^"]*)"/g)].map(
 
 test("only the site files exist, within their size limits", () => {
     const files = readdirSync(DIR).sort();
-    expect(files).toEqual(["app.css", "app.html", "app.js", "base.css", "base.js", "icon.svg", "ide.css", "ide.html", "ide.js", "index.html", "manifest.webmanifest", "site.css", "site.js", "sw.js"]);
+    expect(files).toEqual(["404.html", "app.css", "app.html", "app.js", "base.css", "base.js", "changelog.html", "cli.html", "downloads.html", "editors.html", "enterprise.html", "font.css", "icon.svg", "ide.css", "ide.html", "ide.js", "index.html", "manifest.webmanifest", "mobile.html", "pricing.html", "site.css", "site.js", "sw.js", "web.html"]);
   expect(statSync(join(DIR, "index.html")).size).toBeLessThanOrEqual(60 * 1024);
   expect(statSync(join(DIR, "site.css")).size).toBeLessThanOrEqual(40 * 1024);
   expect(statSync(join(DIR, "site.js")).size).toBeLessThanOrEqual(10 * 1024);
@@ -49,7 +49,7 @@ test("self-contained: nothing is loaded from another address, no shared theme fi
 });
 
 test("outgoing links come only from the allowed list", () => {
-  const exact = new Set(["/syok-code/install.sh", "/syok-code/install.ps1", "/syok-code/syok.js", "/syok-code/syok.js.sha256", "/syok-code/syok-code.vsix", "/syok-code/syok-code-jetbrains.zip", "/syok-code/app", "/app/?code=build", "/", "/terms-of-service", "/privacy-policy", "/acceptable-use", GH]);
+  const exact = new Set(["/syok-code/install.sh", "/syok-code/install.ps1", "/syok-code/syok.js", "/syok-code/syok.js.sha256", "/syok-code/syok-code.vsix", "/syok-code/syok-code-jetbrains.zip", "/syok-code/app", "/syok-code/pricing", "/syok-code/enterprise", "/syok-code/downloads", "/syok-code/cli", "/syok-code/editors", "/syok-code/web", "/syok-code/mobile", "/syok-code/changelog", "/app/?code=build", "/", "/terms-of-service", "/privacy-policy", "/acceptable-use", GH]);
   const list = hrefs(html());
   expect(list.length).toBeGreaterThan(10);
   for (const l of list) {
