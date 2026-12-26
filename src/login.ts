@@ -94,7 +94,7 @@ export async function login(o: LoginOpts): Promise<LoginResult> {
     const ap = addressProblem(base), ks = keyShape(key);
     if (ap || !ks.ok) return { ok: false, message: `The browser sent something unusable (${ap || ks.text}). Nothing was saved.` };
     if (o.save !== false) writeConfig(o.home, { ...readConfig(o.home), base: base.replace(/\/+$/, ""), key });
-    return { ok: true, base, key, keyName: got.keyName, message: `Signed in. Syok Code will use ${got.keyName ? `the key "${got.keyName}"` : "a key made for this computer"}${o.save !== false ? ", saved in .syok/config.json in your home folder (only you can read it)" : ""}. You can see or revoke it in Syok, Work, API Keys.` };
+    return { ok: true, base, key, keyName: got.keyName, message: `Signed in. Syok Code will use ${got.keyName ? `the key "${got.keyName}"` : "a key made for this computer"}${o.save !== false ? ", saved in .syok/config.json in your home folder (only you can read it)" : ""}. You can see or revoke it in Syok, Home, API Keys.` };
   }
   return { ok: false, message: "Stopped waiting: the code has expired. Run syok login again." };
 }

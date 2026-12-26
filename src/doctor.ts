@@ -17,8 +17,8 @@ export interface DoctorOpts {
 }
 const modelsUrl = (base: string) => chatUrl(base).replace(/\/chat\/completions$/, "/models");
 /** Where a beginner finds the address and the key in Syok (kept in one place so every message says the same). */
-export const WHERE_ADDRESS = "In Syok open Work, then API Keys, and copy the Base URL under \"Connection details\"";
-export const WHERE_KEY = "In Syok open Work, then API Keys, and press Create key (it is shown once)";
+export const WHERE_ADDRESS = "In Syok open Home, then API Keys, and copy the Base URL under \"Connection details\"";
+export const WHERE_KEY = "In Syok open Home, then API Keys, and press Create key (it is shown once)";
 /** What is wrong with the address, or "" when it looks right. */
 export function addressProblem(base: string): string {
   const b = base.trim(); if (!b) return "no address is set";

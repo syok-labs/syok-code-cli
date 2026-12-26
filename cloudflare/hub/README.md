@@ -77,7 +77,7 @@ Chats sometimes send the same message twice. With the `SEEN` KV store (the deplo
 1. In your repository folder run `syok hub init --with-action`. It writes `cloudflare/hub/**`, `.github/workflows/syok-hub-deploy.yml`, `slack-app-manifest.json` and, because of `--with-action`, also `.github/workflows/syok.yml` (the `@syok` workflow, the same file `syok github-action` writes). Without `--with-action` the `@syok` workflow is not written. Files that already exist are kept; add `--force` to replace them.
 2. In GitHub: Settings > Secrets and variables > Actions > New repository secret. Add `CLOUDFLARE_API_TOKEN` (permissions Workers Scripts: Edit and Workers KV Storage: Edit) and `CLOUDFLARE_ACCOUNT_ID`.
 3. Add `SLACK_SIGNING_SECRET`, `GITHUB_TOKEN_FOR_HUB` and `ALLOWED_SLACK_USERS` (required). Add any chat secrets from the tables above (all optional).
-4. Add `SYOK_BASE_URL` and `SYOK_API_KEY` (from Syok, Work, API Keys) for the `@syok` job.
+4. Add `SYOK_BASE_URL` and `SYOK_API_KEY` (from Syok, Home, API Keys) for the `@syok` job.
 5. Commit and push. In the Actions tab, run "Syok hub deploy". The log shows your Worker address.
 6. Open the Worker address in a browser: it says "Syok hub is running". Then connect the chat you want using the tables above.
 
