@@ -73,7 +73,7 @@ h3{font-size:19px}
 .tool-row.tool-pr{border-left:3px solid var(--ok)}
 .tool-row.tool-error{border-left:3px solid var(--bad)}
 .tool-icon{width:20px;height:20px;flex-shrink:0}
-.tool-content{flex:1}
+.tool-content{flex:1;min-width:0}
 .tool-title{font-weight:600;font-size:13px;margin-bottom:4px}
 .tool-desc{font-size:13px;color:var(--mu)}
 .composer{border-top:1px solid var(--bd);padding:16px 20px}

@@ -269,7 +269,7 @@ var list = $("session-list");
 list.innerHTML = '<div class="session-loading">Loading sessions...</div>';
 var repo = state.repo;
 Promise.all([
-json("/repos/" + repo + "/issues?state=all&per_page=30"),
+json("/repos/" + repo + "/issues?state=all&per_page=100"), // pull requests come in the same list and are left out below
 json("/repos/" + repo + "/actions/workflows/syok.yml/runs?per_page=50").then(function (d) { return d.workflow_runs || []; }, function (e) { if (e.rate) throw e; return []; }),
 // One call for the job's comments on every issue (60 calls per hour without a token).
 Jobs ? json("/repos/" + repo + "/issues/comments?per_page=100&sort=created&direction=desc").then(Jobs.newestResults, function (e) { if (e.rate) throw e; return {}; }) : {}
