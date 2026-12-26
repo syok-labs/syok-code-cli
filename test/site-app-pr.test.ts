@@ -202,3 +202,8 @@ test("a comment by anyone else with a made-up branch: no button, no request", as
     expect(p.badge()).toContain(">Failed</span>");
   }
 });
+
+test("the task list asks for 100 entries (pull requests share it), and long code lines do not push the conversation sideways", () => {
+  expect(readFileSync(join(import.meta.dir, "../site/app.js"), "utf8")).toContain('"/issues?state=all&per_page=100"');
+  expect(readFileSync(join(import.meta.dir, "../site/app.css"), "utf8")).toContain(".tool-content{flex:1;min-width:0}");
+});
