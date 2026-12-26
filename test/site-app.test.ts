@@ -22,6 +22,12 @@ test("renderBody supports code blocks, inline code, https links, line breaks onl
   expect(out).toContain("<pre><code>let x = &#39;&lt;b&gt;&#39;;\n</code></pre>");
   expect(A.renderBody('[x](https://a.test" onmouseover="1)')).not.toMatch(/<a [^>]*onmouseover/);
 });
+test("renderBody hides the job's own marks, shows bold, and folds the run log; nothing in them can become a tag", () => {
+  const out = A.renderBody("**Not finished** `**x**`\n\n<!-- syok-code -->\n\n<details><summary>Run log <b></summary>\n\n<!-- syok-stats -->\n```json\n{\"a\": \"<!-- kept --><img>\"}\n```\n</details>");
+  expect(out).toContain("<strong>Not finished</strong>"); expect(out).toContain("<code>**x**</code>"); expect(out).not.toContain("syok-code"); expect(out).not.toContain("syok-stats");
+  expect(out).toContain("<details><summary>Run log &lt;b&gt;</summary>"); expect(out).toContain("&lt;!-- kept --&gt;&lt;img&gt;"); expect(out.match(/<\/?details>/g)).toHaveLength(2);
+  expect(A.renderBody("<details><summary>x")).not.toContain("<details>"); expect(A.renderBody("**<script>**")).toBe("<strong>&lt;script&gt;</strong>");
+});
 test("trigger text and issue title", () => {
   expect(A.buildIssueBody("  fix the bug ")).toBe("@syok fix the bug");
   expect(A.buildIssueTitle("x".repeat(100))).toHaveLength(70);
