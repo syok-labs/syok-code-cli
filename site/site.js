@@ -49,6 +49,26 @@
     });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeAll(); });
 
+    // Plans pop-up: reads the plans from the pricing page, so there is one place with prices.
+    document.querySelectorAll("a[data-plans]").forEach(function (a) {
+      a.addEventListener("click", function (e) {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button || document.getElementById("plans") || !window.HTMLDialogElement) return;
+        e.preventDefault();
+        fetch(a.href).then(function (r) { if (!r.ok) throw 0; return r.text(); }).then(function (t) {
+          var p = new DOMParser().parseFromString(t, "text/html").getElementById("plans");
+          if (!p) throw 0;
+          var d = document.createElement("dialog");
+          d.className = "pop"; d.setAttribute("aria-labelledby", "pop-t");
+          d.innerHTML = '<div class="pop-h"><h2 id="pop-t">Syok plans</h2><button class="ib" type="button" aria-label="Close">&#10005;</button></div>';
+          d.appendChild(document.importNode(p, true));
+          d.insertAdjacentHTML("beforeend", '<a class="more" href="/syok-code/pricing">See the full pricing page &gt;</a>');
+          d.addEventListener("click", function (ev) { if (ev.target === d || ev.target.closest(".pop-h button")) d.close(); });
+          d.addEventListener("close", function () { d.remove(); a.focus(); });
+          document.body.appendChild(d); d.showModal();
+        }).catch(function () { location.href = a.href; });
+      });
+    });
+
     // Copy buttons
     document.querySelectorAll("[data-copy]").forEach(function (b) {
       var label = b.textContent;

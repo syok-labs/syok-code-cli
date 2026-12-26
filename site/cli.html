@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Command line: Syok Code</title>
+<meta name="description" content="Syok Code in your terminal: an AI coding agent that reads your project, edits files, runs tests and asks before it changes anything." />
+<link rel="canonical" href="https://syok-ai.com/syok-code/cli" />
+<meta property="og:title" content="Command line: Syok Code" />
+<meta property="og:description" content="Syok Code in your terminal: an AI coding agent that reads your project, edits files, runs tests and asks before it changes anything." />
+<link rel="icon" href="/syok-code/icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/syok-code/font.css?v=68ce3c7a46" />
+<link rel="stylesheet" href="/syok-code/site.css?v=0eb63c6a55" />
+<script src="/syok-code/site.js?v=7738dc0a71"></script>
+</head>
+<body>
+<svg class="sr" width="0" height="0" aria-hidden="true"><defs>
+<symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11m-5-4 5 5 5-5M5 20h14"/></symbol>
+<symbol id="i-q" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+<symbol id="i-v" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-s" viewBox="0 0 24 24"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></symbol>
+<symbol id="i-c" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+<symbol id="i-go" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+</defs></svg>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="brand" href="/syok-code/#top" aria-label="Syok Code, back to top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
+  <nav aria-label="Main">
+    <ul class="menu">
+      <li class="dd"><button type="button" aria-expanded="false">Apps <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="/syok-code/cli">Command line</a></li><li><a href="/syok-code/web">Web app</a></li><li><a href="/syok-code/mobile">Phone app</a></li><li><a href="/syok-code/editors">Editors</a></li></ul></li>
+      <li><a href="/syok-code/enterprise">Enterprise</a></li>
+      <li><a href="/syok-code/pricing" data-plans>Pricing</a></li>
+      <li><a href="/syok-code/docs/">Docs</a></li>
+      <li class="dd"><button type="button" aria-expanded="false">Community <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></li>
+      <li class="dd"><button type="button" aria-expanded="false">Resources <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="/syok-code/docs/getting-started/first-project">Quick start</a></li><li><a href="/syok-code/changelog">Changelog</a></li><li><a href="/syok-code/#faq">FAQ</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="/privacy-policy">Privacy</a></li></ul></li>
+    </ul>
+  </nav>
+  <div class="bar-r">
+    <a class="ib" href="/syok-code/docs/" aria-label="Search the docs"><svg class="i" aria-hidden="true"><use href="#i-q"/></svg></a>
+    <a class="kb out signin" href="/syok-code/app">Sign in</a>
+    <a class="kb dark" href="/syok-code/downloads">Downloads</a>
+    <button class="ib menu-btn" id="menu-btn" type="button" aria-label="Open the menu" aria-expanded="false"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </div>
+</header>
+
+<main id="main">
+<section class="ph cli-hero"><div class="k">
+  <h1>Plan, edit and test <br />right in your terminal</h1>
+  <p class="lede">Syok Code reads your project, edits files, runs your tests and fixes what it broke. By default it asks before it changes anything. It uses your own AI keys through Syok.</p>
+  <div class="cli-get">
+    <a class="pb" href="/syok-code/downloads">Download CLI <svg class="i" aria-hidden="true"><use href="#i-dl"/></svg></a>
+    <div class="inst">
+      <div role="tablist" aria-label="Install command for your computer" hidden>
+        <button role="tab" type="button" id="tab-mac" aria-controls="panel-mac" aria-selected="true">Mac and Linux</button>
+        <button role="tab" type="button" id="tab-win" aria-controls="panel-win" aria-selected="false" tabindex="-1">Windows</button>
+      </div>
+      <div role="tabpanel" id="panel-mac" aria-labelledby="tab-mac" class="cmd"><code>curl -fsSL https://syok-ai.com/syok-code/install.sh | sh</code><button class="cp" type="button" data-copy="curl -fsSL https://syok-ai.com/syok-code/install.sh | sh">Copy</button></div>
+      <div role="tabpanel" id="panel-win" aria-labelledby="tab-win" class="cmd"><code>irm https://syok-ai.com/syok-code/install.ps1 | iex</code><button class="cp" type="button" data-copy="irm https://syok-ai.com/syok-code/install.ps1 | iex">Copy</button></div>
+    </div>
+  </div>
+  <p class="fine">Then run <code>syok login</code>, open your project folder and type <code>syok</code>.</p>
+</div></section>
+<section><div class="k">
+  <div class="card cli-big" role="img" aria-label="Drawing of a syok session: a task is typed, files are read, the provider switches, an edit is shown as a diff and approved, and the project check passes.">
+        <div class="tb"><i></i><i></i><i></i><span>syok (example)</span></div>
+<pre class="term cli-t"><span class="m">$ </span>syok
+Syok Code in /home/you/acme/shop  (mode: ask, model: syok-coder). Type /help.
+
+<span class="m">&gt; </span>fix the failing test
+
+<span class="d">&gt; read_file {"path":"src/cart.ts"}</span>
+<span class="d">&gt; run_command {"command":"npm test"}</span>
+<span class="d">(switched provider: groq -&gt; gemini, after 2 attempts)</span>
+<span class="d">&gt; edit_file {"path":"src/cart.ts", ...}</span>
+
+Allow edit src/cart.ts?
+--- src/cart.ts
++++ src/cart.ts
+<span class="del">-  total += item.qty * item.price;</span><span class="add">+  if (item.qty &gt; 0) total += item.qty * item.price;</span>[y/N] <span class="m">y</span>
+
+<span class="d">&gt; run_command {"command":"npm test"}</span>
+&gt; project check: npm run typecheck  (from the "typecheck" script in package.json)
+<span class="ok">(project check passed)</span>
+
+The cart no longer adds negative quantities. The tests pass.
+<span class="d">(5 steps, files changed: src/cart.ts; project check passed (npm run typecheck))</span>
+<span class="d">(5 AI calls, 12k tokens in, 1.4k out; answered by groq / llama (2 steps), gemini / flash (3 steps))</span></pre>
+      </div>
+</div></section>
+<section><div class="k">
+  <article class="row">
+      <div class="rt">
+        <h2>See the plan first, approve each change</h2>
+        <p>Plan mode reads your project and writes a plan without changing anything. In the default mode, every edit is shown as a diff and waits for your yes.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg>Four modes: ask, accept-edits, plan and auto</li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg>Safe commands such as tests run without a question</li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg>sudo, forced git push and editing .env stay blocked</li>
+        </ul>
+        <a class="more" href="/syok-code/docs/core/permissions">How permissions work &gt;</a>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a terminal: plan mode shows a short numbered plan and asks before carrying it out.">
+        <div class="tb"><i></i><i></i><i></i><span>plan mode (example)</span></div>
+<pre class="term cli-t"><span class="m">&gt; </span>/plan add a --verbose flag
+
+<span class="d">&gt; search {"pattern":"parseArgs"}</span>
+<span class="d">&gt; read_file {"path":"src/cli.ts"}</span>
+
+1. src/cli.ts: read the --verbose flag.
+2. src/log.ts: print details when it is on.
+3. Check it with npm test.
+
+Allow carry out this plan (changes allowed in mode ask)?
+[y/N]</pre>
+      </div>
+  </article>
+  <article class="row flip">
+      <div class="rt">
+        <h2>Specs, workflows and hooks</h2>
+        <p>Turn an idea into requirements, a design and a task list before any code. Save a repeatable job as a workflow. Add your own commands around what the AI does.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span><code>syok spec "Add a login page"</code></span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span><code>syok workflow init</code>, then <code>run</code></span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg>Hooks can format a file, block a tool or require tests</li>
+        </ul>
+        <a class="more" href="/syok-code/docs/core/spec-mode">Read about specs &gt;</a>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a workflow run: a plan step, a build step reviewed in a loop, and a test gate, followed by a hook that formats edited files.">
+        <div class="tb"><i></i><i></i><i></i><span>workflow (example)</span></div>
+<ul class="steps cli-steps">
+          <li><span class="c">1</span>plan: an AI worker writes a plan</li>
+          <li><span class="c">2</span>build: a worker builds, two reviewers check<em>up to 2 passes</em></li>
+          <li><span class="c">3</span>check: run npm test<em>gate</em></li>
+          <li><span class="c">+</span>Your hook: format the file after each edit<em>PostToolUse</em></li>
+        </ul>
+      </div>
+  </article>
+  <article class="row">
+      <div class="rt">
+        <h2>Run it in scripts and CI</h2>
+        <p>Headless mode runs one task with no chat window, prints the result and exits. With no terminal there is nobody to ask, so anything that needs a yes is declined.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg>Plain text, one JSON object, or a live JSON stream</li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg>Set SYOK_BASE_URL and SYOK_API_KEY as secrets</li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg>Stop at a set time with <code>--stop-by</code></li>
+        </ul>
+        <a class="more" href="/syok-code/docs/surfaces/headless-and-ci">Headless and CI guide &gt;</a>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a terminal: a single task is run with syok -p and another prints JSON for a script.">
+        <div class="tb"><i></i><i></i><i></i><span>script</span></div>
+<pre class="term cli-t"><span class="d"># one task, then exit</span>
+<span class="m">$ </span>syok -p "fix the failing test" --mode accept-edits
+
+<span class="d"># read the task from a pipe, print JSON</span>
+<span class="m">$ </span>echo "add a --verbose flag" | syok -p - --json
+
+<span class="d"># one JSON object per line, live</span>
+<span class="m">$ </span>syok -p "fix the failing test" --output-format stream-json
+
+<span class="d"># exit code 0: finished or answered</span>
+<span class="d"># exit code 1: stopped early or failed</span></pre>
+      </div>
+  </article>
+  <article class="row flip">
+      <div class="rt">
+        <h2>Pick up where you left off</h2>
+        <p>Every chat is saved in your project. A checkpoint is saved before each message, so you can step back.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span><code>--continue</code> and <code>--resume</code> reopen a chat</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span><code>/rewind</code> puts files and chat back to a point</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span><code>/undo</code> restores files changed in the session</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg>Changes made by commands the AI ran are not tracked</li>
+        </ul>
+        <a class="more" href="/syok-code/docs/core/checkpoints-undo-compaction">Checkpoints and undo &gt;</a>
+      </div>
+      <div class="card" role="img" aria-label="Drawing of a terminal: checkpoints are listed, one is rewound, and all changes are undone.">
+        <div class="tb"><i></i><i></i><i></i><span>sessions and undo (example)</span></div>
+<pre class="term cli-t"><span class="m">&gt; </span>/checkpoints
+  1. fix the failing test   (10:02:11, 0 files tracked)
+  2. add a --verbose flag   (10:09:40, 1 files tracked)
+
+<span class="m">&gt; </span>/rewind 2
+Rewound to checkpoint 2. Restored: src/cli.ts
+
+<span class="m">&gt; </span>/undo
+Restored: src/cart.ts
+
+<span class="m">&gt; </span>/exit
+
+<span class="m">$ </span>syok --continue</pre>
+      </div>
+  </article>
+  <div class="sec-h"><h2>Add your own tools and know-how</h2></div>
+  <div class="g3">
+    <div class="card"><h3>MCP tool servers</h3><p>Connect a program on your computer or a hosted service, for example a browser or Blender. The AI asks before using its tools, unless you allow them or use auto mode.</p><a class="more" href="/syok-code/docs/extend/mcp">Set up a tool server &gt;</a></div>
+    <div class="card"><h3>Skills</h3><p>A skill is a text file of instructions for one kind of task. Skills written for Claude Code in <code>.claude/skills</code> work as they are.</p><a class="more" href="/syok-code/docs/extend/skills">Write a skill &gt;</a></div>
+    <div class="card"><h3>Plugins</h3><p>A plugin bundles skills, commands and helpers. Hooks and tool servers inside one stay off until you say yes.</p><a class="more" href="/syok-code/docs/extend/plugins">Find and add plugins &gt;</a></div>
+  </div>
+</div></section>
+<section class="faq"><div class="k"><div class="col">
+    <h2>Command line questions</h2>
+    <details><summary>Do I need to install anything else first?</summary><p>No. The one-line installer puts a private copy of the Bun runtime, the program and the <code>syok</code> command in the <code>.syok</code> folder of your home folder. Run <code>syok update</code> to get the newest version.</p></details>
+    <details><summary>What does it cost?</summary><p>Syok Code is free and open source. Automatic key switching needs a Syok key, which is part of the 14-day trial and the paid plans. See <a href="/syok-code/pricing" data-plans>pricing</a>.</p></details>
+    <details><summary>Can the AI touch files outside my project?</summary><p>Its file tools only work inside the folder you started in. On Mac and Linux, commands are also confined by default: they can read the computer but write only in the project, the temporary folder and a few download cache folders.</p></details>
+</div></div></section>
+<section class="band">
+  <h2>Try it in your own project</h2>
+  <p class="sub">Install, sign in, type what you want.</p>
+  <div class="btns"><a class="wb" href="/syok-code/downloads">Download CLI</a><a class="wb" href="/syok-code/docs/getting-started/first-project">Read the quick start</a></div>
+
+</section>
+<div style="height:40px"></div>
+</main>
+
+<footer>
+  <div class="k">
+    <div class="fg">
+      <div><a class="brand" href="/syok-code/#top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a></div>
+      <div><h3>Product</h3><ul><li><a href="/syok-code/#showcase">How it works</a></li><li><a href="/syok-code/#features">Features</a></li><li><a href="/syok-code/pricing" data-plans>Pricing</a></li><li><a href="/syok-code/enterprise">Enterprise</a></li><li><a href="/syok-code/downloads">Downloads</a></li><li><a href="/syok-code/changelog">Changelog</a></li><li><a href="/syok-code/#faq">FAQ</a></li></ul></div>
+      <div><h3>For</h3><ul><li><a href="/syok-code/cli">Terminal users</a></li><li><a href="/syok-code/web">Web app</a></li><li><a href="/syok-code/mobile">Phone</a></li><li><a href="/syok-code/editors">Editors</a></li></ul></div>
+      <div><h3>Community</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></div>
+      <div><h3>Resources</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md">README</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="/terms-of-service">Terms</a></li><li><a href="/privacy-policy">Privacy</a></li><li><a href="/acceptable-use">Acceptable use</a></li></ul></div>
+      <div><h3>Social</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">GitHub issues</a></li><li><a href="/">Syok AI home</a></li></ul></div>
+    </div>
+    <div class="fe">
+      <p>Syok Code is MIT licensed. Part of Syok AI.</p>
+      <div class="sw" role="group" aria-label="Theme">
+        <button type="button" data-theme-set="system" aria-pressed="true">System</button>
+        <button type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
+        <button type="button" data-theme-set="light" aria-pressed="false">Light</button>
+      </div>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

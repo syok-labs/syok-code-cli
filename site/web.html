@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Web app: Syok Code</title>
+<meta name="description" content="Start Syok Code tasks from your browser. Pick a GitHub repository, type a task and follow the job until the pull request." />
+<link rel="canonical" href="https://syok-ai.com/syok-code/web" />
+<meta property="og:title" content="Web app: Syok Code" />
+<meta property="og:description" content="Start Syok Code tasks from your browser. Pick a GitHub repository, type a task and follow the job until the pull request." />
+<link rel="icon" href="/syok-code/icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/syok-code/font.css?v=68ce3c7a46" />
+<link rel="stylesheet" href="/syok-code/site.css?v=0eb63c6a55" />
+<script src="/syok-code/site.js?v=7738dc0a71"></script>
+</head>
+<body>
+<svg class="sr" width="0" height="0" aria-hidden="true"><defs>
+<symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11m-5-4 5 5 5-5M5 20h14"/></symbol>
+<symbol id="i-q" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+<symbol id="i-v" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-s" viewBox="0 0 24 24"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></symbol>
+<symbol id="i-c" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+<symbol id="i-go" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+</defs></svg>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="brand" href="/syok-code/#top" aria-label="Syok Code, back to top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a>
+  <nav aria-label="Main">
+    <ul class="menu">
+      <li class="dd"><button type="button" aria-expanded="false">Apps <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="/syok-code/cli">Command line</a></li><li><a href="/syok-code/web">Web app</a></li><li><a href="/syok-code/mobile">Phone app</a></li><li><a href="/syok-code/editors">Editors</a></li></ul></li>
+      <li><a href="/syok-code/enterprise">Enterprise</a></li>
+      <li><a href="/syok-code/pricing" data-plans>Pricing</a></li>
+      <li><a href="/syok-code/docs/">Docs</a></li>
+      <li class="dd"><button type="button" aria-expanded="false">Community <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></li>
+      <li class="dd"><button type="button" aria-expanded="false">Resources <svg class="i" aria-hidden="true"><use href="#i-v"/></svg></button>
+        <ul class="pan"><li><a href="/syok-code/docs/getting-started/first-project">Quick start</a></li><li><a href="/syok-code/changelog">Changelog</a></li><li><a href="/syok-code/#faq">FAQ</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="/privacy-policy">Privacy</a></li></ul></li>
+    </ul>
+  </nav>
+  <div class="bar-r">
+    <a class="ib" href="/syok-code/docs/" aria-label="Search the docs"><svg class="i" aria-hidden="true"><use href="#i-q"/></svg></a>
+    <a class="kb out signin" href="/syok-code/app">Sign in</a>
+    <a class="kb dark" href="/syok-code/downloads">Downloads</a>
+    <button class="ib menu-btn" id="menu-btn" type="button" aria-label="Open the menu" aria-expanded="false"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </div>
+</header>
+
+<main id="main">
+<section id="top" class="ph web-ph"><div class="k">
+  <h1>Give Syok Code a task <br />from your browser</h1>
+  <p class="lede">Pick one of your GitHub repositories, type what you want, and watch Syok Code's GitHub job do it. The work runs on GitHub, not on your computer.</p>
+  <div class="btns"><a class="pb" href="/syok-code/app">Open the web app <svg class="i" aria-hidden="true"><use href="#i-go"/></svg></a></div>
+  <p class="fine">You need a GitHub repository and a fine-grained GitHub token. You can read public repositories without a token.</p>
+  <div class="card web-shot" role="img" aria-label="Drawing of the Syok Code web app: a list of tasks for the acme/shop repository on the left, one open task with the job's comments in the middle, and a box for typing a new task.">
+    <div class="tb"><i></i><i></i><i></i><span class="url">syok-ai.com/syok-code/app</span></div>
+    <div class="web">
+      <aside>
+        <b>Repository</b><p class="web-field">acme/shop</p>
+        <b>Sessions</b>
+        <p class="web-on">Fix the failing cart test<small>#42 9m ago</small><span class="badge">Succeeded</span></p>
+        <p>Add rate limit to the API<small>#41 1h ago</small><span class="badge">Running</span></p>
+        <p>Update the install docs<small>#39 1d ago</small><span class="badge web-grey">Done</span></p>
+      </aside>
+      <div class="chat">
+        <strong>Fix the failing cart test</strong>
+        <div class="bub me">@syok fix the failing cart test</div>
+        <div class="bub">The total went wrong for negative quantities. I fixed <code>cart.js</code> and the project check passed.</div>
+        <div class="bub">Pull request opened: acme/shop #43<br /><span class="web-b">Open pull request</span> <span class="web-b web-p">Open in editor</span></div>
+        <div class="web-type"><span>Ask a question or describe a task...</span><span class="web-b web-p">Send</span></div>
+      </div>
+    </div>
+  </div>
+</div></section>
+<section><div class="k">
+  <article class="row">
+    <div class="rt">
+      <h2>Type a task and press Send</h2>
+      <p>The page creates a GitHub issue that starts with <code>@syok</code>. That starts the job in your repository.</p>
+      <ul><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>It shows Started, with a link to the new issue</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>A change goes to a new branch and a pull request</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Your default branch is never changed directly</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>A question gets a comment as the answer, and no files change</span></li></ul>
+      <a class="more" href="/syok-code/docs/surfaces/github-job">How the GitHub job works &gt;</a>
+    </div>
+    <div class="card" role="img" aria-label="Drawing of the steps: you press Send, an issue is created, the GitHub job starts, it works on a new branch, and a pull request is opened.">
+      <div class="tb"><i></i><i></i><i></i><span class="url">acme/shop</span></div>
+      <ul class="steps">
+        <li><span class="c">&#10003;</span>You press Send</li>
+        <li><span class="c">&#10003;</span>An @syok issue is created</li>
+        <li><span class="c">&#10003;</span>The GitHub job starts<em>GitHub Actions</em></li>
+        <li><span class="c">&#10003;</span>It works on a new branch</li>
+        <li><span class="c">&#10003;</span>A pull request is opened<em>you review it</em></li>
+      </ul>
+    </div>
+  </article>
+  <article class="row flip">
+    <div class="rt">
+      <h2>See where each task is</h2>
+      <p>Click a task to read the issue and the job's comments. When a pull request is mentioned you get two buttons.</p>
+      <ul><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Open pull request, to see it on GitHub</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Open in editor, to review and fix small things in the <a href="/syok-code/docs/surfaces/ide">browser editor</a></span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>The page refreshes every 30 seconds while the tab is visible and an open task is selected</span></li></ul>
+      <a class="more" href="/syok-code/docs/surfaces/web-app">Read the web app guide &gt;</a>
+    </div>
+    <div class="card" role="img" aria-label="Drawing of the task colours: Queued, Running, Succeeded, Failed, Done and Open.">
+      <div class="tb"><i></i><i></i><i></i><span class="url">what the colours mean</span></div>
+      <ul class="steps web-key">
+        <li><span class="web-s web-q">Queued</span>Waiting for GitHub to start the job</li>
+        <li><span class="web-s web-g">Running</span>The job is working</li>
+        <li><span class="web-s web-g">Succeeded</span>The job finished</li>
+        <li><span class="web-s web-r">Failed</span>Failed or cancelled. Open it to read why</li>
+        <li><span class="web-s web-n">Done</span>The issue is closed</li>
+        <li><span class="web-s web-r">Open</span>The issue is open and no job was found</li>
+      </ul>
+    </div>
+  </article>
+</div></section>
+<section><div class="k">
+  <div class="sec-h"><h2>Set it up once</h2><p>Do the first two steps once for each repository. Then add your token to the page.</p></div>
+  <div class="g3">
+    <div class="card"><h3>1. Add the workflow</h3><p>In a terminal inside your repository, run <code>syok github-action</code>. Commit the file it writes and push it to your default branch.</p><a class="more" href="/syok-code/downloads">Get the command line &gt;</a></div>
+    <div class="card"><h3>2. Set up GitHub</h3><p>Add two secrets, <code>SYOK_BASE_URL</code> and <code>SYOK_API_KEY</code>. Then allow GitHub Actions to create pull requests.</p><a class="more" href="/syok-code/pricing" data-plans>See Syok plans &gt;</a></div>
+    <div class="card"><h3>3. Add your token</h3><p>Make a fine-grained token for only the repositories you pick. Press the gear button on the page, paste it and save.</p><a class="more" href="/syok-code/docs/surfaces/web-app">Which permissions to set &gt;</a></div>
+  </div>
+</div></section>
+<section id="faq" class="faq"><div class="k"><div class="col">
+  <h2>Web app questions</h2>
+  <details><summary>Where is my GitHub token kept?</summary><p>Only in your browser. The page sends it only to api.github.com. Press Forget token in Settings to remove it.</p></details>
+  <details><summary>What can I do without a token?</summary><p>You can read a public repository. GitHub allows 60 requests an hour without a token and 5000 with one. Send opens GitHub's new issue page instead.</p></details>
+  <details><summary>What does a task cost?</summary><p>Each task uses your Syok key and your GitHub Actions minutes. A job can run for up to 30 minutes unless you set a longer limit.</p></details>
+  <details><summary>Can I schedule a task from this page?</summary><p>No. You set up <a href="/syok-code/docs/surfaces/schedule">scheduled tasks</a> from the command line.</p></details>
+  <details><summary>Can I use it on my phone?</summary><p>Yes. You can add it to your home screen. See the <a href="/syok-code/mobile">phone app page</a>.</p></details>
+</div></div></section>
+<section class="band">
+  <h2>Start your first task</h2>
+  <p class="sub">Pick a repository and say what you want done.</p>
+  <div class="btns"><a class="wb" href="/syok-code/app">Open the web app <svg class="i" aria-hidden="true"><use href="#i-go"/></svg></a></div>
+
+</section>
+</main>
+
+<footer>
+  <div class="k">
+    <div class="fg">
+      <div><a class="brand" href="/syok-code/#top"><span class="logo" aria-hidden="true">&lt;/&gt;</span>Syok Code</a></div>
+      <div><h3>Product</h3><ul><li><a href="/syok-code/#showcase">How it works</a></li><li><a href="/syok-code/#features">Features</a></li><li><a href="/syok-code/pricing" data-plans>Pricing</a></li><li><a href="/syok-code/enterprise">Enterprise</a></li><li><a href="/syok-code/downloads">Downloads</a></li><li><a href="/syok-code/changelog">Changelog</a></li><li><a href="/syok-code/#faq">FAQ</a></li></ul></div>
+      <div><h3>For</h3><ul><li><a href="/syok-code/cli">Terminal users</a></li><li><a href="/syok-code/web">Web app</a></li><li><a href="/syok-code/mobile">Phone</a></li><li><a href="/syok-code/editors">Editors</a></li></ul></div>
+      <div><h3>Community</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">Issues</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/releases">Releases</a></li></ul></div>
+      <div><h3>Resources</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/README.md">README</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/blob/main/LICENSE">Licence</a></li><li><a href="/terms-of-service">Terms</a></li><li><a href="/privacy-policy">Privacy</a></li><li><a href="/acceptable-use">Acceptable use</a></li></ul></div>
+      <div><h3>Social</h3><ul><li><a href="https://github.com/syok-labs/syok-code-cli">GitHub</a></li><li><a href="https://github.com/syok-labs/syok-code-cli/issues">GitHub issues</a></li><li><a href="/">Syok AI home</a></li></ul></div>
+    </div>
+    <div class="fe">
+      <p>Syok Code is MIT licensed. Part of Syok AI.</p>
+      <div class="sw" role="group" aria-label="Theme">
+        <button type="button" data-theme-set="system" aria-pressed="true">System</button>
+        <button type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
+        <button type="button" data-theme-set="light" aria-pressed="false">Light</button>
+      </div>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
