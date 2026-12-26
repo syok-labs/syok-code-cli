@@ -19,7 +19,7 @@ return '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + (label
 });
 }
 function inlineMd(esc) {
-return esc.split(/`([^`\n]+)`/).map(function (p, i) { return i % 2 ? "<code>" + p + "</code>" : linkify(p).replace(/\n/g, "<br>"); }).join("");
+return esc.split(/`([^`\n]+)`/).map(function (p, i) { return i % 2 ? "<code>" + p + "</code>" : linkify(p.replace(/&lt;!--.*?--&gt;\n?/g, "")).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/\n/g, "<br>"); }).join("");
 }
 function renderBody(text) {
 var esc = escapeHtml(String(text || "").replace(/\r\n/g, "\n"));
@@ -28,7 +28,9 @@ while ((m = re.exec(esc))) {
 out += inlineMd(esc.slice(last, m.index)) + "<pre><code>" + m[1] + "</code></pre>";
 last = re.lastIndex;
 }
-return out + inlineMd(esc.slice(last));
+out += inlineMd(esc.slice(last));
+// The job folds its run log away; everything inside is escaped already.
+return out.replace(/&lt;details&gt;&lt;summary&gt;([^\n<]*)&lt;\/summary&gt;([\s\S]*?)&lt;\/details&gt;/g, "<details><summary>$1</summary>$2</details>");
 }
 function parseRepo(s) {
 var t = String(s || "").trim().replace(/^https:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, "");
@@ -101,7 +103,9 @@ return { error: false, hooks: hooks, mcp: mcp };
 (function () {
 if (typeof document === "undefined" || !document.getElementById || !document.getElementById("session-list")) return;
 var $ = function (id) { return document.getElementById(id); };
-var state = { repo: DEFAULT_REPO, issue: null, runs: [], timer: null, issues: [], route: 0 };
+var state = { repo: DEFAULT_REPO, issue: null, runs: [], results: {}, timer: null, issues: [], route: 0 };
+var Jobs = window.SyokJobs; // app-jobs.js: what the job said, and the pull request for a branch it pushed
+var prs = Jobs && Jobs.prs({ json: json, getToken: getToken, repo: function () { return state.repo; }, editorLink: editorLink });
 var root = document.documentElement;
 var page = { handle: null }; // what the shared header needs to know about this page (header-adapter.js)
 function chrome() { if (page.handle) page.handle.refresh(); }
@@ -266,10 +270,13 @@ list.innerHTML = '<div class="session-loading">Loading sessions...</div>';
 var repo = state.repo;
 Promise.all([
 json("/repos/" + repo + "/issues?state=all&per_page=30"),
-json("/repos/" + repo + "/actions/workflows/syok.yml/runs?per_page=50").then(function (d) { return d.workflow_runs || []; }, function (e) { if (e.rate) throw e; return []; })
+json("/repos/" + repo + "/actions/workflows/syok.yml/runs?per_page=50").then(function (d) { return d.workflow_runs || []; }, function (e) { if (e.rate) throw e; return []; }),
+// One call for the job's comments on every issue (60 calls per hour without a token).
+Jobs ? json("/repos/" + repo + "/issues/comments?per_page=100&sort=created&direction=desc").then(Jobs.newestResults, function (e) { if (e.rate) throw e; return {}; }) : {}
 ]).then(function (r) {
 if (repo !== state.repo) return;
 state.runs = r[1];
+state.results = r[2];
 list.innerHTML = "";
 var issues = r[0].filter(function (i) { return !i.pull_request; });
 state.issues = issues;
@@ -278,6 +285,8 @@ issues.forEach(function (issue) {
 var st = statusFromRun(matchRun(state.runs, issue));
 var cls = st && st !== "skipped" ? st : issue.state === "open" ? "needs-input" : "done";
 var txt = { queued: "Queued", running: "Running", success: "Succeeded", failed: "Failed" }[st] || (issue.state === "open" ? "Open" : "Done");
+var said = Jobs && Jobs.issueBadge(st, state.results[issue.number], issue.state);
+if (said) { cls = said.cls; txt = said.text; }
 var item = document.createElement("div");
 item.className = "session-item" + (state.issue && state.issue.number === issue.number ? " active" : "");
 item.setAttribute("role", "button"); item.setAttribute("tabindex", "0"); item.setAttribute("data-n", String(issue.number));
@@ -295,12 +304,16 @@ $("session-title").textContent = issue.title;
 markActive(); chrome();
 var tr = $("transcript");
 tr.innerHTML = '<div class="session-loading">Loading transcript...</div>';
-json("/repos/" + state.repo + "/issues/" + issue.number + "/comments?per_page=100").then(function (comments) {
+var repo = state.repo;
+json("/repos/" + repo + "/issues/" + issue.number + "/comments?per_page=100").then(function (comments) {
 if (state.issue !== issue) return;
 tr.innerHTML = "";
+var pushed = prs && prs.waiting(comments);
 [{ body: issue.body || "", user: issue.user, created_at: issue.created_at }].concat(comments).forEach(function (c, idx) {
 var body = c.body || "";
-var found = idx ? findPr(body) : null;
+var waiting = !!pushed && c === pushed.comment;
+var found = idx && !waiting ? findPr(body) : null;
+if (found && prs && prs.foreign(c, found, repo)) found = null;
 var row = document.createElement("div");
 row.className = "tool-row" + (/^(Error|Warning):/i.test(body) ? " tool-error" : found ? " tool-pr" : "");
 row.innerHTML = '<div class="tool-content"><div class="tool-title">' + escapeHtml((c.user && c.user.login) || "unknown") + " " + escapeHtml(formatTimeAgo(c.created_at)) + '</div><div class="tool-desc">' + renderBody(body) + "</div></div>";
@@ -310,6 +323,7 @@ var a = document.createElement("a"); a.className = "btn ghost small"; a.href = f
 var b = document.createElement("a"); b.className = "btn primary small"; b.href = editorLink(found.repo, found.number); b.textContent = "Open in editor";
 box.appendChild(a); box.appendChild(b); row.querySelector(".tool-content").appendChild(box);
 }
+if (waiting) row.querySelector(".tool-content").appendChild(prs.box(repo, issue, pushed));
 tr.appendChild(row);
 });
 schedule();
@@ -341,7 +355,9 @@ note.innerHTML = 'This repository has no Syok workflow yet. In a terminal inside
 return null;
 }
 if (!res.ok) throw new Error("GitHub answered " + res.status);
-return json("/repos/" + state.repo + "/issues", { method: "POST", body: JSON.stringify({ title: buildIssueTitle(text), body: buildIssueBody(text) }) }).then(function (iss) {
+var repo = state.repo;
+return json("/repos/" + repo + "/issues", { method: "POST", body: JSON.stringify({ title: buildIssueTitle(text), body: buildIssueBody(text) }) }).then(function (iss) {
+if (prs) prs.started(repo, iss.number);
 inp.value = "";
 note.innerHTML = 'Started: <a href="' + escapeHtml(iss.html_url) + '" target="_blank" rel="noopener noreferrer">#' + iss.number + "</a>";
 fetchSessions(); openSession(iss);
@@ -396,6 +412,7 @@ $("token-save").addEventListener("click", function () {
 var v = $("token-input").value.trim();
 if (!v) { setNote("token-state", "Paste a token first."); return; }
 try { localStorage.setItem(TOKEN_KEY, v); } catch (e) { setNote("token-state", "This browser would not save it."); return; }
+if (prs) prs.reset(); // try again with the new token
 $("token-input").value = ""; setNote("token-state", "Saved in this browser."); loadRepos(); fetchSessions();
 });
 $("token-forget").addEventListener("click", function () { try { localStorage.removeItem(TOKEN_KEY); } catch (e) {} $("token-input").value = ""; setNote("token-state", "Token removed from this browser."); loadRepos(); });

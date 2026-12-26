@@ -128,7 +128,7 @@ h3{font-size:19px}
 
 .repo-box{margin-bottom:12px}.repo-box label{font-size:12px;font-weight:700;color:var(--mu)}
 .repo-box select,.repo-box input,#settings input{width:100%;min-height:40px;margin:4px 0;background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:0 10px;font:inherit}
-.repo-row{display:flex;gap:6px}.btn.small{min-height:40px;padding:0 12px}
+.repo-row{display:flex;gap:6px}.btn.small{min-height:40px;padding:0 12px;font-family:inherit;font-size:14px;font-weight:600}
 .note{font-size:12px;color:var(--mu);margin:6px 0}
 #settings{max-width:560px;width:calc(100% - 32px);background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:14px;box-shadow:var(--sh)}
 #settings::backdrop{background:rgba(0,0,0,.55)}.dlg h2{font-size:22px}.steps{padding-left:20px}.dlg-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}

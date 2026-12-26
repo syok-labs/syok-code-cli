@@ -1,6 +1,6 @@
 /* Syok Code service worker. Caches the app shell so the last page shows offline. */
 var CACHE = "syok-code-v3";
-var SHELL = ["app", "app.css", "app.js", "header-adapter.js", "base.css", "base.js", "icon.svg", "manifest.webmanifest"];
+var SHELL = ["app", "app.css", "app.js", "app-jobs.js", "header-adapter.js", "base.css", "base.js", "icon.svg", "manifest.webmanifest"];
 var LATER = ["ide.html", "ide.css", "ide.js"];
 
 self.addEventListener("install", function (e) {
