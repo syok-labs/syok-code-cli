@@ -379,7 +379,8 @@ async function runJob(d: ActionDeps): Promise<ActionResult> {
   const approveNote = () => d.options?.approveTests && env.GITHUB_REPOSITORY ? approveWaitingRuns(gh, run, root, env.GITHUB_REPOSITORY, log, d.wait || (() => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, APPROVE_WAIT_MS); })) : "";
   const unfinished = out.stopped !== "finished" && out.stopped !== "answered";
   // A job that used its budget of AI calls, or its money cap, never starts a follow-up: one job may not use up the key's daily requests.
-  const budgetNote = out.stopped === "budget" && d.options?.maxAiCalls ? `\n\nThis job used its budget of ${d.options.maxAiCalls} AI calls (action.maxAiCalls in .syok/settings.json) without finishing, so I did not start a follow-up job: one job may not use up the key's daily requests. The work so far is on the draft pull request. To continue, write ${trigger} continue on the pull request.` : out.stopped === "budget" && d.options?.maxCostUsd ? `\n\nThis job's AI calls reached the cap of about $${d.options.maxCostUsd} (action.maxCostUsd in .syok/settings.json) without finishing, so I did not start a follow-up job: one job may not spend too much of the key's money. The work so far is on the draft pull request. To continue, write ${trigger} continue on the pull request.` : "";
+  // kept: where the work is now, which is only a pull request when one could be opened.
+  const budgetNote = (kept = `The work so far is on the draft pull request. To continue, write ${trigger} continue on the pull request.`): string => out.stopped === "budget" && d.options?.maxAiCalls ? `\n\nThis job used its budget of ${d.options.maxAiCalls} AI calls (action.maxAiCalls in .syok/settings.json) without finishing, so I did not start a follow-up job: one job may not use up the key's daily requests. ${kept}` : out.stopped === "budget" && d.options?.maxCostUsd ? `\n\nThis job's AI calls reached the cap of about $${d.options.maxCostUsd} (action.maxCostUsd in .syok/settings.json) without finishing, so I did not start a follow-up job: one job may not spend too much of the key's money. ${kept}` : "";
   // The money of the whole chain: what the earlier jobs spent plus this job. Past the cap, no follow-up job is started.
   const chainUsd = priorUsd + (typeof out.costUsd === "number" && Number.isFinite(out.costUsd) ? out.costUsd : 0);
   const followUp = (pr: number): string => {
@@ -387,7 +388,7 @@ async function runJob(d: ActionDeps): Promise<ActionResult> {
     if (capUsd && chainUsd >= capUsd) return `\n\nThe work is not finished, but this request's jobs together spent about $${chainUsd.toFixed(2)}, which reaches the cap of about $${capUsd} for the whole chain (action.maxCostUsd in .syok/settings.json), so I did not start a follow-up job. To continue, write ${trigger} continue on the pull request.`;
     return startFollowUp(gh, { pr, chain: chainNo + 1, limit: d.options?.autoContinue || 0, note: (capUsd || priorUsd ? spentMarker(chainUsd) + " " : "") + out.summary + (out.todos ? "\nOpen todo items: " + out.todos : ""), workflow: workflowFile(env), log });
   };
-  if (t.isPr) { const c = say(`${lead}${out.summary}\n\nI committed the changes to this pull request's branch.` + testNote + approveNote() + followUp(t.number) + budgetNote + (foot ? "\n\n" + foot : "")); return { code: 0, did: "pushed to pull request", comment: c, ...lim }; }
+  if (t.isPr) { const c = say(`${lead}${out.summary}\n\nI committed the changes to this pull request's branch.` + testNote + approveNote() + followUp(t.number) + budgetNote() + (foot ? "\n\n" + foot : "")); return { code: 0, did: "pushed to pull request", comment: c, ...lim }; }
   const bodyDir = mkdtempSync(join(tmpdir(), "syok-pr-")); const bodyFile = join(bodyDir, "body.md");
   let prUrl = "";
   try {
@@ -395,14 +396,16 @@ async function runJob(d: ActionDeps): Promise<ActionResult> {
     const pr = gh(["pr", "create", "--title", title, "--body-file", bodyFile, "--head", branch, ...(warn ? ["--draft"] : [])]);
     if (pr.code) {
       const repo = env.GITHUB_REPOSITORY || "";
-      const c = say(`${out.summary}\n\nI pushed the changes to the branch \`${branch}\`, but could not open the pull request. ${/not permitted to create|createPullRequest/i.test(pr.out) ? "Allow it under Settings, Actions, General, \"Allow GitHub Actions to create and approve pull requests\"." : ""}${repo ? `\nOpen it yourself: https://github.com/${repo}/compare/${branch}?expand=1` : ""}${budgetNote}${foot ? "\n\n" + foot : ""}\n\n\`\`\`\n${pr.out.slice(0, 500)}\n\`\`\``);
-      return { code: 1, did: "branch pushed, pull request failed", comment: c, ...lim };
+      // A repository that does not let Actions create pull requests is not a failed job: the work is pushed, and the pull request takes one click.
+      const needsClick = /not permitted to create/i.test(pr.out);
+      const c = say(`${lead}${out.summary}\n\nI pushed the changes to the branch \`${branch}\`, but could not open the pull request. ${/not permitted to create|createPullRequest/i.test(pr.out) ? "Allow it under Settings, Actions, General, \"Allow GitHub Actions to create and approve pull requests\"." : ""}${repo ? `\nOpen it yourself: https://github.com/${repo}/compare/${branch}?expand=1` : ""}${budgetNote(`The work so far is on the branch \`${branch}\`. To continue, open the pull request, then write ${trigger} continue on it.`)}${foot ? "\n\n" + foot : ""}\n\n\`\`\`\n${pr.out.slice(0, 500)}\n\`\`\``);
+      return needsClick ? { code: 0, did: "branch pushed, pull request needs one click", comment: c, ...lim } : { code: 1, did: "branch pushed, pull request failed", comment: c, ...lim };
     }
     prUrl = (pr.out.match(/https:\/\/\S+/) || [""])[0];
   } finally { try { rmSync(bodyDir, { recursive: true, force: true }); } catch {} }
   const prNo = +((/\/pull\/(\d+)/.exec(prUrl) || [])[1] || 0);
   const more = prNo ? followUp(prNo) : unfinished && out.stopped !== "budget" && (d.options?.autoContinue || 0) > 0 ? "\n\nI could not start a follow-up job: the pull request number is unknown." : "";
-  const c = say(`${lead}${out.summary}\n\nI opened ${warn ? "a draft pull request (not ready to merge)" : "a pull request"} with the changes: ${prUrl || branch}` + testNote + approveNote() + more + budgetNote + (foot ? "\n\n" + foot : ""));
+  const c = say(`${lead}${out.summary}\n\nI opened ${warn ? "a draft pull request (not ready to merge)" : "a pull request"} with the changes: ${prUrl || branch}` + testNote + approveNote() + more + budgetNote() + (foot ? "\n\n" + foot : ""));
   return { code: 0, did: "opened pull request", pr: prUrl, comment: c, ...lim };
 }
 /** Approves the normal `pull_request` test run GitHub keeps waiting ("action_required") on pull requests opened or pushed to by
@@ -557,7 +560,7 @@ export function writeWorkflow(root: string, force = false, minutes = DEFAULT_MIN
   if (existsSync(file) && !force) return { ok: false, message: `${WORKFLOW_PATH} already exists. Use --force to replace it.` };
   mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, workflowFor(minutes));
   const long = minutes >= 60 ? [`A job may run up to ${minutes} minutes (it stops itself at ${minutes - 5}). A job this long uses that many GitHub Actions minutes: free on public repositories, counted against your plan on private ones.`] : [];
-  return { ok: true, message: [`Wrote ${WORKFLOW_PATH} (a job may run up to ${minutes} minutes). To switch it on:`, "  1. Commit and push that file to your default branch.", "  2. In the repository on GitHub: Settings > Secrets and variables > Actions > New repository secret. Add SYOK_BASE_URL (the Base URL from Syok, Home, API Keys) and SYOK_API_KEY (a key made on that page with Create key).", '  3. Settings > Actions > General > tick "Allow GitHub Actions to create and approve pull requests".', '  4. Write "@syok <what you want done>" in an issue or a pull request.', "Only owners, members and collaborators can start it. Each request uses your Syok key and GitHub Actions minutes.", ...long].join("\n") };
+  return { ok: true, message: [`Wrote ${WORKFLOW_PATH} (a job may run up to ${minutes} minutes). To switch it on:`, "  1. Commit and push that file to your default branch.", "  2. In the repository on GitHub: Settings > Secrets and variables > Actions > New repository secret. Add SYOK_BASE_URL (the Base URL from Syok, Home, API Keys) and SYOK_API_KEY (a key made on that page with Create key).", '  3. Settings > Actions > General > tick "Allow GitHub Actions to create and approve pull requests". Without it, the web app opens the pull request for you (syok-ai.com/syok-code/app).', '  4. Write "@syok <what you want done>" in an issue or a pull request.', "Only owners, members and collaborators can start it. Each request uses your Syok key and GitHub Actions minutes.", ...long].join("\n") };
 }
 
 /** Files that are never committed by the job, so never count as changed: Syok's own records, workflow files, secrets. */

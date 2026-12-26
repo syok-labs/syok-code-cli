@@ -122,13 +122,32 @@ test("failures are reported in a comment: the AI failing, the pull request not a
   const boom = harness(comment("@syok fix"), "issue_comment", async () => { throw new Error("The AI service failed: HTTP 500"); });
   expect(await boom.go()).toMatchObject({ code: 1, did: "agent error" }); expect(boom.bodies.at(-1)).toContain("I could not finish this request: The AI service failed: HTTP 500");
   const noPr = harness(comment("@syok fix"), "issue_comment", edit("a.js", "module.exports = 2;\n"), { gh: (a) => (a[0] === "pr" && a[1] === "create" ? { code: 1, out: "GitHub Actions is not permitted to create or approve pull requests (createPullRequest)" } : undefined) });
-  const r = await noPr.go(); expect(r).toMatchObject({ code: 1, did: "branch pushed, pull request failed" });
+  const r = await noPr.go(); expect(r).toMatchObject({ code: 0, did: "branch pushed, pull request needs one click" });
+  expect(noPr.bodies.at(-1)).toContain("I pushed the changes to the branch `syok/issue-12-fix-");
   expect(noPr.bodies.at(-1)).toContain("Allow GitHub Actions to create and approve pull requests"); expect(noPr.bodies.at(-1)).toMatch(/https:\/\/github\.com\/me\/app\/compare\/syok\/issue-12-fix-[a-z0-9]{4}\?expand=1/);
   expect(git(noPr.remote, "branch", "--list", "syok/*")).not.toBe(""); // the work is not lost
   const noPush = harness(comment("@syok fix"), "issue_comment", async (t, o, work) => { git(work, "remote", "set-url", "origin", "/nonexistent/remote"); return edit("a.js", "module.exports = 2;\n")(t, o, work); });
   expect(await noPush.go()).toMatchObject({ code: 1, did: "push failed" }); expect(noPush.bodies.at(-1)).toContain("could not save them (`git push"); expect(noPush.bodies.at(-1)).not.toContain("user.email");
   const noEvent = await runAction({ run: realRun, log: () => {}, root: tmpdir(), env: {}, agent: async () => ({ summary: "", stopped: "", touched: [] }) });
   expect(noEvent).toMatchObject({ code: 1, did: "no event" });
+});
+
+test("a pull request that fails for another reason stays a failure; unfinished work pushed without a pull request says so first", async () => {
+  const fail = (out: string) => (a: string[]) => (a[0] === "pr" && a[1] === "create" ? { code: 1, out } : undefined);
+  const other = harness(comment("@syok fix"), "issue_comment", edit("a.js", "module.exports = 2;\n"), { gh: fail("GraphQL: No commits between main and syok/x (createPullRequest)") });
+  expect(await other.go()).toMatchObject({ code: 1, did: "branch pushed, pull request failed" });
+  const stuck = harness(comment("@syok fix"), "issue_comment", async (t, o, work) => ({ ...(await edit("a.js", "module.exports = 2;\n")(t, o, work)), stopped: "stuck" }), { gh: fail("GitHub Actions is not permitted to create or approve pull requests (createPullRequest)") });
+  expect(await stuck.go()).toMatchObject({ code: 0, did: "branch pushed, pull request needs one click" });
+  expect(stuck.bodies.at(-1)).toStartWith("**Not finished**"); expect(stuck.bodies.at(-1)).toContain("I pushed the changes to the branch `syok/issue-12-fix-");
+});
+
+test("a job out of budget that could not open a pull request says the work is on the branch, not on a draft pull request", async () => {
+  for (const options of [{ maxAiCalls: 200 }, { maxCostUsd: 2 }]) {
+    const h = harness(comment("@syok fix"), "issue_comment", async (t, o, work) => ({ ...(await edit("a.js", "module.exports = 2;\n")(t, o, work)), stopped: "budget" }), { options, gh: (a) => (a[0] === "pr" && a[1] === "create" ? { code: 1, out: "GitHub Actions is not permitted to create or approve pull requests (createPullRequest)" } : undefined) });
+    expect(await h.go()).toMatchObject({ code: 0, did: "branch pushed, pull request needs one click" });
+    expect(h.bodies.at(-1)).toMatch(/The work so far is on the branch `syok\/issue-12-fix-[a-z0-9]{4}`\. To continue, open the pull request, then write @syok continue on it\./);
+    expect(h.bodies.at(-1)).not.toContain("on the draft pull request");
+  }
 });
 
 test("the workflow file: written once, asks for the right permissions, and passes the comment only through the event file", () => {
