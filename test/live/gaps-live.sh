@@ -40,7 +40,8 @@ printf 'import { helper1 } from "../a/mod1.js";\n\n\n\n\n\nexport function compu
 printf 'import { computeShippingCost } from "../src/b/shipping.js";\nexport const quote = (w) => computeShippingCost(w, 3);\n' > "$P/lib/quote.js"
 ai "$W/sym.txt" --cwd "$P" --mode plan --model "$MODEL" -p "In which file and on which line is the function computeShippingCost defined, and which other file uses it? Answer with the exact paths and the line number."; cat "$W/sym.txt" | tail -25
 grep -q "> find_symbol" "$W/sym.txt" && ok "find_symbol: the AI used the tool" || bad "find_symbol: the AI did not use the tool"
-grep -q "src/b/shipping.js" "$W/sym.txt" && grep -Eq "(line|:) ?7\b" "$W/sym.txt" && ok "find_symbol: right file and line 7 in the answer" || bad "find_symbol: the answer lacks src/b/shipping.js line 7"
+# bold and code marks are taken out first: "line **7**" is the same right answer as "line 7"
+grep -q "src/b/shipping.js" "$W/sym.txt" && tr -d '*`' < "$W/sym.txt" | grep -Eq "(line|:) ?7\b" && ok "find_symbol: right file and line 7 in the answer" || bad "find_symbol: the answer lacks src/b/shipping.js line 7"
 grep -q "lib/quote.js" "$W/sym.txt" && ok "find_symbol: the using file is named" || bad "find_symbol: lib/quote.js not named"
 
 echo "=== 3. a custom read-only helper with a real AI"
