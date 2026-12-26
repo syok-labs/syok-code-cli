@@ -112,3 +112,9 @@ test("size caps and forbidden words", () => {
     expect(s, f).not.toMatch(/ghp_[A-Za-z0-9]{10,}/);
   }
 });
+
+test("ide.css: hidden parts stay hidden, and the status line has no colored bar", () => {
+  const c = readFileSync(join(import.meta.dir, "..", "site", "ide.css"), "utf8");
+  expect(c).toContain("[hidden]{display:none!important}");
+  expect(/\n\.status\{[^}]*\}/.exec(c)?.[0]).toContain("background:none");
+});
