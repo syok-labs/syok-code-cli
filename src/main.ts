@@ -207,7 +207,7 @@ Options:
   --json                print the result as JSON (for tests and scripts)
   --output-format <text|json|stream-json>   text is the default; json = --json; stream-json (or --stream-json) prints one JSON event per line
                         while the run happens (start, text, tool_call, tool_result, result); all human text goes to stderr
-Setup: run "syok setup". (Or set SYOK_BASE_URL, the Base URL from Syok, Work, API Keys, and SYOK_API_KEY, a syk_ key made on that page;
+Setup: run "syok setup". (Or set SYOK_BASE_URL, the Base URL from Syok, Home, API Keys, and SYOK_API_KEY, a syk_ key made on that page;
 or put {"base":"...","key":"..."} in ~/.syok/config.json.)
 In chat: /skills  /skill <name> <task>  (or /<name> <task>)  /gen /translate /debug /explain /test (same as above)  /diff (show every change so far)  /undo  /mode <m>  /model <m>  /effort [level]  /jobs  /usage (tokens and providers this session)  /help  /exit
 Extras (in <project>/.syok/settings.json):
@@ -318,7 +318,7 @@ if (process.argv[2] === "logout") {
   const S = await import("./setup.ts"); const c = S.readConfig(homedir());
   if (!c.key && !c.base) { console.log("Not signed in on this computer."); process.exit(0); }
   delete c.key; delete c.base; S.writeConfig(homedir(), c);
-  console.log("Signed out: the address and the key are removed from this computer. To switch the key off everywhere, revoke it in Syok, Work, API Keys.");
+  console.log("Signed out: the address and the key are removed from this computer. To switch the key off everywhere, revoke it in Syok, Home, API Keys.");
   process.exit(0);
 }
 if (process.argv[2] === "guidance") { // Y16: the Syok Bot guidance file (same text as the Download in Syok Bot settings)

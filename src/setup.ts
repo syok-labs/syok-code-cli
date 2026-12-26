@@ -161,7 +161,7 @@ export async function runSetup(o: SetupOpts): Promise<SetupResult> {
   // 1. The address.
   let base = String(cfg.base || "");
   let key = String(cfg.key || ""), signedIn = false;
-  io.say("1 of 10. Your Syok address. In Syok open Work, then API Keys: copy the Base URL under \"Connection details\".");
+  io.say("1 of 10. Your Syok address. In Syok open Home, then API Keys: copy the Base URL under \"Connection details\".");
   io.say("   It looks like https://syok-ai-router-personal-....workers.dev/v1 (the syok-ai.com website address will not work).");
   if (!base && o.login) io.say("   Easier: just press Enter to sign in through your browser instead. Then there is no address or key to copy at all.");
   if (env.SYOK_BASE_URL) io.say("   (SYOK_BASE_URL is set on this computer. It is used instead of what you save here, until you remove it.)");
@@ -183,7 +183,7 @@ export async function runSetup(o: SetupOpts): Promise<SetupResult> {
   // 2. The key. Typed blind, and never repeated back.
   if (signedIn) io.say("\n2 of 10. Your Syok key: made for this computer by the browser sign-in. Nothing to type.");
   else {
-  io.say("\n2 of 10. Your Syok key. On the same page (Work, then API Keys) press Create key and copy it. It starts with syk_ and is shown once.");
+  io.say("\n2 of 10. Your Syok key. On the same page (Home, then API Keys) press Create key and copy it. It starts with syk_ and is shown once.");
   io.say("   What you type or paste here stays hidden.");
   if (env.SYOK_API_KEY) io.say("   (SYOK_API_KEY is set on this computer. It is used instead of what you save here, until you remove it.)");
   const k = (await io.ask(`Key${key ? " [press Enter to keep the saved one]" : ""}: `, { secret: true })).trim();

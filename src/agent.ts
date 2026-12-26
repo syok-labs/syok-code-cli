@@ -457,7 +457,7 @@ async function chat(base: string, key: string, body: any, f: typeof fetch, signa
       // An OpenAI-style error body ({"error":{"message":...}}) is shown as its message: that is the sentence the server wrote for people.
       const said = serverMessage(raw);
       last = said ? `${briefBody(said)} (HTTP ${r.status} from ${host})` : `HTTP ${r.status} from ${host}: ${bodyText}`;
-      if (/daily_limit_reached/.test(bodyText)) { last = "This Syok key reached its daily limit (it resets at midnight UTC; you can raise the daily cap in Syok, Work, then API Keys). " + last; break; }
+      if (/daily_limit_reached/.test(bodyText)) { last = "This Syok key reached its daily limit (it resets at midnight UTC; you can raise the daily cap in Syok, Home, then API Keys). " + last; break; }
       if (isThrottled(r.status, bodyText)) {
         if (++throttled > retryTiming.throttleAttempts) { last = THROTTLE_NOTE + "It stayed throttled for too long. Try again in a few minutes, or move that Cloudflare account to the Workers Paid plan. " + last; break; }
         wait = retryTiming.throttleWaitMs;
