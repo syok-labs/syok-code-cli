@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { selfArgs } from "./jobs.ts";
 import { listSessions, loadSession, newSessionId, type Session } from "./session.ts";
 
 const dirOf = (root: string) => join(root, ".syok", "sessions");
@@ -100,7 +101,7 @@ export async function tabsCommand(root: string, self: { exec: string; script: st
   const rl = createInterface({ input: process.stdin, terminal: false }); const queue: string[] = []; let ended = false; let wake: (() => void) | null = null;
   rl.on("line", (l) => { queue.push(l); wake?.(); }); rl.on("close", () => { ended = true; wake?.(); });
   const readLine = async (p: string) => { if (process.stdin.isTTY || !queue.length) process.stdout.write(p); while (!queue.length && !ended) await new Promise<void>((ok) => { wake = ok; }); wake = null; return queue.length ? queue.shift()! : null; };
-  const run = spawnChat || ((args: string[]) => { rl.pause(); spawnSync(self.exec, [self.script, ...args], { stdio: "inherit" }); rl.resume(); });
+  const run = spawnChat || ((args: string[]) => { rl.pause(); spawnSync(self.exec, [...selfArgs(self.script), ...args], { stdio: "inherit" }); rl.resume(); });
   await tabsLoop(root, { readLine, print: (s) => console.log(s), openChat: async (id) => { run([...(id ? ["--resume", id] : []), "--cwd", root]); } });
   rl.close();
 }

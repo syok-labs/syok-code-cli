@@ -23,12 +23,13 @@ Other ways to get it: if you already have Bun, download `syok.js` and run `bun s
 Run one task and exit: `syok -p "fix the failing test" --mode accept-edits`
 
 ## Safety
-- **ask** (default): asks before every edit and every command except safe ones (tests, builds, read-only commands).
+- **ask** (default): asks before every edit and every command except safe ones (tests, builds, read-only commands). A command that hides a second one (`&`, `$( )`), writes to a file (`>`) or uses an option that changes things (`find -delete`) is not a safe one.
 - **accept-edits**: edits freely, asks before other commands.
 - **auto**: runs everything except blocked commands. Use only in a folder you can afford to lose or have in git.
 - Always blocked: `sudo`, `rm -rf /`, `curl ... | sh`, forced git push, and editing `.git`, `.env` or keys. Editing `.github/workflows` is blocked too, unless you switch on workflow edits yourself (see New in 0.22). Secrets are never written to files, and your API key is hidden from commands.
 - `/undo` restores every file changed in the session.
 - The agent can only touch files inside the folder you started it in.
+- A project's own `.env` and `bunfig.toml` never change how Syok Code starts: your Syok address and key come from your terminal, `syok login` or `syok setup` only.
 - Treat file contents as untrusted: a file can contain text that tries to give the AI instructions.
 
 ## Syok Code on GitHub: write "@syok ..." in an issue or pull request

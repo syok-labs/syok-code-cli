@@ -1,5 +1,6 @@
 // "syok doctor": a one-command health check. Every line says what was checked, the result, and what to do when it is wrong.
 // It never prints the key: only whether one is set, how long it is, and whether it has the usual start.
+import { oldWindowsLauncher, WINDOWS_AGAIN } from "./start-clean.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chatUrl, shapeBody, isAnthropicHost } from "./agent.ts";
@@ -113,6 +114,7 @@ export async function doctor(o: DoctorOpts): Promise<{ ok: boolean; lines: Line[
   if (platform === "win32") add("ok", "--confine", "on Windows itself it gives write protection (commands can change files only in the project; they can still read other files). Switch it on with --confine or in syok setup. For the full kind, run Syok Code inside WSL (Windows' own Linux): run \"wsl --install\" once, open Ubuntu, install Syok Code there with the Linux install line, and work on your project from there.");
   if (platform === "darwin") { if (has("sandbox-exec")) add("ok", "sandbox-exec", "found (confinement is on by default and needs it)"); else add("warn", "sandbox-exec", "not found", "Confinement is on by default and needs it. Until then the AI's commands run unconfined."); }
 
+  if (o.self && oldWindowsLauncher(o.self, platform)) add("warn", "The syok command", "written by an older installer", WINDOWS_AGAIN);
   const sf = join(o.root, ".syok", "settings.json");
   if (existsSync(sf)) { try { const j = JSON.parse(readFileSync(sf, "utf8")); if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("it is not a settings object"); add("ok", "Project settings", ".syok/settings.json reads fine"); } catch (e: any) { add("fail", "Project settings", ".syok/settings.json cannot be read: " + String(e?.message || e).slice(0, 120), "Fix or remove the file. Until then your settings are ignored."); } }
   else add("ok", "Project settings", "none (defaults are used)");

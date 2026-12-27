@@ -70,13 +70,14 @@ get "$SITE/syok.js" "$tmp/syok.js"
 get "$SITE/syok.js.sha256" "$tmp/syok.sum"
 want=$(cut -d' ' -f1 "$tmp/syok.sum" | head -n 1)
 [ -n "$want" ] && [ "$(sha "$tmp/syok.js")" = "$want" ] || fail "the Syok Code download is damaged (checksum does not match). Try again."
-"$BIN/bun" "$tmp/syok.js" --help >/dev/null 2>&1 || fail "the downloaded program does not start"
+"$BIN/bun" --no-env-file --config=/dev/null "$tmp/syok.js" --help >/dev/null 2>&1 || fail "the downloaded program does not start"
 mv -f "$tmp/syok.js" "$DIR/syok.js"
 
-# 3. The "syok" command.
+# 3. The "syok" command. The two options keep the runtime from reading .env and bunfig.toml in the folder you are in, so a project
+#    cannot change where Syok Code connects or run something of its own before it starts.
 cat > "$BIN/syok" <<LAUNCH
 #!/bin/sh
-exec "$BIN/bun" "$DIR/syok.js" "\$@"
+exec "$BIN/bun" --no-env-file --config=/dev/null "$DIR/syok.js" "\$@"
 LAUNCH
 chmod +x "$BIN/syok"
 

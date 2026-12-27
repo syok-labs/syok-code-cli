@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, openSy
 import { join } from "node:path";
 import { spawnCommand, cleanEnv } from "./shell.ts";
 import { getConfine, setConfine } from "./confine.ts";
+import { startFlags } from "./start-clean.ts";
 
 export interface JobMeta { id: number; cmd: string; cwd: string; started: number; runner: number; maxSec: number }
 export interface JobInfo extends JobMeta { state: "running" | "finished" | "lost"; code: number | null }
@@ -27,8 +28,8 @@ function killPid(pid: number | null) {
 /** Start a command that survives this program exiting. maxSec 0 = no time limit. */
 /** How to start this same program again. A compiled program (no Bun installed) is its own file, so it needs no script path. */
 export function selfArgs(argv1: string, entry?: string): string[] {
-  if (entry) return [entry];
-  return /^(\/\$bunfs\/|[A-Za-z]:[\\/]~BUN[\\/])/.test(argv1) ? [] : [argv1];
+  if (entry) return [...startFlags(entry), entry];
+  return /^(\/\$bunfs\/|[A-Za-z]:[\\/]~BUN[\\/])/.test(argv1) ? [] : [...startFlags(argv1), argv1];
 }
 
 export function startJob(root: string, cmd: string, maxSec = 0): number {
