@@ -17,11 +17,12 @@ beforeAll(() => {
 }, 120000);
 
 test("how the program restarts itself: script under Bun, compiled program, test override", () => {
-  expect(selfArgs("/home/me/syok.js", undefined)).toEqual(["/home/me/syok.js"]);
+  const flags = process.platform === "win32" ? ["--no-env-file"] : ["--no-env-file", "--config=/dev/null"]; // a project's .env and bunfig.toml stay out (start-clean.ts)
+  expect(selfArgs("/home/me/syok.js", undefined)).toEqual([...flags, "/home/me/syok.js"]);
   expect(selfArgs("/$bunfs/root/syok", undefined)).toEqual([]);
   expect(selfArgs("B:\\~BUN\\root\\syok.exe", undefined)).toEqual([]);
   expect(selfArgs("B:/~BUN/root/syok.exe", undefined)).toEqual([]);
-  expect(selfArgs("/$bunfs/root/syok", "/x/main.ts")).toEqual(["/x/main.ts"]);
+  expect(selfArgs("/$bunfs/root/syok", "/x/main.ts")).toEqual([...flags, "/x/main.ts"]);
 });
 
 test("compiled program runs without Bun on the path: help, version, jobs", () => {

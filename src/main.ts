@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import "./start-clean-run.ts"; // first: nothing below may read a setting that a project folder put there
 import { createInterface } from "node:readline/promises";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -284,7 +285,9 @@ if (process.argv[2] === "__jobrun") { process.exit(await runJobRunner(process.ar
 if (process.argv[2] === "update") {
   // Needs no API key. Replaces the installed one-file program after checking the download.
   const self = process.argv[1] || ""; let current = ""; try { current = sha256(readFileSync(self)); } catch {}
-  const r = await selfUpdate({ self, current }); (r.ok ? console.log : console.error)(r.message); process.exit(r.ok ? 0 : 1);
+  const r = await selfUpdate({ self, current }); (r.ok ? console.log : console.error)(r.message);
+  const SC = await import("./start-clean.ts"); if (SC.oldWindowsLauncher(self)) console.log(SC.WINDOWS_AGAIN);
+  process.exit(r.ok ? 0 : 1);
 }
 if (process.argv[2] === "run" || process.argv[2] === "remote") {
   // Remote runs need no Syok key: they use your own cloud account (Modal) straight from this computer.

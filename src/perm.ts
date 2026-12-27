@@ -1,6 +1,7 @@
 // Permission rules: what the agent may do without asking.
 import { clampTo, modeFloor } from "./policy.ts";
 import { evaluate, type RuleSet } from "./rules.ts";
+import { plainParts, wordsOf, writesByOption } from "./cmdscan.ts";
 export type Mode = "ask" | "accept-edits" | "plan" | "auto";
 export const MODES: Mode[] = ["ask", "accept-edits", "plan", "auto"];
 export const PROTECTED = [/(^|\/)\.git\//, /(^|\/)\.github\/workflows\//i,/(^|\/)\.env($|\.)/, /(^|\/)(id_rsa|id_ed25519)/, /\.(pem|key|p12|pfx)$/i, /(^|\/)\.syok\/(permissions|trusted)\.json$/];
@@ -20,10 +21,10 @@ export const DENY = [
   /\breg\s+(add|delete)\s+"?HK(LM|EY_LOCAL_MACHINE)/i, /\bnet\s+user\b/i, /\bbcdedit\b/i,
 ];
 // Read-only Windows commands (PowerShell and Command Prompt).
-export const SAFE_WIN = [/^(Get-ChildItem|Get-Content|Get-Location|Get-Item|Select-String|Test-Path|Write-Output|Write-Host|dir|type|where)\b/i];
+export const SAFE_WIN = [/^(Get-ChildItem|Get-Content|Get-Location|Get-Item|Select-String|Test-Path|Write-Output|Write-Host|dir|type|where)(?=\s|$)/i];
 // Commands treated as safe (tests, builds, read-only inspection): run without asking in every mode.
 export const SAFE = [
-  /^(ls|pwd|cat|head|tail|wc|echo|grep|rg|find|git (status|diff|log|show|branch)|which|node -v|python3? --version)\b/,
+  /^(ls|pwd|cat|head|tail|wc|echo|grep|rg|find|git (status|diff|log|show|branch)|which|node -v|python3? --version)(?=\s|$)/,
   /^(npm|pnpm|yarn|bun) (test|run (test|build|lint|check|typecheck|type-check))\b/, /^(npx |bunx )?(tsc|eslint|prettier --check)\b/,
   /^(pytest|python3? -m (pytest|unittest)|go (test|vet)|cargo (test|build|check)|node --test|make (test|check|build))\b/,
 ];
@@ -83,12 +84,16 @@ export function editBlocked(mode: Mode, w: WorkflowEdits | undefined, rel: strin
   if (r) return r.ok ? "" : `Error: ${rel} is protected and cannot be changed. ${r.why}`;
   return isProtected(rel) ? `Error: ${rel} is protected and cannot be changed.` : "";
 }
-export function checkCommand(cmd: string, s: Settings = {}): "deny" | "safe" | "other" {
+/** "deny": never runs. "safe": only reads, tests or builds, so nobody is asked. "other": the user decides.
+ *  A command is safe only when every part of it is one of the commands above AND it cannot do more than those words say: a single &,
+ *  $( ), backticks, grouping, a redirect into a file, or an option that writes or runs something (find -delete, git branch -D) makes it "other". */
+export function checkCommand(cmd: string, s: Settings = {}, platform: string = process.platform): "deny" | "safe" | "other" {
   const c = cmd.trim();
   if (DENY.some((r) => r.test(c)) || (s.deny || []).some((p) => c.includes(p))) return "deny";
-  const parts = c.split(/&&|;|\|\|?|\n/).map((x) => x.trim()).filter(Boolean);
-  if (parts.length && parts.every((p) => SAFE.some((r) => r.test(p)) || SAFE_WIN.some((r) => r.test(p)) || (s.allow || []).some((a) => p.startsWith(a)))) return "safe";
-  return "other";
+  const parts = plainParts(c, platform === "win32");
+  const mine = (p: string) => (s.allow || []).some((a) => p.startsWith(a));
+  const ok = (p: string) => mine(p) || ((SAFE.some((r) => r.test(p)) || SAFE_WIN.some((r) => r.test(p))) && !writesByOption(wordsOf(p)));
+  return parts?.length && parts.every(ok) ? "safe" : "other";
 }
 export async function allowEdit(mode: Mode, ask: Asker, rel: string, preview: string, w?: WorkflowEdits) {
   mode = clampMode(mode);

@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { writeFileSync, renameSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { startFlags } from "./start-clean.ts";
 
 export const SITE = "https://syok-ai.com/syok-code";
 export const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
@@ -24,7 +25,7 @@ export async function selfUpdate(o: UpdateOpts): Promise<{ ok: boolean; changed:
   const tmp = o.self + ".new";
   try {
     writeFileSync(tmp, body);
-    const starts = o.check ? o.check(tmp) : spawnSync(process.execPath, [tmp, "--help"], { stdio: "ignore", windowsHide: true }).status === 0;
+    const starts = o.check ? o.check(tmp) : spawnSync(process.execPath, [...startFlags(o.self), tmp, "--help"], { stdio: "ignore", windowsHide: true }).status === 0;
     if (!starts) { rmSync(tmp, { force: true }); return { ok: false, changed: false, message: "The downloaded update does not start on this computer. Nothing was changed." }; }
     renameSync(tmp, o.self);
   } catch (e: any) { try { rmSync(tmp, { force: true }); } catch {} return { ok: false, changed: false, message: "Could not write the update: " + (e?.message || e) + ". Nothing was changed." }; }

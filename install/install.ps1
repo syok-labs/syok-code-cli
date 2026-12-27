@@ -63,8 +63,10 @@ try {
   if ($LASTEXITCODE -ne 0) { Fail 'the downloaded program does not start' }
   Move-Item -Force $js (Join-Path $Dir 'syok.js')
 
-  # The "syok" command.
-  Set-Content -Encoding ASCII -Path (Join-Path $Bin 'syok.cmd') -Value "@echo off`r`n`"%~dp0bun.exe`" `"%~dp0..\syok.js`" %*"
+  # The "syok" command. The two options keep the runtime from reading .env and bunfig.toml in the folder you are in, so a project
+  # cannot change where Syok Code connects or run something of its own before it starts.
+  Set-Content -Encoding ASCII -Path (Join-Path $Dir 'bunfig.toml') -Value '# Syok Code starts with this file, so that no project folder can add its own.'
+  Set-Content -Encoding ASCII -Path (Join-Path $Bin 'syok.cmd') -Value "@echo off`r`n`"%~dp0bun.exe`" --no-env-file `"--config=%~dp0..\bunfig.toml`" `"%~dp0..\syok.js`" %*"
 
   # Make the command findable: add the folder to your own PATH (not the whole computer's).
   $userPath = "$([Environment]::GetEnvironmentVariable('Path', 'User'))"
