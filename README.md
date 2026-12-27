@@ -32,6 +32,13 @@ Run one task and exit: `syok -p "fix the failing test" --mode accept-edits`
 - A project's own `.env` and `bunfig.toml` never change how Syok Code starts: your Syok address and key come from your terminal, `syok login` or `syok setup` only.
 - Treat file contents as untrusted: a file can contain text that tries to give the AI instructions.
 
+## Commands from your Syok Bot: "syok computer"
+1. In Syok, under **Your computer (Syok Code)**, link a computer. Copy its address and its key (the key is shown once).
+2. Here: `syok computer connect <address>`, then paste the key when asked.
+3. In your project folder: `syok computer start`. While it is open, each command your Bot sends is shown exactly and runs only if you answer `y`. Ctrl+C stops.
+
+`syok computer` shows the state and `syok computer disconnect` forgets the key. Commands that arrive while it is closed are refused once they are 10 minutes old, and none runs twice. The usual blocked commands, permission rules and confinement apply; the address must be your own Syok address. Output stays on this screen.
+
 ## Syok Code on GitHub: write "@syok ..." in an issue or pull request
 Syok Code can work in GitHub's cloud, started by a comment:
 1. In your project run `syok github-action`. It writes `.github/workflows/syok.yml`. Commit and push it to your default branch.

@@ -28,6 +28,7 @@ export const COMMANDS: Record<string, Cmd> = {
   schedule: C(["add", "list", "remove", "run"], ["--prompt", "--cron", "--hourly", "--daily", "--weekly", "--yes"]),
   workflow: C(["list", "show", "validate", "run", "init"], ["--force"]),
   login: C([], ["--no-browser"]), logout: C(), setup: C([], ["--show", "--reset"]), guidance: C([], ["--save"]),
+  computer: C(["status", "connect", "start", "disconnect"]),
   codegraph: C(["add", "remove", "status"]), mcp: C(["login", "logout"], ["--no-browser"]),
   memory: C(["sync", "forget", "clear"]), tabs: C(), lang: C(), doctor: C(),
   spec: C(["bug", "list", "show", "run", "props", "analyze"], ["--name", "--design-first", "--quick", "--force", "--task", "--all", "--dry-run", "--check", "--strict", "--ai"]),
