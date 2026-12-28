@@ -317,14 +317,36 @@ test("nextRunTimes: hourly cron", () => {
   expect(times[2]).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/);
 });
 
-// The date is pinned: "Monday 28 December" comes round only every few years, so with the real clock this failed from 28 December 2026.
+// The clock is pinned in these, so the expected days do not change with the date the tests run.
+const daysFrom = (now: string, cron: string) => {
+  setSystemTime(new Date(now));
+  try { return nextRunTimes(cron).map((t) => t.slice(0, 16)); } finally { setSystemTime(); }
+};
+const days = (cron: string) => daysFrom("2026-12-01T00:00:00Z", cron);
+
 test("nextRunTimes: fixed date", () => {
-  setSystemTime(new Date("2026-12-01T00:00:00Z"));
-  try {
-    const times = nextRunTimes("0 9 28 12 1");
-    expect(times).toHaveLength(1);
-    expect(times[0]).toMatch(/2026-12-28 09:00:\d{2} UTC/);
-  } finally { setSystemTime(); }
+  expect(daysFrom("2027-02-01T00:00:00Z", "0 9 28 12 *")).toEqual(["2027-12-28 09:00"]);
+});
+
+// The standard cron rule, as GitHub Actions runs it. 1 December 2026 is a Tuesday.
+test("nextRunTimes: day of month and day of week both set: either one is enough", () => {
+  expect(days("0 9 13 * 5")).toEqual(["2026-12-04 09:00", "2026-12-11 09:00", "2026-12-13 09:00"]);
+  expect(days("0 9 2,3 * 4")).toEqual(["2026-12-02 09:00", "2026-12-03 09:00", "2026-12-10 09:00"]);
+});
+
+test("nextRunTimes: either day still keeps to the month", () => {
+  expect(days("0 9 28 12 1")).toEqual(["2026-12-07 09:00", "2026-12-14 09:00", "2026-12-21 09:00"]);
+  expect(daysFrom("2026-12-22T00:00:00Z", "0 9 28 12 1")).toEqual(["2026-12-28 09:00", "2027-12-06 09:00", "2027-12-13 09:00"]);
+});
+
+test("nextRunTimes: only one of the two day fields set", () => {
+  expect(days("0 9 15 * *")).toEqual(["2026-12-15 09:00", "2027-01-15 09:00", "2027-02-15 09:00"]);
+  expect(days("0 9 * * 1")).toEqual(["2026-12-07 09:00", "2026-12-14 09:00", "2026-12-21 09:00"]);
+});
+
+test("nextRunTimes: a day field that starts with * means both must match", () => {
+  expect(days("0 9 */2 * 1")).toEqual(["2026-12-07 09:00", "2026-12-21 09:00", "2027-01-11 09:00"]);
+  expect(days("0 9 1 * */2")).toEqual(["2026-12-01 09:00", "2027-04-01 09:00", "2027-05-01 09:00"]);
 });
 
 test("runSchedule: prints instructions", () => {
