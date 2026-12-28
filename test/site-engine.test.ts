@@ -199,3 +199,8 @@ test("while the page waits, its placeholder text is hidden; the refresh arrow ha
   expect(css).toContain("html.syh-wait .app-wrap>*>*{visibility:hidden}");
   expect(html).toContain("c1.66 0 3.14.69 4.22 1.78L13 11h7");
 });
+
+test("waiting for the shared header ends by itself, so the page is never left empty", async () => {
+  const js = await Bun.file(new URL("../site/header-adapter.js", import.meta.url)).text();
+  expect(js).toContain("setTimeout(fail, 7000)");
+});

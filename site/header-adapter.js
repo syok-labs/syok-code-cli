@@ -11,6 +11,7 @@
   root.classList.add("syh-wait"); // at once, so the old top bar never flashes
   var loaded = false, done = false;
   function fail() { root.classList.remove("syh-wait"); }
+  setTimeout(fail, 7000); // a very slow header or engine must never leave the page empty; a late header still mounts
   function mount() {
     var page = window.SyokCodePage;
     if (done || !loaded || !page) return;
