@@ -118,9 +118,21 @@ export function validateCron(cron: string): { ok: boolean; message: string } {
   return { ok: true, message: "" };
 }
 
+// Cron allows 7 for Sunday, GitHub Actions only 0-6: rewrite a 7 in the day-of-week field to 0, once.
+// A */n field and a cron that has no 7 are returned as they are.
+export function sundayAsZero(cron: string): string {
+  const parts = cron.trim().split(/\s+/);
+  if (parts.length !== 5 || parts[4].startsWith("*")) return cron;
+  const days = parts[4].split(",");
+  if (!days.some((d) => Number(d) === 7)) return cron;
+  const byDay = new Map(days.map((d) => (Number(d) === 7 ? [0, "0"] : [Number(d), d])));
+  parts[4] = [...byDay.values()].join(",");
+  return parts.join(" ");
+}
+
 // Generate the next 3 run times in UTC from a cron expression.
 export function nextRunTimes(cron: string): string[] {
-  const parts = cron.trim().split(/\s+/);
+  const parts = sundayAsZero(cron).trim().split(/\s+/);
   const [minuteStr, hourStr, dayOfMonthStr, monthStr, dayOfWeekStr] = parts;
   const minute = parseField(minuteStr, 0, 59);
   const hour = parseField(hourStr, 0, 23);
@@ -187,8 +199,7 @@ export function validateScheduleName(name: string): { ok: boolean; message: stri
 
 // Generate the workflow YAML for a schedule.
 export function workflowYaml(name: string, cron: string[]): string {
-  const cronStr = cron.join(" ");
-  const nextTimes = nextRunTimes(cronStr);
+  const cronStr = sundayAsZero(cron.join(" "));
   return `name: "syok schedule: ${name}"
 on:
   schedule:
@@ -227,9 +238,9 @@ export function addSchedule(name: string, prompt: string, cron: string[], force 
   if (prompt.length > 10000) return { ok: false, message: `Prompt must be at most 10000 characters, got ${prompt.length}.` };
   if (SECRET_LIKE.test(prompt)) return { ok: false, message: "Prompt must not look like it holds a key or token." };
   // Validate cron entries.
-  const cronStr = cron.join(" ");
-  const v = validateCron(cronStr);
+  const v = validateCron(cron.join(" "));
   if (!v.ok) return { ok: false, message: v.message };
+  const cronStr = sundayAsZero(cron.join(" "));
   const cronEntries = [cronStr];
   if (cronEntries.length > 5) return { ok: false, message: "At most 5 cron entries are allowed." };
   // Check if schedule file already exists.
