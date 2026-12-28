@@ -179,6 +179,8 @@ html.syh-wait,html.syh-on{--top:52px}
 html.syh-wait header.nav,html.syh-on header.nav,html.syh-wait footer,html.syh-on footer{display:none}
 html.syh-wait body,html.syh-on body{padding-top:calc(var(--top) + env(safe-area-inset-top))}
 html.syh-on #syh{top:env(safe-area-inset-top)}
+/* nothing is shown as fact before the page knows who runs it (an engine, or GitHub) */
+html.syh-wait .app-wrap>*>*{visibility:hidden}
 html.syh-wait .app-wrap,html.syh-on .app-wrap{height:calc(100dvh - var(--top) - env(safe-area-inset-top));min-height:0;grid-template-rows:minmax(0,1fr)}
 html.syh-wait .app-main,html.syh-on .app-main{height:auto;min-height:0}
 html.syh-wait .app-right-panel,html.syh-on .app-right-panel{top:calc(var(--top) + env(safe-area-inset-top))}

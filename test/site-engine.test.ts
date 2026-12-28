@@ -192,3 +192,10 @@ test("the header is given the page's bridge when there is one", () => {
   a.tag.onload();
   expect(seen[0].bridge).toBe(bridge);
 });
+
+test("while the page waits, its placeholder text is hidden; the refresh arrow has a whole drawing", async () => {
+  const css = await Bun.file(new URL("../site/app.css", import.meta.url)).text();
+  const html = await Bun.file(new URL("../site/app.html", import.meta.url)).text();
+  expect(css).toContain("html.syh-wait .app-wrap>*>*{visibility:hidden}");
+  expect(html).toContain("c1.66 0 3.14.69 4.22 1.78L13 11h7");
+});
