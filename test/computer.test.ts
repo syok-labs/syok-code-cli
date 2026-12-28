@@ -14,15 +14,19 @@ const TAKE = "https://me.example.workers.dev/v1/bot/pc/pc0123456789/take";
 const NOW = 1_800_000_000_000;
 
 function home(extra: Record<string, unknown> = {}) { const h = tmpDir(); writeConfig(h, { base: BASE, key: "syk_x", ...extra }); return h; }
-/** Each poll takes the next batch; after the last one the run is stopped. */
+/** Each poll takes one command of the next batch; after the last one the run is stopped. */
 function server(batches: any[], seen: any[] = []) {
-  const ac = new AbortController(); let i = 0;
+  const ac = new AbortController(); let i = 0; let queue: any[] = [];
   const f = (async (url: any, o: any) => {
+    if (/\/(claim|done)$/.test(String(url))) return Response.json({ ok: true, v: 2, run: true });
     seen.push({ url: String(url), ...o });
-    const b = batches[i++];
-    if (b === undefined) { ac.abort(); return Response.json({ ok: true, commands: [] }); }
-    if (b instanceof Response) return b;
-    return Response.json({ ok: true, commands: b }, { headers: { date: new Date(NOW).toUTCString() } });
+    if (!queue.length) {
+      const b = batches[i++];
+      if (b === undefined) { ac.abort(); return Response.json({ ok: true, v: 2, commands: [] }); }
+      if (b instanceof Response) return b;
+      queue = [...b];
+    }
+    return Response.json({ ok: true, v: 2, next: 2, commands: queue.splice(0, 1) }, { headers: { date: new Date(NOW).toUTCString() } });
   }) as unknown as typeof fetch;
   return { f, ac, seen };
 }
@@ -34,7 +38,8 @@ function run(batches: any[], o: Partial<ServeOpts> & { answer?: string } = {}) {
     run: async (cmd) => { ran.push(cmd); return { code: 0, output: "done", cut: false, timedOut: false }; }, ...o });
   return done.then((r) => ({ ...r, said: said.join("\n"), asked, ran, seen: s.seen, home: h }));
 }
-const c = (cmd: string, at = NOW - 1000) => ({ cmd, at });
+let ids = 0;
+const c = (cmd: string, at = NOW - 1000) => ({ id: (++ids).toString(16).padStart(32, "0"), cmd, at, exp: at + 600_000 });
 
 test("address: only your own https Syok address, the exact take path", () => {
   expect(addressProblemForTake(TAKE, BASE)).toBe("");
@@ -131,10 +136,10 @@ test("start checks the saved address again, and only one runs at a time", async 
   expect((await run([[c("pwd")]], { home: h })).ran).toEqual(["pwd"]); // the lock is given back
 });
 
-test("Ctrl+C while asked: nothing more runs, and the ones left are named", async () => {
+test("Ctrl+C while asked: nothing more runs, and the one left is named (one arrives at a time)", async () => {
   const ac = new AbortController();
   const r = await run([[c("echo a"), c("echo b")]], { signal: ac.signal, ask: async () => { ac.abort(); return "y"; } });
-  expect(r.ran).toEqual([]); expect(r.said).toContain("2 commands were not run");
+  expect(r.ran).toEqual([]); expect(r.said).toContain("1 command was not run");
 });
 
 test("answers typed before the question do not count", async () => {
