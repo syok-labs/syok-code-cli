@@ -1,5 +1,5 @@
 // "syok schedule" tests: cron validation, shortcuts, YAML generation, prompt file, name rules, overwrite refusal, secret detection, list and remove.
-import { test, expect } from "bun:test";
+import { test, expect, setSystemTime } from "bun:test";
 import { addSchedule, listSchedules, removeSchedule, runSchedule, validateCron, parseShortcut, workflowYaml, validateScheduleName, nextRunTimes } from "../src/schedule.ts";
 import { existsSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -317,10 +317,14 @@ test("nextRunTimes: hourly cron", () => {
   expect(times[2]).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/);
 });
 
+// The date is pinned: "Monday 28 December" comes round only every few years, so with the real clock this failed from 28 December 2026.
 test("nextRunTimes: fixed date", () => {
-  const times = nextRunTimes("0 9 28 12 1");
-  expect(times).toHaveLength(1);
-  expect(times[0]).toMatch(/\d{4}-12-28 09:00:\d{2} UTC/);
+  setSystemTime(new Date("2026-12-01T00:00:00Z"));
+  try {
+    const times = nextRunTimes("0 9 28 12 1");
+    expect(times).toHaveLength(1);
+    expect(times[0]).toMatch(/2026-12-28 09:00:\d{2} UTC/);
+  } finally { setSystemTime(); }
 });
 
 test("runSchedule: prints instructions", () => {
