@@ -349,6 +349,47 @@ test("nextRunTimes: a day field that starts with * means both must match", () =>
   expect(days("0 9 1 * */2")).toEqual(["2026-12-01 09:00", "2027-04-01 09:00", "2027-05-01 09:00"]);
 });
 
+// 6 December 2026 is a Sunday.
+const sundays = ["2026-12-06 09:00", "2026-12-13 09:00", "2026-12-20 09:00"];
+
+test("nextRunTimes: day of week 7 is Sunday", () => {
+  expect(days("0 9 * * 7")).toEqual(sundays);
+  expect(days("0 9 * * 0,7")).toEqual(sundays);
+  expect(days("0 9 * * 6,7")).toEqual(["2026-12-05 09:00", "2026-12-06 09:00", "2026-12-12 09:00"]);
+  expect(days("0 9 13 * 7")).toEqual(sundays);
+});
+
+test("nextRunTimes: */n in day of week counts Sunday once", () => {
+  expect(days("0 9 * * */7")).toEqual(sundays);
+  expect(days("0 9 * * */1")).toEqual(["2026-12-01 09:00", "2026-12-02 09:00", "2026-12-03 09:00"]);
+  expect(days("0 9 * * */2")).toEqual(["2026-12-01 09:00", "2026-12-03 09:00", "2026-12-05 09:00"]);
+});
+
+test("addSchedule writes 0 for a day of week of 7", () => {
+  setSystemTime(new Date("2026-12-01T00:00:00Z"));
+  try {
+    for (const [given, written] of [["7", "0"], ["07", "0"], ["0,7", "0"], ["7,0", "0"], ["6,7", "6,0"], ["7,1,7", "0,1"], ["1,5", "1,5"], ["*/7", "*/7"]]) {
+      cleanup();
+      const r = addSchedule("sun", "p", ["0", "9", "*", "*", given], false, tmpDir("test"));
+      expect(r.message).toContain(`Cron: 0 9 * * ${written}\n`);
+      expect(readFileSync(workflowFile("sun"), "utf8")).toContain(`- cron: "0 9 * * ${written}"\n`);
+    }
+    expect(workflowYaml("sun", ["7 7 7 7 7"])).toContain(`- cron: "7 7 7 7 0"`);
+  } finally { setSystemTime(); cleanup(); }
+});
+
+test("listSchedules: an older workflow file with 7 still shows the next Sunday", () => {
+  cleanup();
+  const dir = tmpDir("test");
+  mkdirSync(dirname(scheduleFile("old")), { recursive: true });
+  mkdirSync(dirname(workflowFile("old")), { recursive: true });
+  writeFileSync(scheduleFile("old"), "p");
+  writeFileSync(workflowFile("old"), 'on:\n  schedule:\n    - cron: "0 9 * * 7"\n');
+  setSystemTime(new Date("2026-12-01T00:00:00Z"));
+  try { expect(listSchedules(dir).message).toContain("next: 2026-12-06 09:00:00 UTC"); }
+  finally { setSystemTime(); cleanup(); }
+});
+
 test("runSchedule: prints instructions", () => {
   cleanup();
   const testDir = tmpDir("test");
