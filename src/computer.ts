@@ -3,6 +3,8 @@
 //   - the usual blocked commands, permission rules, .syokignore, hooks, policy and confinement apply;
 //   - a command runs once at most, never when old, in one folder, with a time limit and an output limit;
 //   - the address must be your own https Syok address, and redirects are never followed.
+// The exchange with Syok is version 2: take (collect one command), claim (only after your yes, right before running), done (how it ended).
+// Nothing runs without a version 2 answer. What a command you approve prints is sent back to your Bot and its AI model.
 // What the server sends is data: no AI is called here.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +20,11 @@ import { commandTimeout } from "./tools.ts";
 import { loadSettings, keyOf } from "./trust.ts";
 
 export const EXPIRY_MS = 10 * 60_000;
-const POLL_MS = 5_000, OUTPUT_MAX = 20_000, COMMAND_MAX = 4000, BATCH_MAX = 20, SEEN_MAX = 500;
+const RETRY_MS = 5_000, NEXT_DEFAULT = 10, NEXT_MAX = 600, OUTPUT_MAX = 20_000, COMMAND_MAX = 4000, SEEN_MAX = 500;
+const CLAIM_TRIES = 3, DONE_TRIES = 4;
+const CUT_NOTE = "\n(cut: only the first part of the output is here)";
+const KEY_REFUSED = "Syok did not accept this computer's key, so this stops. Link the computer again in Syok, then run:  syok computer connect <address>";
+const ID_OK = /^[a-f0-9]{32}$/;
 const KEY_OK = /^sdk_[a-f0-9]{64}$/;
 const TAKE_PATH = /^\/v1\/bot\/pc\/([a-z0-9]{6,20})\/take$/;
 // Characters that can make a command look different from what it is: control, invisible, direction and odd-space characters.
@@ -48,13 +54,15 @@ export async function connect(o: { home: string; address: string; base: string; 
   const bad = addressProblemForTake(o.address, o.base); if (bad) { o.say(bad); return false; }
   const key = (await o.askSecret("Paste the computer key from Syok (it stays hidden), then press Enter: ")).trim();
   if (!KEY_OK.test(key)) { o.say("That is not a computer key. It starts with sdk_ and is shown once, when you link the computer in Syok."); return false; }
-  try { // without the key: asking with it would take the waiting commands
+  try { // without the key: asking with it would take the waiting command
     const r = await (o.fetchImpl ?? fetch)(o.address, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(20_000) });
     const j: any = await r.json().catch(() => null);
-    if (!r.ok || !Array.isArray(j?.commands)) { o.say(`The address did not answer as expected (${r.status}). Nothing was saved.`); return false; }
+    if (r.status === 503) { o.say("Syok is busy. Try again in a minute. Nothing was saved."); return false; }
+    const answers = (r.status === 401 && j?.error === "key_not_accepted") || (r.ok && Array.isArray(j?.commands));
+    if (!answers) { o.say(`The address did not answer as expected (${r.status}). Nothing was saved.`); return false; }
   } catch { o.say("Could not reach that address. Nothing was saved."); return false; }
   writeConfig(o.home, { ...readConfig(o.home), computer: { address: o.address, key } });
-  o.say("Saved on this computer, readable by you alone. Syok does not say whether a key is right, so check that you pasted the newest one.\nNothing runs until you start it:  syok computer start");
+  o.say("Saved on this computer, readable by you alone. The key is checked when you start.\nNothing runs until you start it:  syok computer start");
   return true;
 }
 const lockFile = (home: string) => join(home, ".syok", "computer.lock");
@@ -156,21 +164,62 @@ async function loop(o: ServeOpts, c: Computer, root: string): Promise<{ ok: bool
   let seen: string[] = []; try { const j = JSON.parse(readFileSync(seenFile, "utf8")); if (Array.isArray(j)) seen = j; } catch {}
   const remember = (h: string) => { seen = [...seen, h].slice(-SEEN_MAX); writeFileSync(seenFile + ".tmp", JSON.stringify(seen), { mode: 0o600 }); renameSync(seenFile + ".tmp", seenFile); };
 
-  o.say(`Waiting for commands. They run in ${root}, one at a time, only when you answer y. Results show here only.\nPress Ctrl+C to stop.`);
-  let wait = POLL_MS, ahead = 0; // ahead: the server's clock minus ours
-  const old = (at: number) => { const age = now() + ahead - at; return age > EXPIRY_MS || age < -120_000; };
+  /** One request. status 0: Syok could not be reached. */
+  const post = async (step: "take" | "claim" | "done", body: unknown, stop: AbortSignal) => {
+    try {
+      const r = await f(c.address.replace(/take$/, step), { method: "POST", redirect: "manual", signal: stop, body: JSON.stringify(body),
+        headers: { authorization: "Bearer " + c.key, "x-syok-pc": "2", "content-type": "application/json" } });
+      const j: any = await r.json().catch(() => null);
+      return { status: r.type === "opaqueredirect" ? 302 : r.status, j, date: r.headers.get("date") };
+    } catch { return { status: 0, j: null as any, date: null }; }
+  };
+  const good = (r: { status: number; j: any }) => r.status === 200 && r.j?.ok === true && r.j.v === 2;
+  const later = (status: number) => status === 0 || status === 429 || status >= 500;
+  let ahead = 0, refusedKey = false, left = 0; // ahead: the server's clock minus ours
 
-  /** One command. False when it was not run because you stopped. */
-  const one = async (item: any): Promise<boolean> => {
-    if (typeof item?.cmd !== "string" || !item.cmd.trim() || !Number.isFinite(item?.at)) { o.say("Skipped something that was not a command."); return true; }
-    const cmd: string = item.cmd, at: number = item.at;
-    const h = createHash("sha256").update(`${id}\n${at}\n${cmd}`).digest("hex");
-    if (seen.includes(h)) return true;
-    if (signal.aborted) return false;
+  /** How it ended. Sent again a few times if it does not arrive; the command itself is never run again. */
+  const done = async (cid: string, outcome: "finished" | "declined" | "refused" | "timed_out" | "stopped", more: { exit?: number; output?: string } = {}) => {
+    for (let n = 1; n <= DONE_TRIES; n++) {
+      // After Ctrl+C there is one short try, as the program is ending.
+      const stopping = signal.aborted;
+      const r = await post("done", { id: cid, outcome, ...more }, AbortSignal.timeout(stopping ? 1200 : 30_000));
+      if (good(r) || r.status === 409) return;
+      if (r.status === 401) { refusedKey = true; break; }
+      if (stopping || !later(r.status) || n === DONE_TRIES) break;
+      await pause(1000 * 2 ** n);
+    }
+    o.say("The result could not be sent to Syok. The command is not run again.");
+  };
+
+  /** Asks Syok to let this command start: "" when it may. */
+  const claim = async (cid: string): Promise<string> => {
+    for (let n = 1; ; n++) {
+      const r = await post("claim", { id: cid }, AbortSignal.any([signal, AbortSignal.timeout(30_000)]));
+      if (good(r)) return r.j.run === true ? "" : r.j.reason === "expired" ? "Syok says it is too old now." : r.j.reason === "cancelled" ? "It was stopped in Syok." : "Syok no longer has it.";
+      if (r.status === 401) { refusedKey = true; return "Syok did not accept this computer's key."; }
+      if (signal.aborted || !later(r.status) || n === CLAIM_TRIES) return "Syok did not confirm that it may start.";
+      await pause(1000 * 2 ** n);
+      if (signal.aborted) return "You stopped.";
+    }
+  };
+
+  /** One command. */
+  const one = async (item: any): Promise<void> => {
+    if (typeof item?.id !== "string" || !ID_OK.test(item.id)) { o.say("Skipped something that was not a command."); return; }
+    const cid: string = item.id;
+    const h = createHash("sha256").update(`${id}\n${cid}`).digest("hex");
+    if (seen.includes(h)) return;
     remember(h); // before anything else: at most once
+    const cmd: unknown = item.cmd, at: unknown = item.at, exp: unknown = item.exp;
+    if (typeof cmd !== "string" || !cmd.trim() || typeof at !== "number" || !Number.isFinite(at) || typeof exp !== "number" || !Number.isFinite(exp)) {
+      o.say("Skipped something that was not a command."); return done(cid, "refused");
+    }
+    const old = () => { const t = now() + ahead, age = t - at; return t >= exp || age > EXPIRY_MS || age < -120_000; };
     const shown = visible(cmd.slice(0, COMMAND_MAX)).split("\n").map((l) => "  | " + l).join("\n");
-    const no = (why: string) => { o.say(`\nNot run. ${why}\n${shown}`); return true; };
-    if (old(at)) return no("It is too old, or its time is wrong.");
+    const no = (why: string) => { o.say(`\nNot run. ${why}\n${shown}`); return done(cid, "refused"); };
+    const stopped = async () => { left++; await done(cid, "declined"); };
+    if (signal.aborted) return stopped();
+    if (old()) return no("It is too old, or its time is wrong.");
     if (cmd.length > COMMAND_MAX) return no("It is too long.");
     if (HIDDEN.test(cmd)) return no("It has hidden characters that could make it look different from what it does.");
     const ignored = commandTouchesIgnored(loadIgnore(root), cmd, root);
@@ -181,38 +230,49 @@ async function loop(o: ServeOpts, c: Computer, root: string): Promise<{ ok: bool
     if (hooks?.some((x: any) => x.type === "prompt" && (!x.match || new RegExp("^(" + x.match + ")$").test("run_command")))) return no("A hook here needs the AI to check commands, and no AI is used here.");
     const hook = await runHooks(hooks, "PreToolUse", { tool: "run_command", args: { command: cmd }, cwd: root }, root, "run_command");
     if (hook.block) return no(hook.message);
-    if (signal.aborted) return false;
+    if (signal.aborted) return stopped();
     o.say(`\nYour Syok Bot asks to run this command in ${root} (${cmd.length} characters, ${cmd.split("\n").length} line(s)):\n${shown}`);
     const a = (await o.ask("Run it? [y/N] ", signal)).trim().toLowerCase();
-    if (signal.aborted) return false;
-    if (a !== "y" && a !== "yes") { o.say("Not run."); return true; }
-    if (old(at)) { o.say("Not run. It is too old now."); return true; }
+    if (signal.aborted) return stopped();
+    if (a !== "y" && a !== "yes") { o.say("Not run."); return done(cid, "declined"); }
+    if (old()) { o.say("Not run. It is too old now."); return done(cid, "refused"); }
+    const refused = await claim(cid); // after your yes, right before running
+    if (signal.aborted) { left++; return done(cid, refused ? "declined" : "stopped"); }
+    if (refused) { o.say(`Not run. ${refused}`); return; }
     const r = await run(cmd, root, secs, signal);
-    if (r.output) o.say(r.output.replace(/\n$/, ""));
+    // What is printed here is exactly what is sent back.
+    let out = r.output.replace(/\n$/, "");
+    if (r.cut || out.length > OUTPUT_MAX) out = out.slice(0, OUTPUT_MAX - CUT_NOTE.length).replace(/[\ud800-\udbff]$/, "") + CUT_NOTE;
+    if (out) o.say(out);
     o.say(signal.aborted ? "(stopped)" : r.timedOut ? `(stopped after ${secs} seconds)` : `(finished, exit code ${r.code ?? "none"})`);
-    if (r.cut) o.say(`(only the first ${OUTPUT_MAX} characters of output are shown)`);
-    return true;
+    const outcome = signal.aborted ? "stopped" : r.timedOut ? "timed_out" : "finished";
+    return done(cid, outcome, { ...(outcome === "finished" && Number.isInteger(r.code) ? { exit: r.code! } : {}), output: out });
   };
 
+  o.say(`Waiting for commands. They run in ${root}, one at a time, only when you answer y.\nBefore you answer y: what a command prints is sent back to your Syok Bot and its AI model.\nPress Ctrl+C to stop.`);
+  let retry = 0, greeted = false;
   while (!signal.aborted) {
     const cur = saved(o.home);
     if (!cur || cur.address !== c.address || cur.key !== c.key) { o.say("Disconnected, or connected again elsewhere. Stopping."); return { ok: true }; }
-    let commands: any[] = [], failed = "";
-    try {
-      const r = await f(c.address, { method: "POST", redirect: "manual", headers: { authorization: "Bearer " + c.key }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
-      if (r.status >= 300 && r.status < 500 && r.status !== 429 || r.type === "opaqueredirect") { o.say(`The address refused the request (${r.status}). Stopping.`); return { ok: false }; }
-      const j: any = r.ok ? await r.json().catch(() => null) : null;
-      if (Array.isArray(j?.commands)) {
-        commands = j.commands.slice(0, BATCH_MAX);
-        const date = Date.parse(r.headers.get("date") ?? ""); ahead = Number.isFinite(date) ? date - now() : 0;
-      } else failed = `Syok did not answer as expected (${r.status})`;
-    } catch { failed = "Could not reach Syok"; }
-    let left = 0;
-    for (const item of commands) if (!(await one(item))) left++;
-    if (left) o.say(`\n${left} command${left === 1 ? " was" : "s were"} not run. Syok has already handed ${left === 1 ? "it" : "them"} out, so ask your Bot again if needed.`);
-    if (failed && !signal.aborted) { if (wait === POLL_MS) o.say(failed + ". Trying again."); wait = Math.min(60_000, wait * 2); } else wait = POLL_MS;
+    const r = await post("take", {}, AbortSignal.any([signal, AbortSignal.timeout(30_000)]));
+    if (r.status === 401) { o.say(KEY_REFUSED); return { ok: false }; }
+    if (r.status >= 300 && r.status < 500 && r.status !== 429) { o.say(`The address refused the request (${r.status}). Stopping.`); return { ok: false }; }
+    let wait: number;
+    if (good(r) && Array.isArray(r.j.commands)) {
+      retry = 0;
+      const date = Date.parse(r.date ?? ""); ahead = Number.isFinite(date) ? date - now() : 0;
+      wait = 1000 * (Number.isFinite(r.j.next) ? Math.min(NEXT_MAX, Math.max(1, r.j.next)) : NEXT_DEFAULT);
+      if (!greeted) { greeted = true; o.say("Connected to Syok."); }
+      if (r.j.commands.length) await one(r.j.commands[0]); // Syok hands out one at a time
+    } else {
+      const why = r.status === 0 ? "Could not reach Syok" : r.status === 503 ? "Syok is busy" : r.status === 200 ? "Syok answered in a way this version does not know, so nothing is run" : `Syok did not answer as expected (${r.status})`;
+      if (!retry && !signal.aborted) o.say(why + ". Trying again.");
+      wait = retry = retry ? Math.min(60_000, retry * 2) : RETRY_MS;
+    }
+    if (refusedKey) { o.say(KEY_REFUSED); return { ok: false }; }
     if (!signal.aborted) await pause(wait);
   }
+  if (left) o.say(`\n${left} command was not run. Ask your Bot again if needed.`);
   o.say("Stopped.");
   return { ok: true };
 }
