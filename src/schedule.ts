@@ -131,6 +131,9 @@ export function nextRunTimes(cron: string): string[] {
   const times: string[] = [];
   const maxDays = 400;
   const maxMinutes = maxDays * 24 * 60;
+  // The standard cron rule, as GitHub Actions runs it: when day-of-month and day-of-week are both restricted
+  // (neither starts with "*"), a day matches if either one matches; otherwise both must match.
+  const eitherDay = !dayOfMonthStr.startsWith("*") && !dayOfWeekStr.startsWith("*");
   let minutesAhead = 0;
   while (times.length < 3 && minutesAhead < maxMinutes) {
     const d = new Date(now.getTime() + minutesAhead * 60 * 1000);
@@ -139,7 +142,8 @@ export function nextRunTimes(cron: string): string[] {
     const dDom = d.getUTCDate();
     const dMonth = d.getUTCMonth() + 1;
     const dDow = d.getUTCDay();
-    if (minute.includes(dMin) && hour.includes(dHour) && dayOfMonth.includes(dDom) && month.includes(dMonth) && dayOfWeek.includes(dDow)) {
+    const domOk = dayOfMonth.includes(dDom), dowOk = dayOfWeek.includes(dDow);
+    if (minute.includes(dMin) && hour.includes(dHour) && month.includes(dMonth) && (eitherDay ? domOk || dowOk : domOk && dowOk)) {
       times.push(d.toISOString().replace("T", " ").slice(0, 19) + " UTC");
     }
     minutesAhead++;
