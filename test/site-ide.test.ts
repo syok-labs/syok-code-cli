@@ -95,7 +95,7 @@ test("ide.html: only site files, no inline handlers, no inline script", () => {
   const h = rd("ide.html");
   for (const m of h.matchAll(/<(?:link|script|img)\b[^>]*?\s(?:href|src)="([^"]*)"/g)) {
     if (m[0].includes('rel="canonical"') || m[0].includes('rel="icon"')) continue;
-    expect(m[1]).toMatch(/^\/syok-code\/(base\.css|ide\.css|ide\.js)$/);
+    expect(m[1]).toMatch(/^\/syok-code\/(base\.css|ide\.css|ide\.js|ide-usage\.js)$/);
   }
   expect(h).not.toMatch(/\son[a-z]+\s*=/i);
   expect(h).not.toMatch(/<script(?![^>]*\ssrc=)/);
@@ -117,4 +117,18 @@ test("ide.css: hidden parts stay hidden, and the status line has no colored bar"
   const c = readFileSync(join(import.meta.dir, "..", "site", "ide.css"), "utf8");
   expect(c).toContain("[hidden]{display:none!important}");
   expect(/\n\.status\{[^}]*\}/.exec(c)?.[0]).toContain("background:none");
+});
+
+test("editor counts time in Syok Code on Syok's site only", () => {
+  expect(rd("ide.html")).toContain('<script src="/syok-code/ide-usage.js"></script>');
+  const run = (hostname: string) => {
+    const added: any[] = [], tracked: string[] = [], w: any = {};
+    new Function("window", "location", "document", rd("ide-usage.js"))(w, { hostname }, { createElement: () => ({}), head: { appendChild: (t: any) => added.push(t) } });
+    w.SyokHeader = { track: (t: string) => tracked.push(t) };
+    added[0]?.onload();
+    return { srcs: added.map((t) => t.src), tracked };
+  };
+  expect(run("syok-ai.com")).toEqual({ srcs: ["/syok-header.js"], tracked: ["code"] });
+  expect(run("example.com")).toEqual({ srcs: [], tracked: [] });
+  expect(run("notsyok-ai.com")).toEqual({ srcs: [], tracked: [] });
 });
