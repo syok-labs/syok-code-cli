@@ -1,13 +1,16 @@
 // Permission rules: what the agent may do without asking.
 import { clampTo, modeFloor } from "./policy.ts";
-import { evaluate, type RuleSet } from "./rules.ts";
+import { evaluate, commandGlob, type RuleSet } from "./rules.ts";
+import { forcedPush, irreversible, type Danger } from "./danger.ts";
+export { irreversible } from "./danger.ts";
 import { plainParts, wordsOf, writesByOption } from "./cmdscan.ts";
 export type Mode = "ask" | "accept-edits" | "plan" | "auto";
 export const MODES: Mode[] = ["ask", "accept-edits", "plan", "auto"];
 export const PROTECTED = [/(^|\/)\.git\//, /(^|\/)\.github\/workflows\//i,/(^|\/)\.env($|\.)/, /(^|\/)(id_rsa|id_ed25519)/, /\.(pem|key|p12|pfx)$/i, /(^|\/)\.syok\/(permissions|trusted)\.json$/];
 export const SECRET_LIKE = /(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|syk_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 // Commands that are never run, in any mode.
-export const DENY = [
+export const DENY: Array<{ test(cmd: string): boolean }> = [
+  { test: (c) => forcedPush(c) }, // every way to write a forced push: --force, -uf, +main, --mirror (see danger.ts)
   /\bsudo\b/, /\brm\s+(-[a-z]*[rf][a-z]*\s+)+(\/|~|\$HOME|\*)(\s|$)/i, /\bmkfs\b/, /\bdd\s+if=/, /:\(\)\s*\{/,
   /\b(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(ba|z)?sh\b/, /\bgit\s+push\b[^;&|]*(--force|-f\b)/, /\bchmod\s+-R\s+777\s+\//,
   />\s*\/dev\/(sd|nvme)/, /\b(shutdown|reboot|halt)\b/, /\bgit\s+remote\s+(add|set-url)\b/,
@@ -89,12 +92,22 @@ export function editBlocked(mode: Mode, w: WorkflowEdits | undefined, rel: strin
  *  $( ), backticks, grouping, a redirect into a file, or an option that writes or runs something (find -delete, git branch -D) makes it "other". */
 export function checkCommand(cmd: string, s: Settings = {}, platform: string = process.platform): "deny" | "safe" | "other" {
   const c = cmd.trim();
-  if (DENY.some((r) => r.test(c)) || (s.deny || []).some((p) => c.includes(p))) return "deny";
+  if (DENY.some((r) => r.test(c)) || (platform !== process.platform && forcedPush(c, platform === "win32")) || (s.deny || []).some((p) => c.includes(p))) return "deny";
   const parts = plainParts(c, platform === "win32");
   const mine = (p: string) => (s.allow || []).some((a) => p.startsWith(a));
   const ok = (p: string) => mine(p) || ((SAFE.some((r) => r.test(p)) || SAFE_WIN.some((r) => r.test(p))) && !writesByOption(wordsOf(p)));
-  return parts?.length && parts.every(ok) ? "safe" : "other";
+  return parts?.length && parts.every(ok) && !irreversible(c, platform).length ? "safe" : "other";
 }
+/** Starts the question about a command that cannot be undone. A question with this text is asked even when a rule would skip it. */
+export const UNDO_WARNING = "WARNING: this cannot be undone, not even with /undo.";
+/** The commands in this line that cannot be undone and that YOUR OWN rules (~/.syok/permissions.json, "allow") do not name. A project's rule,
+ *  a blanket rule ("run_command", "run_command:git *") and the "allow" list of a settings.json do not count. */
+export function undoStops(cmd: string, s: Settings = {}, platform: string = process.platform): Danger[] {
+  const mine = (s.rules?.allow || []).filter((r) => r.source === "user" && r.pattern && r.tool.split("|").some((t) => /^(Bash|run_command|bg_start|job_start|pty_start)$/.test(t)));
+  return irreversible(cmd, platform).filter((d) => !mine.some((r) => (r.pattern!.split(/[*?]/)[0].trim() + " ").startsWith(d.name + " ") && commandGlob(r.pattern!).test(d.command)));
+}
+export const undoQuestion = (d: Danger[]) => `${UNDO_WARNING} It would remove ${[...new Set(d.map((x) => x.what))].join(", and ")}.`;
+export const undoRefusal = (d: Danger[]) => `${d.map((x) => "`" + x.command.slice(0, 120) + "`").join(" and ")} cannot be undone (it would remove ${[...new Set(d.map((x) => x.what))].join(", and ")}), so Syok Code does not run it by itself in auto mode. Do not look for another way to do the same thing: tell the user. They can run it in their own terminal, or allow it by adding ${d.map((x) => `"run_command:${x.name}*"`).join(", ")} to "allow" in their own ~/.syok/permissions.json.`;
 export async function allowEdit(mode: Mode, ask: Asker, rel: string, preview: string, w?: WorkflowEdits) {
   mode = clampMode(mode);
   if (mode === "plan") return false;
@@ -102,12 +115,16 @@ export async function allowEdit(mode: Mode, ask: Asker, rel: string, preview: st
   if (r) return r.ok && (!r.ask || ask("edit " + rel, WORKFLOW_WARNING + "\n" + preview));
   return mode === "ask" ? ask("edit " + rel, preview) : true;
 }
-export async function allowCommand(mode: Mode, ask: Asker, cmd: string, s: Settings) {
+/** `approved`: the user has just said yes to this very command, with the warning in front of them. */
+export async function allowCommand(mode: Mode, ask: Asker, cmd: string, s: Settings, approved = false) {
   mode = clampMode(mode);
   const k = checkCommand(cmd, s);
   if (evaluate(s.rules, "run_command", { command: cmd }, ".").decision === "deny") return { ok: false, why: "That command is blocked by a permission rule in .syok/permissions.json." };
   if (k === "deny") return { ok: false, why: "That command is blocked by Syok Code's safety rules." };
   if (mode === "plan") return k === "safe" ? { ok: true, why: "" } : { ok: false, why: "Plan mode: only read-only commands run. Finish with your plan; the user approves it before anything changes." };
+  const gone = approved ? [] : undoStops(cmd, s);
+  if (gone.length && mode === "auto") return { ok: false, why: undoRefusal(gone) };
+  if (gone.length) return (await ask("run command", undoQuestion(gone) + "\n" + cmd)) ? { ok: true, why: "" } : { ok: false, why: "The user did not allow this command." };
   if (mode === "auto" || k === "safe") return { ok: true, why: "" };
   return (await ask("run command", cmd)) ? { ok: true, why: "" } : { ok: false, why: "The user did not allow this command." };
 }

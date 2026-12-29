@@ -7,7 +7,8 @@ import { spawnSync } from "node:child_process";
 import { spawnCommand, killTree, cleanEnv } from "./shell.ts";
 import { toolDisabled } from "./policy.ts";
 import { evaluate, describeRule } from "./rules.ts";
-import { editBlocked, clampMode, SECRET_LIKE, allowEdit, allowCommand, checkCommand, WORKFLOW_WARNING, type Mode, type Asker, type Settings, type WorkflowEdits } from "./perm.ts";
+import { editBlocked, clampMode, SECRET_LIKE, allowEdit, allowCommand, checkCommand, undoStops, undoQuestion, UNDO_WARNING, WORKFLOW_WARNING, type Mode, type Asker, type Settings, type WorkflowEdits } from "./perm.ts";
+import { irreversibleText } from "./danger.ts";
 import type { Profile } from "./profiles.ts";
 import { unifiedDiff } from "./diff.ts";
 import { Bg } from "./bg.ts";
@@ -81,6 +82,7 @@ export const TOOLS = [
   fn("skill", "Open one of the user's skills (listed in your instructions under \"Skills you can use\") and get its full instructions. Call it before doing a task the skill is for, then follow it. Optional args = the details of what the user wants, as the skill expects them.", { name: { type: "string" }, args: { type: "string" } }, ["name"]),
 ];
 
+const CMD_TOOLS = new Set(["run_command", "bg_start", "job_start", "pty_start"]);
 export const WEB_TOOLS = new Set(["web_search", "web_fetch"]);
 export const PTY_TOOLS = new Set(["pty_start", "pty_send", "pty_read", "pty_stop"]);
 /** A command that runs tests or checks. */
@@ -110,7 +112,7 @@ export function sessionDiff(c: Ctx): string {
   }
   return out.join("\n\n");
 }
-export interface Ctx { /** The main chat's last answered model request: when it was sent, and the request of that run (idle-compact.ts). */ chatRequest?: { at: number; model: string; task: string }; /** Idle summaries made since the last run, counted in the next run's statistics. */ idleCompactions?: number; /** Where memory notes are kept, when not the usual place (tests). */ memoryDir?: string; /** Language helpers started for this project, if any. */ lsp?: LspSet; agents?: Agent[]; root: string; mode: Mode; ask: Asker; settings: Settings; profile: Profile; snapshots: Map<string, string | null>; touched: Set<string>; ran: { tests: boolean; commands: number; declined: number }; bg: Bg; /** Interactive terminals (made on first use). */ pty?: Pty; mcp: McpClient[]; depth: number; allowed?: Set<string>; web?: WebDeps; webOk?: { hosts: Set<string>; search: boolean }; sandbox?: (cmd: string, secs: number) => Promise<string>; sandboxPut?: (rel: string, content: string | null) => Promise<string>; /** The user has skills the AI may open by itself (the skill tool). */ skillsOn?: boolean; /** The main agent's todo list (saved with the chat). */ todos?: TodoItem[]; /** Set when the todo tool changed the list, so the loop can show it. */ todoChanged?: boolean; /** Workflow-file edits the user allowed (never from a project's settings); unset = blocked. */ workflowEdits?: WorkflowEdits; /** Pictures from view_image and tool servers, waiting to be shown to the AI after this step's tool results. */ images?: { label: string; url: string }[]; /** This job's budget of AI calls (action.maxAiCalls): one shared counter for the whole job, helpers included. */ aiBudget?: { limit: number; used: number }; /** This job's spend cap (action.maxCostUsd): one shared estimate in US dollars for the whole job, helpers included; `warned` stops the no-price warning after one line. */ costCap?: { limit: number; prices: Record<string, { in?: number; out?: number }>; warned: boolean } }
+export interface Ctx { /** The command the user has just approved although it cannot be undone. */ approved?: string; /** The main chat's last answered model request: when it was sent, and the request of that run (idle-compact.ts). */ chatRequest?: { at: number; model: string; task: string }; /** Idle summaries made since the last run, counted in the next run's statistics. */ idleCompactions?: number; /** Where memory notes are kept, when not the usual place (tests). */ memoryDir?: string; /** Language helpers started for this project, if any. */ lsp?: LspSet; agents?: Agent[]; root: string; mode: Mode; ask: Asker; settings: Settings; profile: Profile; snapshots: Map<string, string | null>; touched: Set<string>; ran: { tests: boolean; commands: number; declined: number }; bg: Bg; /** Interactive terminals (made on first use). */ pty?: Pty; mcp: McpClient[]; depth: number; allowed?: Set<string>; web?: WebDeps; webOk?: { hosts: Set<string>; search: boolean }; sandbox?: (cmd: string, secs: number) => Promise<string>; sandboxPut?: (rel: string, content: string | null) => Promise<string>; /** The user has skills the AI may open by itself (the skill tool). */ skillsOn?: boolean; /** The main agent's todo list (saved with the chat). */ todos?: TodoItem[]; /** Set when the todo tool changed the list, so the loop can show it. */ todoChanged?: boolean; /** Workflow-file edits the user allowed (never from a project's settings); unset = blocked. */ workflowEdits?: WorkflowEdits; /** Pictures from view_image and tool servers, waiting to be shown to the AI after this step's tool results. */ images?: { label: string; url: string }[]; /** This job's budget of AI calls (action.maxAiCalls): one shared counter for the whole job, helpers included. */ aiBudget?: { limit: number; used: number }; /** This job's spend cap (action.maxCostUsd): one shared estimate in US dollars for the whole job, helpers included; `warned` stops the no-price warning after one line. */ costCap?: { limit: number; prices: Record<string, { in?: number; out?: number }>; warned: boolean } }
 export function makeCtx(root: string, mode: Mode, ask: Asker, settings: Settings, profile: Profile): Ctx {
   return { root: resolve(root), mode: clampMode(mode), ask, settings, profile, snapshots: new Map(), touched: new Set(), ran: { tests: false, commands: 0, declined: 0 }, bg: new Bg(), mcp: [], depth: 0, webOk: { hosts: new Set(), search: false }, agents: settings.agents === false ? [] : loadAgents(resolve(root)) };
 }
@@ -222,13 +224,15 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
   let ok = v.decision === "allow";
   if (v.decision === "ask") {
     if (c.mode === "plan") return `Error: plan mode: ${name} needs the user's approval (permission rule ${why}).`;
-    ok = await c.ask(`${name} (asked by the permission rule ${v.rule!.raw})`, JSON.stringify(a ?? {}).slice(0, 800));
+    const gone = CMD_TOOLS.has(name) ? undoStops(String(a?.command || ""), c.settings) : [];
+    ok = await c.ask(`${name} (asked by the permission rule ${v.rule!.raw})`, (gone.length ? undoQuestion(gone) + "\n" : "") + JSON.stringify(a ?? {}).slice(0, 800));
     if (!ok) return `The user did not allow this (permission rule ${why}).`;
+    if (gone.length) c.approved = String(a.command); // the question just answered carried the warning
   }
   if (!ok || c.mode === "plan") return runToolInner(c, name, a);
-  const orig = c.ask; // allowed (or just approved): the usual question is skipped, except the workflow-file warning, which is always asked
-  c.ask = async (w, d) => (d.includes(WORKFLOW_WARNING) ? orig(w, d) : true);
-  try { return await runToolInner(c, name, a); } finally { c.ask = orig; }
+  const orig = c.ask; // allowed (or just approved): the usual question is skipped, except the workflow-file warning and the cannot-be-undone warning, which are always asked
+  c.ask = async (w, d) => (d.includes(WORKFLOW_WARNING) || d.includes(UNDO_WARNING) ? orig(w, d) : true);
+  try { return await runToolInner(c, name, a); } finally { c.ask = orig; c.approved = undefined; }
 }
 async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
   try {
@@ -370,7 +374,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
       case "run_command": {
         const cmd = String(a.command || "");
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
-        const p = await allowCommand(c.mode, c.ask, cmd, c.settings);
+        const p = await allowCommand(c.mode, c.ask, cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
         if (TEST_RE.test(cmd)) c.ran.tests = true;
@@ -380,7 +384,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
       case "bg_start": {
         const cmd = String(a.command || "");
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
-        const p = await allowCommand(c.mode, c.ask, cmd, c.settings);
+        const p = await allowCommand(c.mode, c.ask, cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
         const id = c.bg.start(cmd, c.root);
@@ -390,7 +394,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
       case "job_start": {
         const cmd = String(a.command || "");
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
-        const p = await allowCommand(c.mode, c.ask, cmd, c.settings);
+        const p = await allowCommand(c.mode, c.ask, cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
         const mins = Math.max(0, Number(a.max_minutes) || 0);
@@ -410,7 +414,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         if (checkCommand(cmd, c.settings) === "deny") { c.ran.declined++; return "Not run. That command is blocked by Syok Code's safety rules."; }
         const bare = bareShell(cmd);
         if (bare) { c.ran.declined++; return `Not run. ${cmd.slice(0, 80)} would start ${bare}. A shell inside a terminal would let typed commands skip Syok Code's checks (and in ask mode, your approval of each command), so plain shells are refused. Run shell commands with run_command, and use pty_start for the program itself (for example: python3 -m pdb app.py).`; }
-        const p = await allowCommand(c.mode, (_w, d) => c.ask("start an interactive terminal", d + "\n(Once started, the AI types into it without asking again. What it types is checked: blocked commands, keys and shells are refused.)"), cmd, c.settings);
+        const p = await allowCommand(c.mode, (_w, d) => c.ask("start an interactive terminal", d + "\n(Once started, the AI types into it without asking again. What it types is checked: blocked commands, keys and shells are refused.)"), cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         const pty = (c.pty ||= new Pty());
         const id = pty.start(cmd, c.root, a.cols, a.rows);
@@ -423,6 +427,9 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         const text = String(a.text ?? "");
         const bad = typedProblem(pty.line(+a.id) + text, c.settings); // the whole line it makes, not only the new letters
         if (bad) { c.ran.declined++; return "Not typed: " + bad; }
+        const line = pty.line(+a.id) + text, gone = undoStops(line, c.settings), what = gone[0]?.what || irreversibleText(line);
+        if (what && c.mode === "auto") { c.ran.declined++; return `Not typed: this cannot be undone (it would remove ${what}), so Syok Code does not type it by itself in auto mode. Do not look for another way: tell the user, who can do it in their own terminal.`; }
+        if (what && !(await c.ask("type this into the terminal", `${UNDO_WARNING} It would remove ${what}.\n${line.slice(0, 800)}`))) { c.ran.declined++; return "The user did not allow typing this."; }
         return pty.send(+a.id, text, { enter: !!a.enter });
       }
       case "pty_read": return a.id == null ? (c.pty?.list() || "No terminals.") : c.pty ? cut(await c.pty.read(+a.id, { wait_ms: a.wait_ms, max_chars: a.max_chars }), Math.max(c.profile.maxToolChars, 2000)) : `Error: no terminal ${a.id}.`;
