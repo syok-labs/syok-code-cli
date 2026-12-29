@@ -42,7 +42,7 @@ Syok Code can work in GitHub's cloud, started by a comment:
 What happens:
 - **On an issue:** the change goes to a new branch `syok/issue-<number>-...` and a pull request is opened that closes the issue. Your default branch is never changed directly.
 - **On a pull request:** the change is committed to that pull request's branch.
-- **Read first:** a pull request the job opens lists the files worth reading first, with the reason.
+- **Read first:** a pull request the job opens starts with the real result of the tests, recorded by Syok Code, and lists the files worth reading first, with the reason.
 - **A question** ("@syok what does this function do?") is answered in a comment and nothing is changed.
 - Every answer ends with what was used (tokens, provider) and whether the project check passed.
 - **Unfinished work** (the AI used all its steps or stopped early) or a **failing project check** is opened as a **draft** pull request, and the pull request and the comment start with "Not finished" or "Project check failing".

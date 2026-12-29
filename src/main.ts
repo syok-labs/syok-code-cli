@@ -480,7 +480,7 @@ if (process.argv[2] === "action") {
       if (res.stats) console.log("Run log: " + JSON.stringify(res.stats));
       // The recorded facts go with the AI's words into the comment and the pull request: a warning first, the plain record after.
       const record = proofMarkdown(res.proof); if (record) console.log(proofLines(res.proof).join("\n"));
-      return { summary: !record ? res.summary : res.proof?.warning ? record + "\n\n" + res.summary : res.summary + "\n\n" + record, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion, costUsd: costCap ? estimateCost(res.usage, st.prices) : undefined };
+      return { proof: res.proof, summary: !record ? res.summary : res.proof?.warning ? record + "\n\n" + res.summary : res.summary + "\n\n" + record, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion, costUsd: costCap ? estimateCost(res.usage, st.prices) : undefined };
   };
   const taskFile = arg("--task-file", "");
   if (taskFile) {
