@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { runAgain } from "./usage.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
@@ -705,6 +706,10 @@ ${tasksText}
 Please implement this task. You may write files anywhere in the project, but make sure to update the tasks.md file to mark this task as complete when done.${extra}`;
 }
 
+/** A task is done only when the AI finished it: not when a money cap, the step limit or a time limit stopped it. */
+const reallyDone = (stopped: string) => stopped === "finished" || stopped === "answered";
+const notDone = (title: string, r: { stopped: string; summary: string }) => r.stopped === "error" ? `Task "${title}" failed.` : `Task "${title}" is not finished, so it is not ticked. ${runAgain(r.summary)}`;
+
 export async function runOneTask(task: Task, slug: string, root: string, base: string, key: string, mode: "ask" | "accept-edits" | "plan" | "auto" = "ask"): Promise<void> {
     const specDir = join(root, SPEC_DIR, slug);
   const requirementsPath = join(specDir, "requirements.md");
@@ -718,13 +723,13 @@ export async function runOneTask(task: Task, slug: string, root: string, base: s
   const taskText = specTaskPrompt(task, requirementsText, designText, tasksText);
   const result = await runAgent({ root, task: taskText, mode, base, key });
 
-  if (result.stopped !== "error") {
+  if (reallyDone(result.stopped)) {
     // Mark done only: never reopen a task that is already done (tickTask toggles).
     const fresh = existsSync(tasksPath) ? readFileSync(tasksPath, "utf8") : tasksText;
     const current = findTask(parseTasks(fresh), task.id);
     if (!current?.done) writeFileSync(tasksPath, tickTask(fresh, task.id));
   } else {
-    console.error(`Task "${task.title}" failed.`);
+    console.error(notDone(task.title, result));
     process.exit(1);
   }
 }
@@ -1005,7 +1010,7 @@ export async function runSpecWaves(slug: string, args: string[], root: string, b
       for (const t of wave) {
         console.log(`${label}: task ${t.id} ${t.title}`);
         const r = await runAgent({ root, task: mk(t, ""), mode, base, key });
-        if (r.stopped === "error") fail(`Task "${t.title}" failed.`);
+        if (!reallyDone(r.stopped)) fail(notDone(t.title, r));
         tick(t.id);
       }
       continue;
@@ -1017,7 +1022,7 @@ export async function runSpecWaves(slug: string, args: string[], root: string, b
       const child = makeCtx(copy, mode, async () => false, settings, profile); child.depth = 1;
       try {
         const r = await runAgent({ root: copy, task: t.task, base, key, model, mode, settings, profile, ctx: child });
-        if (r.stopped === "error") throw new Error("the worker stopped with an error");
+        if (!reallyDone(r.stopped)) throw new Error(r.stopped === "error" ? "the worker stopped with an error" : r.summary);
         return { summary: r.summary, steps: r.steps, stopped: r.stopped };
       } finally { child.bg.stopAll(); child.pty?.stopAll(); child.lsp?.stopAll(); }
     } });

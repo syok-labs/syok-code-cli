@@ -2,7 +2,7 @@
 
 Syok Code for your own computer: an AI coding agent that reads your project, edits files, runs your tests and fixes what it broke. It talks to **your own Syok AI key**, so automatic key switching (when one provider hits a limit) keeps working in the middle of a long task.
 
-Status: early (v0.29). Built for computers that are fast and stable.
+Status: early (v0.30). Built for computers that are fast and stable.
 
 ## Quick start
 1. Install (one line; you do not need to install anything else first):
@@ -42,6 +42,7 @@ Syok Code can work in GitHub's cloud, started by a comment:
 What happens:
 - **On an issue:** the change goes to a new branch `syok/issue-<number>-...` and a pull request is opened that closes the issue. Your default branch is never changed directly.
 - **On a pull request:** the change is committed to that pull request's branch.
+- **Read first:** a pull request the job opens starts with the real result of the tests, recorded by Syok Code, and lists the files worth reading first, with the reason.
 - **A question** ("@syok what does this function do?") is answered in a comment and nothing is changed.
 - Every answer ends with what was used (tokens, provider) and whether the project check passed.
 - **Unfinished work** (the AI used all its steps or stopped early) or a **failing project check** is opened as a **draft** pull request, and the pull request and the comment start with "Not finished" or "Project check failing".
@@ -153,7 +154,11 @@ The AI's changes are checked automatically, so mistakes are caught while it is s
 ## Usage and cost
 After each task you see how many tokens went in and out and which provider answered, and a line whenever Syok switched provider for you. `/usage` shows the total for the session; `--json` output has a `usage` field.
 
-Syok cannot know what each of your providers charges, so it shows no money amount by itself. For an estimate, add your prices (US dollars per million tokens) to `.syok/settings.json`, matched by a piece of the provider or model name:
+When the server sends a price estimate, the line also shows it: "about $0.04", or "about $0.04 + 3 calls with unknown price" when some calls have no price. It is an estimate, not a bill.
+
+**Your own money cap.** Add `"max_task_usd": 0.5` (one request, with all its helpers and workers) or `"max_day_usd": 5` (one day on this computer, all runs together) to `~/.syok/config.json`. Before each AI call the total is checked; at the cap Syok Code stops, keeps the work and the chat, and says how to go on. One call, or calls already running side by side, can end a little above the cap. Calls with an unknown price do not count towards it. A project's `.syok/settings.json` can only lower your caps. The day's amounts are kept in `~/.syok/usage/spend/`.
+
+Without an estimate from the server there is no money amount. For your own estimate, add your prices (US dollars per million tokens) to `.syok/settings.json`, matched by a piece of the provider or model name:
 ```json
 { "prices": { "gpt-5": { "in": 1.25, "out": 10 }, "groq": { "in": 0, "out": 0 } } }
 ```
@@ -217,7 +222,7 @@ Put a `SYOK.md`, `AGENTS.md` or `CLAUDE.md` in the project root and it is added 
 
 ## What the AI can do (v0.2)
 - **Streaming**: the answer appears word by word (use `--no-stream` to turn off).
-- **Diff viewer**: every edit approval shows a +/- diff; type `/diff` to see all changes so far, `/undo` to roll back.
+- **Diff viewer**: every edit approval shows a +/- diff; type `/diff` to see all changes so far, `/undo` to roll back. `/diff` lists the files to read first, each with a short reason (sign-in or access, payments, database, workflow files, deleted files, checks removed from a test), then the other files. It is a sorting aid by file name and lines, not a verdict.
 - **Helper agents**: the AI can hand big searches to read-only "explorers" (up to 4 at once, each with a fresh memory) or one change to a "worker".
 - **Hooks**: your own commands around the AI's actions (format after edit, block a file, run tests before it may finish). In `.syok/settings.json`:
   `{"hooks":{"PreToolUse":[{"match":"write_file","command":"./guard.sh"}],"PostToolUse":[{"match":"edit_file","command":"npx prettier --write ."}],"Stop":[{"command":"npm test"}]}}`
@@ -255,6 +260,7 @@ Syncing the skills you installed on the Syok website into the CLI, and a web bri
 ## New in 0.6
 
 - **Plan mode**: `syok --mode plan` or `/plan <task>` explores read-only, writes a plan and asks before anything changes. `/mode` cycles ask, accept-edits, plan, auto.
+- **Yes for this chat**: a question about a command shows `[y/N/a]`; `a` allows that program and the word after it (for example `npx prettier`; for `npm run`, that one script) until you open another chat. It is kept in memory only. It is never offered for commands that cannot be undone, forced pushes, workflow or secrets files, shells, removing files, or commands joined or redirected.
 - **Checked by Syok**: the real result of every test and build is printed under the AI's answer, with a warning when the AI says something else, or when a test was deleted, skipped or weakened.
 - **Passwords stay with you**: Syok Code hides the values in `.env` and key files before anything goes to the AI; it sees the names and `[hidden:NAME]`. A value that was changed first (split, reversed, encrypted) or a picture of it cannot be recognised. Turn it off only in your own `~/.syok/config.json`: `"hide_secrets": false`.
 - **No going back? Then not by itself**: auto mode refuses commands that cannot be undone. Allow one by name in your own `~/.syok/permissions.json`, for example `{"allow":["run_command:terraform destroy*"]}`. Forced pushes are blocked in every mode.
@@ -268,7 +274,7 @@ Syncing the skills you installed on the Syok website into the CLI, and a web bri
 - **Plugins**: `syok plugin browse` shows the Syok plugin list with the ones that fit this project first, and says why. `syok plugin find "my tests fail"` lets the AI pick from the list for what you describe. `syok plugin add git-helper` installs one by name; it is checked against the fingerprint of the reviewed copy before anything is written. The nine on the list (git-helper, test-writer, reviewer, docs-writer, bug-hunter, ci-starter, refactor-safe, security-check, work-patterns) hold instructions only: no hooks, no tool servers, nothing that runs on its own. `syok plugin add owner/repo` still installs any bundle from GitHub.
 - **Claude Code plugins and marketplaces** (for example [terrylica/cc-skills](https://github.com/terrylica/cc-skills), 40 plugins, 212 skills, MIT): `syok plugin add terrylica/cc-skills` lists the plugins in a marketplace; `syok plugin add terrylica/cc-skills itp link-tools` installs those (only their own files are downloaded; add `@tag` or `@commit` to pin a version). A plugin's skills, slash commands (`/itp:go` or `/go`) and helpers work as they are: `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_SKILL_DIR}`, `$ARGUMENTS`, `$0`/`$1` and `` !`command` `` are understood. Its hooks (PreToolUse, PostToolUse, Stop, UserPromptSubmit, SessionStart) and tool servers run programs on your computer, so they stay **off** until you say yes (`--with-hooks`, or later `syok plugin hooks <name> on`); when on, they get Claude Code's JSON and may refuse a command, but can never lift a permission. Plugins written for one person's Mac (launchd, SwiftBar, Keychain...) still need that Mac.
 - **Pictures**: write @screenshot.png in a message, or `/image shot.png what is wrong?`.
-- **GitHub**: `syok review 12` reviews a pull request (read-only); `syok pr "title"` commits to a branch and opens a pull request after you approve.
+- **GitHub**: `syok review 12` reviews a pull request (read-only); `syok pr "title"` commits to a branch and opens a pull request after you approve. The pull request says what the tests did (passed, NOT PASSED or not run, as Syok Code recorded it in your latest saved chat, never the AI's word) and lists the files to read first. Saved chats and job logs in `.syok` are not committed.
 - **Scripts and CI**: `echo "task" | syok -p - --json`.
 - **Live output for CI**: `syok -p "task" --output-format stream-json` (or `--stream-json`) prints one JSON object per line: start, text, tool_call, tool_result, proof (what tests and builds really did), then a last result line.
 - **Reasoning effort**: `--effort low|medium|high|max`, `SYOK_EFFORT`, or `/effort` in chat. Nothing is sent when it is not set.

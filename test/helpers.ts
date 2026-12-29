@@ -21,7 +21,8 @@ export function fakeAI(script: Array<any | ((req: any) => any)>) {
     const s = script[Math.min(i++, script.length - 1)];
     const msg = typeof s === "function" ? s(req) : s;
     if (msg.__status) return new Response(msg.__body ?? "fail", { status: msg.__status });
-    return new Response(JSON.stringify({ choices: [{ message: msg }], usage: { total_tokens: 10 } }), { status: 200 });
+    const { __usage, ...message } = msg; // __usage: the usage block of this reply, as a server with price estimates sends it
+    return new Response(JSON.stringify({ choices: [{ message }], usage: __usage ?? { total_tokens: 10 } }), { status: 200 });
   }) as unknown as typeof fetch;
   return { f, seen };
 }

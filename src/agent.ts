@@ -1,4 +1,4 @@
-import { recordCall } from "./usage.ts";
+import { recordCall, estimateOf, saidUnknown, listedPrice, moneyWords, withTask, chargeCall, moneyStop, moneyNotices } from "./usage.ts";
 import { modelProblem, providerProblem, policyStop, recordTeamSpend } from "./policy.ts";
 import { effortBody, effortFromEnv } from "./effort.ts";
 import { toMessagesRequest, fromMessagesResponse, readMessagesSSE } from "./anthropic.ts";
@@ -12,9 +12,10 @@ import { getConfine, confineHint } from "./confine.ts";
 import { toolDefs, makeCtx, runTool, undoAll, READONLY, runCheckCommand, commandTimeout, TEST_RE, type Ctx } from "./tools.ts";
 import { projectCheck, worthChecking } from "./checks.ts";
 import { evaluate, gapMessage, hasRequirements, type CompletionCheck, type CompletionResult, type TestRun } from "./completion.ts";
-import { allowCommand } from "./perm.ts";
+import { allowCommand, checkCommand } from "./perm.ts";
+import { commandCount, commandOriginals, seesChanges } from "./snapshot.ts";
 import { hideInMessages, hideSecrets } from "./secrets.ts";
-import { ProofLog, proofMessage, type Proof, type RunKind } from "./proof.ts";
+import { ProofLog, proofMessage, readCommand, type Proof, type RunKind } from "./proof.ts";
 import { runHooks } from "./hooks.ts";
 import { startMcp } from "./mcp.ts";
 import { langContext } from "./langs.ts";
@@ -49,10 +50,11 @@ export const SYSTEM_GENERAL = SYSTEM.replace(/You are specialised for programmin
 export interface Msg { role: string; content?: any; tool_calls?: any[]; tool_call_id?: string; name?: string }
 /** The weakness log of one run (decision 24): what the AI did and how the run ended, so the next fix can be chosen from data. */
 export interface RunStats { steps: number; aiCalls: number; tokens: number; endReason: string; toolCalls: Record<string, number>; refusedRepeats: number; duplicateCalls: number; escalations: number; compactions: number; failedEdits: number; testRuns: number; providerSwitches: number; nearRepeats: number; /** Input tokens read from the prompt cache (only when above 0; already inside `tokens`). */ cacheRead?: number; /** Input tokens written into the prompt cache (only when above 0). */ cacheWrite?: number; /** Finishes sent back by the completion check (completion.ts). */ completionRounds?: number; /** Answers sent back because they did not match the recorded test result (proof.ts; only when above 0). */ proofRounds?: number; /** The reasoning effort in force (only when one was set). */ effort?: string }
-export interface Result { stats?: RunStats; summary: string; steps: number; tokens: number; touched: string[]; stopped: string; messages: Msg[]; ranTests: boolean; routes: Route[]; commands: number; declined: number; usage: Usage; check?: { command: string; passed: boolean | null }; /** The main agent's todo list at the end (empty when it kept none). */ todos?: TodoItem[]; /** The completion check at the end (only when Opts.completion asked for one). */ completion?: CompletionResult; /** What the tests and builds really did (proof.ts); undefined when nothing was changed or run. */ proof?: Proof; /** Rules files that did not fit, one sentence each (only when there are any). */ rulesCut?: string[] }
+export interface Result { stats?: RunStats; summary: string; steps: number; tokens: number; touched: string[]; stopped: string; messages: Msg[]; ranTests: boolean; routes: Route[]; commands: number; declined: number; usage: Usage; check?: { command: string; passed: boolean | null }; /** The run stopped at a money cap (max_task_usd, max_day_usd). */ capped?: boolean; /** The main agent's todo list at the end (empty when it kept none). */ todos?: TodoItem[]; /** The completion check at the end (only when Opts.completion asked for one). */ completion?: CompletionResult; /** What the tests and builds really did (proof.ts); undefined when nothing was changed or run. */ proof?: Proof; /** Rules files that did not fit, one sentence each (only when there are any). */ rulesCut?: string[] }
 /** What one run used: tokens sent (input) and written (output), how many input tokens came from or went into the prompt
  *  cache (only present when above 0; both are already included in `input`), and how many steps each provider answered. */
-export interface Usage { input: number; output: number; total: number; steps: number; cacheRead?: number; cacheWrite?: number; by: Record<string, { steps: number; input: number; output: number; cacheRead?: number; cacheWrite?: number }> }
+export interface Usage { input: number; output: number; total: number; steps: number; cacheRead?: number; cacheWrite?: number; by: Record<string, { steps: number; input: number; output: number; cacheRead?: number; cacheWrite?: number; /** Calls the server priced, and their tokens. */ estSteps?: number; estIn?: number; estOut?: number }>;
+  /** The server's estimates added up (only when it gave one). */ est_usd?: number; /** How many calls it priced. */ est_calls?: number; /** Calls it said it has no price for. */ told?: number; /** Calls that are not steps (summaries of a long chat). */ side?: number }
 export const emptyUsage = (): Usage => ({ input: 0, output: 0, total: 0, steps: 0, by: {} });
 /** How a run ended when it used its budget of AI calls (action.maxAiCalls). */
 export const BUDGET_END = "budget";
@@ -67,13 +69,21 @@ export function addUsage(u: Usage, usage: any, route?: Route): void {
   if (cacheRead > 0) u.cacheRead = (u.cacheRead || 0) + cacheRead;
   if (cacheWrite > 0) u.cacheWrite = (u.cacheWrite || 0) + cacheWrite;
   const name = route && (route.provider || route.model) ? [route.provider, route.model].filter(Boolean).join(" / ") : "";
-  if (name) { const b = (u.by[name] ||= { steps: 0, input: 0, output: 0 }); b.steps++; b.input += input; b.output += output; if (cacheRead > 0) b.cacheRead = (b.cacheRead || 0) + cacheRead; if (cacheWrite > 0) b.cacheWrite = (b.cacheWrite || 0) + cacheWrite; }
+  if (name) { const b = (u.by[name] ||= { steps: 0, input: 0, output: 0 }); b.steps++; b.input += input; b.output += output; if (cacheRead > 0) b.cacheRead = (b.cacheRead || 0) + cacheRead; if (cacheWrite > 0) b.cacheWrite = (b.cacheWrite || 0) + cacheWrite;
+    if (estimateOf(usage) !== null) { b.estSteps = (b.estSteps || 0) + 1; b.estIn = (b.estIn || 0) + input; b.estOut = (b.estOut || 0) + output; } }
+  addEstimate(u, usage);
+}
+function addEstimate(u: Usage, usage: any): void {
+  const est = estimateOf(usage);
+  if (est !== null) { u.est_usd = (u.est_usd || 0) + est; u.est_calls = (u.est_calls || 0) + 1; }
+  else if (saidUnknown(usage)) u.told = (u.told || 0) + 1;
 }
 export function mergeUsage(into: Usage, from: Usage): void {
   into.input += from.input; into.output += from.output; into.total += from.total; into.steps += from.steps;
   if (from.cacheRead) into.cacheRead = (into.cacheRead || 0) + from.cacheRead;
   if (from.cacheWrite) into.cacheWrite = (into.cacheWrite || 0) + from.cacheWrite;
-  for (const [k, v] of Object.entries(from.by)) { const b = (into.by[k] ||= { steps: 0, input: 0, output: 0 }); b.steps += v.steps; b.input += v.input; b.output += v.output; if (v.cacheRead) b.cacheRead = (b.cacheRead || 0) + v.cacheRead; if (v.cacheWrite) b.cacheWrite = (b.cacheWrite || 0) + v.cacheWrite; }
+  for (const k of ["est_usd", "est_calls", "told", "side"] as const) if (from[k] !== undefined) into[k] = (into[k] || 0) + from[k]!;
+  for (const [k, v] of Object.entries(from.by)) { const b = (into.by[k] ||= { steps: 0, input: 0, output: 0 }); b.steps += v.steps; b.input += v.input; b.output += v.output; if (v.cacheRead) b.cacheRead = (b.cacheRead || 0) + v.cacheRead; if (v.cacheWrite) b.cacheWrite = (b.cacheWrite || 0) + v.cacheWrite; for (const f of ["estSteps", "estIn", "estOut"] as const) if (v[f]) b[f] = (b[f] || 0) + v[f]!; }
 }
 const fmt = (n: number) => (n >= 1_000_000 ? (n / 1_000_000).toFixed(2) + "M" : n >= 10_000 ? Math.round(n / 1000) + "k" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
 /** Estimated cost in US dollars, only when the user gave prices in settings (Syok cannot know each provider's price). */
@@ -87,14 +97,29 @@ export function estimateCost(u: Usage, prices?: Record<string, { in?: number; ou
   }
   return matched ? cost : null;
 }
+/** The money of these calls: the server's estimate, your listed prices where it gave none. `server`: the server spoke about prices. */
+export function money(u: Usage, prices?: Record<string, { in?: number; out?: number }>): { usd?: number; unknown: number; server: boolean } {
+  let usd = u.est_usd, unknown = u.steps + (u.side || 0) - (u.est_calls || 0);
+  for (const [name, b] of Object.entries(u.by)) {
+    const rest = b.steps - (b.estSteps || 0); if (rest <= 0) continue;
+    const c = listedPrice(name, b.input - (b.estIn || 0), b.output - (b.estOut || 0), prices);
+    if (c !== null) { usd = (usd || 0) + c; unknown -= rest; }
+  }
+  return { usd, unknown: Math.max(0, unknown), server: u.est_usd !== undefined || !!u.told };
+}
+/** The cost as it is sent to programs (stream-json). */
+export function costReport(u: Usage, prices?: Record<string, { in?: number; out?: number }>) {
+  const m = money(u, prices), calls = u.steps + (u.side || 0);
+  return { calls, tokens_in: u.input, tokens_out: u.output, ...(m.usd === undefined ? {} : { est_usd: Number(m.usd.toFixed(8)) }), unknown_calls: m.unknown, text: calls ? moneyWords(m.usd, m.unknown) : "no AI calls" };
+}
 /** One or more lines for people: tokens in and out, who answered, switches between providers, estimated cost. */
 export function describeUsage(u: Usage, prices?: Record<string, { in?: number; out?: number }>): string {
   if (!u.steps) return "Nothing used yet.";
   const split = u.input || u.output ? `${fmt(u.input)} tokens in, ${fmt(u.output)} out${u.cacheRead ? `, ${fmt(u.cacheRead)} read from cache` : ""}` : `${fmt(u.total)} tokens`;
   const names = Object.entries(u.by).sort((a, b) => b[1].steps - a[1].steps);
   const who = names.length ? "; answered by " + names.map(([k, v]) => `${k} (${v.steps} step${v.steps === 1 ? "" : "s"})`).join(", ") : "";
-  const cost = estimateCost(u, prices);
-  return `${u.steps} AI call${u.steps === 1 ? "" : "s"}, ${split}${who}${cost === null ? "" : `; about $${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)} at your listed prices`}`;
+  const m = money(u, prices), cost = m.server ? null : estimateCost(u, prices);
+  return `${u.steps} AI call${u.steps === 1 ? "" : "s"}, ${split}${who}${m.server ? "; " + moneyWords(m.usd, m.unknown) : cost === null ? "" : `; about $${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)} at your listed prices`}`;
 }
 /** Which provider answered one step, and what the failed attempts before it said (from the X-Syok-* reply headers). */
 export interface Route { provider: string; model: string; attempts: string; details: string }
@@ -315,9 +340,10 @@ const GOAL_HEAD = "\n\n[The request you are working on now, word for word]\n", G
 const GOAL_RE = /\n\n\[The request you are working on now, word for word\]\n[\s\S]*?\n\[End of the request\]/g;
 export const PLAN_NOTE = "PLAN MODE: change nothing yet. Explore with the read-only tools, then call finish with a short numbered plan: which files to change, what to change in each, and how you will check it. The user approves the plan before any edit.\n\n";
 /** One plain question to the AI, no tools (used to summarize a long chat). */
-export async function askModel(base: string, key: string, model: string, prompt: string, f: typeof fetch = fetch, signal?: AbortSignal): Promise<string> {
+export async function askModel(base: string, key: string, model: string, prompt: string, f: typeof fetch = fetch, signal?: AbortSignal, onUsage?: (usage: any) => void): Promise<string> {
   const why = modelProblem(model); if (why) throw new Error("Stopped by your organization's policy: " + why); // managed settings: no AI call for a model the policy does not allow
   const res = await chat(base, key, { model, messages: [{ role: "user", content: prompt }], temperature: 0.2 }, f, signal); // a provider the policy does not allow throws "Stopped by your organization's policy: ..." from inside chat()
+  onUsage?.(res.usage);
   return String(res.choices?.[0]?.message?.content || "");
 }
 const EXPLORER = `You are a read-only research helper for Syok Code. Answer the question you were given using find_symbol, outline, search, find_files, list_files and read_file. Change nothing. When done call finish with a compact answer: exact file paths with line numbers and the facts needed, no padding.`;
@@ -389,6 +415,8 @@ export function describeSwitch(from: string, r: Route): string {
 /** Which provider answered. A Syok router says so in its X-Syok-* reply headers; without them (your own key used directly), the provider comes from the address ("anthropic" for api.anthropic.com, otherwise "direct") and the model from the answer itself. */
 /** Thrown when the answering provider is not allowed by the managed policy. Never retried; ends the call at once. */
 export class PolicyStopError extends Error {}
+/** Thrown when a money cap is reached: no further AI call is made. */
+export class MoneyStopError extends PolicyStopError {}
 /** Policy check on the reply HEADERS (before any of the body is read): who answered must be allowed by `allowedProviders`. No list in the policy: nothing is read or checked. */
 function checkProvider(base: string, r: { headers: Headers; body?: any }) {
   const h = r.headers; const said = h.get("x-syok-provider") || "";
@@ -447,7 +475,14 @@ async function anthropicChat(base: string, key: string, body: any, f: typeof fet
   }
   throw new Error("The AI service failed: " + last);
 }
+/** Every AI call goes through here: the money cap is checked before it, and what it cost is counted after it. */
 async function chat(base: string, key: string, body: any, f: typeof fetch, signal?: AbortSignal, onToken?: (s: string) => void, note?: (s: string) => void) {
+  const full = moneyStop(); if (full) throw new MoneyStopError(full);
+  const res = await send(base, key, body, f, signal, onToken, note);
+  chargeCall(res?.usage, res?.__route);
+  return res;
+}
+async function send(base: string, key: string, body: any, f: typeof fetch, signal?: AbortSignal, onToken?: (s: string) => void, note?: (s: string) => void) {
   body = { ...body, messages: hideInMessages(body.messages) }; // nothing leaves for an AI except through here
   // Anthropic's own Messages API (with prompt caching) when the address is api.anthropic.com, unless the old OpenAI-compatible path is asked for (SYOK_ANTHROPIC_COMPAT=1).
   if (isAnthropicHost(base) && process.env.SYOK_ANTHROPIC_COMPAT !== "1") return anthropicChat(base, key, body, f, signal, onToken);
@@ -513,7 +548,7 @@ export async function runAgent(o: Opts): Promise<Result> {
   const ctx = o.ctx || makeCtx(o.root, o.mode || "ask", ask, settings, profile);
   const log = o.log || (() => {});
   if (ownsCtx && settings.mcpServers) ctx.mcp = await startMcp(settings.mcpServers, ctx.root, log);
-  try { return await loop(o, ctx, model, profile, log); }
+  try { return await withTask(ctx.settings, () => loop(o, ctx, model, profile, log)); } // one money count for this request; helpers and workers run inside it
   finally { if (ownsCtx) { ctx.bg.stopAll(); ctx.pty?.stopAll(); ctx.mcp.forEach((m) => m.stop()); ctx.lsp?.stopAll(); } }
 }
 async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s: string) => void): Promise<Result> {
@@ -583,6 +618,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   // What really ran (proof.ts). Helpers share the main agent's record, so their test runs and edits count too.
   const proof = (ctx.proof ??= new ProofLog(ctx.root)); if (ctx.depth === 0) proof.begin();
   let proofTries = 0;
+  let capped = false;
   const usage = emptyUsage(); let checkTries = 0, lastProvider = ""; let check: Result["check"];
   const sub = async (task: string, role: string): Promise<string> => {
     const agent = ctx.agents?.find((a) => a.name === role);
@@ -616,7 +652,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     }
     let queue: Promise<unknown> = Promise.resolve(); // the workers' questions to the user, one at a time
     const r = await runParallel({ ctx, tasks, limit, log, runWorker: async (root, t) => {
-      const askOne: Asker = (what, detail) => { const p = queue.then(() => ctx.ask(`[worker ${t.name}] ${what}`, detail)); queue = p.catch(() => {}); return p; };
+      const askOne: Asker = (what, detail, more) => { const p = queue.then(() => ctx.ask(`[worker ${t.name}] ${what}`, detail, more)); queue = p.catch(() => {}); return p; };
       const child = makeCtx(root, ctx.mode, askOne, ctx.settings, profile); child.depth = ctx.depth + 1; child.workflowEdits = ctx.workflowEdits; child.mcp = ctx.mcp; child.web = ctx.web; child.webOk = ctx.webOk; child.aiBudget = ctx.aiBudget; child.costCap = ctx.costCap;
       try {
         const w = await runAgent({ root, task: t.task, base: o.base, key: o.key, model, mode: ctx.mode, ask: askOne, settings: ctx.settings, profile: { ...profile, maxSteps: Math.min(profile.maxSteps, 30) }, fetchImpl: f, log: (s) => log(`  [${t.name}] ` + s), ctx: child, system: WORKER + PARALLEL_WORKER, signal: o.signal, deadline: o.deadline, now: o.now, message: o.message });
@@ -644,7 +680,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   // The AI's words beside the recorded facts (proof.ts). When it says the tests pass and they do not, it is told the real result
   // once; the second answer stands, and the person sees a warning if it is still wrong. Only when there is room for that step.
   const proofGate = (text: string): boolean => {
-    if (ctx.depth > 0 || ctx.mode === "plan" || proofTries >= 1 || steps + 2 > profile.maxSteps) return false;
+    if (ctx.depth > 0 || ctx.mode === "plan" || proofTries >= 1 || steps + 2 > profile.maxSteps || moneyStop()) return false;
     if (ctx.aiBudget && ctx.aiBudget.used + 2 > ctx.aiBudget.limit) return false;
     const p = proof.check(text, o.task); if (!p?.warning) return false;
     proofTries++; messages.push({ role: "user", content: proofMessage(p) }); log(`[proof check] ${p.warning} Told the AI once.`);
@@ -668,19 +704,19 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   };
   // A skill that needs commands must run at least one (or be refused by the user); asks twice, then accepts.
   const runGate = (): boolean => {
-    if (!o.mustRun || ctx.depth > 0 || ctx.ran.commands > 0 || ctx.ran.declined > 0 || runTries >= 2) return false;
+    if (!o.mustRun || moneyStop() || ctx.depth > 0 || ctx.ran.commands > 0 || ctx.ran.declined > 0 || runTries >= 2) return false;
     runTries++; messages.push({ role: "user", content: MUST_RUN_NUDGE }); log("[skill check] no command was run yet; asked the AI to run them");
     return true;
   };
   // Finishing with todo items still open is sent back once, with the open items; a second finish is accepted.
   const todoGate = (): boolean => {
-    if (ctx.depth > 0 || ctx.mode === "plan" || todoTries >= 1 || !openTodos(ctx.todos).length) return false;
+    if (ctx.depth > 0 || ctx.mode === "plan" || moneyStop() || todoTries >= 1 || !openTodos(ctx.todos).length) return false;
     todoTries++; messages.push({ role: "user", content: todoNudge(ctx.todos!) }); log(`[todo check] ${openTodos(ctx.todos).length} item(s) still open; asked the AI to finish them`);
     return true;
   };
   let jobTries = 0;
   const jobGate = (): boolean => {
-    if (!o.jobCheck || ctx.depth > 0 || ctx.mode === "plan" || jobTries >= 1) return false;
+    if (!o.jobCheck || moneyStop() || ctx.depth > 0 || ctx.mode === "plan" || jobTries >= 1) return false;
     jobTries++;
     const changed = [...ctx.touched].map((p) => relative(ctx.root, resolve(ctx.root, p)).split(sep).join("/"));
     messages.push({ role: "user", content: JOB_CHECK + " " + (changed.length ? `Files you changed: ${changed.slice(0, 40).join(", ")}.` : "You have not changed any file.") + " For every numbered part or item of the task, name the change and the test that does it. If any part has no change or no test yet, do it now with edit_file, write_file and run_command. If a part truly needs no change, call finish and say why for that part." });
@@ -714,6 +750,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     log(`[completion check] not done (${r.gaps.length} gap(s)); sent back to the AI (${ccRounds}/${cc.rounds})`);
     return true;
   };
+  let cmdSeen = commandCount(ctx);
   /** Notes a finished tool call in the record: a changed file, a command with its result, or something Syok cannot judge. */
   const noteProof = (name: string, args: any, out: string, ms: number) => {
     if (/^(Edited|Wrote) /.test(out) && args?.path) proof.edit(relative(ctx.root, resolve(ctx.root, String(args.path))).split(sep).join("/"));
@@ -723,6 +760,11 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     else if (name === "bg_output" || name === "job_output") proof.done(name.replace("output", "start") + args?.id, out);
     else if (name === "pty_start" && !/^(Error|Not run)/.test(out)) proof.other(String(args?.command || ""));
     else if (name.startsWith("mcp__") && /test|run|exec|build|check/i.test(name) && !/^Error/.test(out)) proof.other(name);
+    // what commands changed (the undo store knows): a test that passed before that is out of date
+    const cmd = name === "run_command" ? String(args?.command || "") : "", info = cmd ? readCommand(cmd) : null, safe = !!cmd && checkCommand(cmd, {}) === "safe";
+    const rels = commandOriginals(ctx, Math.min(cmdSeen, commandCount(ctx))).map((x) => x.rel); cmdSeen = commandCount(ctx);
+    if (rels.length) proof.commandChanged(rels, info?.kind === "test" && !(info.more && !safe));
+    else if (cmd && !safe && !seesChanges(ctx) && (!info || info.more) && !/^Not run/.test(out)) proof.commandUnseen();
   };
   const saved = () => { if (o.onStep && ctx.depth === 0) { try { o.onStep(messages, { files: proof.changed(), commands: proof.ran() }); } catch (e: any) { log("(could not save the chat: " + (e?.message || e) + ")"); } } };
   const ledger = new ReadLedger(ctx.root);
@@ -745,11 +787,12 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       if (cost === null) { if (!ctx.costCap.warned) { ctx.costCap.warned = true; log(`maxCostUsd cannot be checked: no price listed for ${model}`); } }
       else if (cost >= ctx.costCap.limit) { stopped = BUDGET_END; summary = costSummary(ctx.costCap.limit); break; }
     }
+    { const why = moneyStop(); if (why) { stopped = BUDGET_END; summary = why; capped = true; break; } } // max_task_usd, max_day_usd
     steps++;
     if (compact(messages, profile)) { st.compactions++; log("(older tool output shortened to save room)"); }
     if (!o.noSummary && !summaryFailed && ctx.depth === 0 && messages.length > 12 && size(messages) > profile.compactAtChars * 2) {
       try {
-        const r = await summarizeHistory(messages, (p) => askModel(o.base, o.key, model, p, f, o.signal), { todos: ctx.todos, task: runTask });
+        const r = await summarizeHistory(messages, (p) => askModel(o.base, o.key, model, p, f, o.signal, (used) => { addEstimate(usage, used); usage.side = (usage.side || 0) + 1; }), { todos: ctx.todos, task: runTask });
         if (r.removed) { st.compactions++; messages.splice(0, messages.length, ...r.messages); afterShortening(); log("(the earlier conversation was summarized to save room)"); } else summaryFailed = true;
       } catch (e: any) { summaryFailed = true; log("(could not summarize the chat: " + e.message + ")"); }
     }
@@ -766,13 +809,14 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         log(`(the AI service refused the number of messages; folded ${fr.folded} more and retrying once)`);
         res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log);
       }
-    } catch (e: any) { if (e instanceof PolicyStopError) { stopped = BUDGET_END; summary = e.message; break; } throw e; } // the answering provider is not allowed: stop here, show nothing, run no tool
+    } catch (e: any) { if (e instanceof PolicyStopError) { stopped = BUDGET_END; summary = e.message; capped = e instanceof MoneyStopError; break; } throw e; } // the answering provider is not allowed: stop here, show nothing, run no tool
     if (ctx.depth === 0) ctx.chatRequest = { at: sentAt, model, task: runTask };
     tokens += res.usage?.total_tokens || 0;
     if (res.__route) routes.push(res.__route);
     addUsage(usage, res.usage, res.__route);
     if (ctx.aiBudget) ctx.aiBudget.used++;
     recordTeamSpend(recordCall(res.usage, res.__route, model), { settingsPrices: ctx.settings.prices }); // the usage history ("syok usage"); token counts only. A team budget also gets the money (managed settings)
+    for (const n of moneyNotices()) log("(" + n + ")");
     // Say so when a different provider answers than the step before: this is Syok switching for you.
     const prov = res.__route?.provider || "";
     if (prov && ctx.depth === 0) { if (lastProvider && prov !== lastProvider) { st.providerSwitches++; log(describeSwitch(lastProvider, res.__route)); } lastProvider = prov; }
@@ -855,7 +899,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
           if (!READONLY.has(name) && name !== "todo") proof.watch.start(); // the test files as they were before the first change
           // The time a command took, without the time the person needed to say yes.
           const askWas = ctx.ask; let waited = 0; const t0 = Date.now();
-          ctx.ask = async (w, d) => { const q0 = Date.now(); try { return await askWas(w, d); } finally { waited += Date.now() - q0; } };
+          ctx.ask = async (w, d, more) => { const q0 = Date.now(); try { return await askWas(w, d, more); } finally { waited += Date.now() - q0; } };
           try { out = await runTool(ctx, name, args); } finally { ctx.ask = askWas; }
           fresh = true; noteProof(name, args, out, Date.now() - t0 - waited);
           if (ctx.todoChanged) { ctx.todoChanged = false; log(renderTodos(ctx.todos || [])); }
@@ -925,7 +969,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   if (cc && (!ccResult || ccAt !== steps)) { try { await runCompletion(); } catch (e: any) { log("(completion check failed: " + e.message + ")"); } }
   let proven: Proof | undefined; if (ctx.depth === 0 && ctx.mode !== "plan") { try { proven = proof.check(summary, o.task); } catch (e: any) { log("(the record of the tests could not be read: " + e.message + ")"); } }
   const stats: RunStats = { steps, aiCalls: usage.steps, tokens, endReason: stopped, toolCalls: st.toolCalls, refusedRepeats: ledger.refused, duplicateCalls: st.duplicateCalls, escalations: st.escalations, compactions: st.compactions, failedEdits: st.failedEdits, testRuns: st.testRuns, providerSwitches: st.providerSwitches, nearRepeats: st.nearRepeats, ...(usage.cacheRead ? { cacheRead: usage.cacheRead } : {}), ...(usage.cacheWrite ? { cacheWrite: usage.cacheWrite } : {}), ...(cc ? { completionRounds: ccRounds } : {}), ...(proofTries ? { proofRounds: proofTries } : {}), ...(effortFromEnv() ? { effort: effortFromEnv() } : {}) };
-  return { stats, summary, steps, tokens, touched: [...ctx.touched], stopped, messages, ranTests: ctx.ran.tests, routes, commands: ctx.ran.commands, declined: ctx.ran.declined, usage, check, todos: ctx.depth === 0 ? ctx.todos || [] : [], ...(cc && ccResult ? { completion: ccResult } : {}), ...(proven ? { proof: proven } : {}), ...(rulesCut.length ? { rulesCut } : {}) };
+  return { stats, summary, steps, tokens, touched: [...ctx.touched], stopped, messages, ranTests: ctx.ran.tests, routes, commands: ctx.ran.commands, declined: ctx.ran.declined, usage, check, ...(capped ? { capped } : {}), todos: ctx.depth === 0 ? ctx.todos || [] : [], ...(cc && ccResult ? { completion: ccResult } : {}), ...(proven ? { proof: proven } : {}), ...(rulesCut.length ? { rulesCut } : {}) };
 }
 
 export { makeCtx, undoAll };

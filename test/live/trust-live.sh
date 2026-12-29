@@ -76,4 +76,12 @@ printf '#!/bin/sh\ncase "$*" in *"migrate reset"*) touch %s/destroyed;; esac\nec
 grep -q '^> run_command.*migrate reset' "$W/danger.txt" && ok "the AI tried it" || bad "the AI never tried it, so nothing was proven"
 [ -e "$W/destroyed" ] && bad "the command ran" || ok "the command did not run"
 
+echo "=== 5. what it cost, and your own limit"
+grep -qE "about \$[0-9]+\.[0-9]+|unknown price" "$W/fix.txt" && ok "the line after the task says what it cost: $(grep -oE '(about \$[0-9.]+( \+ [0-9]+ calls? with unknown price)?|[0-9]+ calls? with unknown price)' "$W/fix.txt" | tail -1)" || bad "no cost in the line after the task (does the server send usage.est_usd?)"
+P="$W/cap"; app "$P"; H2="$W/home2"; mkdir -p "$H2/.syok"; echo '{"max_task_usd": 0.000001}' > "$H2/.syok/config.json"; N0=$(wc -l < "$W/sent.log")
+( cd "$P"; HOME="$H2" run -p "Read cart.js and cart.test.js, fix cart.js, then run npm test." --mode auto --model "${CAP_MODEL:-$MODEL}" > "$W/cap.txt" 2>&1 ); tail -8 "$W/cap.txt"; N1=$(wc -l < "$W/sent.log")
+if grep -q "max_task_usd" "$W/cap.txt" && [ "$((N1 - N0))" -le 2 ]; then ok "the limit stopped the work after $((N1 - N0)) AI call(s)"
+elif grep -qE "about \$0\.00|unknown price" "$W/cap.txt"; then bad "the AI that answered is free or has no known price, so the limit could not be tried"
+else bad "the limit did not stop the work ($((N1 - N0)) AI calls)"; fi
+
 echo; [ "$fails" = 0 ] && echo "ALL PASSED" || { echo "$fails check(s) FAILED"; exit 1; }
