@@ -98,13 +98,13 @@ const letter = (a: string[], l: string) => a.some((x) => new RegExp("^-[a-np-zA-
 const FORCE_CONF = /^remote\..*\.(push=\+|mirror=(true|1|yes|on)$)/i;
 /** True when this command line pushes with force, in any of the ways git allows (--force, -uf, +main, --mirror, a setting). */
 export function forcedPush(cmd: string, win = process.platform === "win32"): boolean {
-  if (!/push/i.test(cmd) || !/git/i.test(cmd)) return false;
+  if (!/push|send-pack/i.test(cmd) || !/git/i.test(cmd)) return false;
   return commandsIn(cmd, win).some((s) => {
     const g = gitCall(s); if (!g) return false;
     if (g.sub === "config") return g.a.some((x, i) => /^remote\..*\.push$/i.test(x) && /^\+/.test(g.a[i + 1] || ""));
     if (g.sub !== "push" && g.sub !== "send-pack") return false;
     const opts = g.a.filter((x) => x.startsWith("-"));
-    if (opts.some((x) => /^--(force|mi)/.test(x)) || letter(opts, "f") || g.conf.some((x) => FORCE_CONF.test(x))) return true;
+    if (opts.some((x) => /^--(force(?!-if-includes)|mi)/.test(x)) || letter(opts, "f") || g.conf.some((x) => FORCE_CONF.test(x))) return true;
     return g.a.some((x, i) => !x.startsWith("-") && (/^\+/.test(x) || (g.live[i] && (/[{,]\+/.test(x) || /(^|[\s='"(])\+[\w/*{:]/.test(cmd)))));
   });
 }

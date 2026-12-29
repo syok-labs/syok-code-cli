@@ -12,7 +12,7 @@ export const SECRET_LIKE = /(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|s
 export const DENY: Array<{ test(cmd: string): boolean }> = [
   { test: (c) => forcedPush(c) }, // every way to write a forced push: --force, -uf, +main, --mirror (see danger.ts)
   /\bsudo\b/, /\brm\s+(-[a-z]*[rf][a-z]*\s+)+(\/|~|\$HOME|\*)(\s|$)/i, /\bmkfs\b/, /\bdd\s+if=/, /:\(\)\s*\{/,
-  /\b(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(ba|z)?sh\b/, /\bgit\s+push\b[^;&|]*(--force|-f\b)/, /\bchmod\s+-R\s+777\s+\//,
+  /\b(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(ba|z)?sh\b/, /\bgit\s+push\b[^;&|]*(--force(?!-if-includes)|\s-f\b)/, /\bchmod\s+-R\s+777\s+\//,
   />\s*\/dev\/(sd|nvme)/, /\b(shutdown|reboot|halt)\b/, /\bgit\s+remote\s+(add|set-url)\b/,
   // Windows (PowerShell and Command Prompt)
   /\bRemove-Item\b[^;&|\n]*-Recurse[^;&|\n]*([A-Za-z]:\\?(\s|$|['"])|\\\*|~|\$env:(USERPROFILE|HOMEPATH|SystemRoot|windir)|\$HOME)/i,

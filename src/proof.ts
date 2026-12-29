@@ -327,7 +327,7 @@ export class ProofLog {
   other(what: string) { this.others.push({ command: showCommand(what), exit: 0, turn: this.turn }); }
   /** A command started in the background; its result is read later with done(). */
   started(id: string, cmd: string) { this.jobs.set(id, cmd); this.commands.push({ command: showCommand(cmd), turn: this.turn }); }
-  done(id: string, output: string) { const cmd = this.jobs.get(id); if (!cmd || !/\[finished, exit code (-?\d+)\]/.test(output)) return; this.jobs.delete(id); this.commands.pop(); this.command(cmd, output); }
+  done(id: string, output: string) { const cmd = this.jobs.get(id); const state = [...output.matchAll(/^\[(finished, exit code -?\d+|still running|stopped without an exit code[^\]]*)\]/gm)].pop(); /* the program may print such a line itself: Syok's own is always the last */ if (!cmd || !state || !state[1].startsWith("finished")) return; this.jobs.delete(id); this.commands.pop(); this.command(cmd, output); }
 
   private lastOf(kind: RunKind): Run | undefined { const r = this.runs.filter((x) => x.kind === kind); return r.filter((x) => x.why !== "not started").at(-1) || r.at(-1); }
   /** Source files changed after this run (by the edit tools, or seen in the file's own time). */

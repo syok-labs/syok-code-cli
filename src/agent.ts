@@ -13,7 +13,7 @@ import { toolDefs, makeCtx, runTool, undoAll, READONLY, runCheckCommand, command
 import { projectCheck, worthChecking } from "./checks.ts";
 import { evaluate, gapMessage, hasRequirements, type CompletionCheck, type CompletionResult, type TestRun } from "./completion.ts";
 import { allowCommand } from "./perm.ts";
-import { hideSecrets } from "./secrets.ts";
+import { hideInMessages, hideSecrets } from "./secrets.ts";
 import { ProofLog, proofMessage, type Proof, type RunKind } from "./proof.ts";
 import { runHooks } from "./hooks.ts";
 import { startMcp } from "./mcp.ts";
@@ -448,6 +448,7 @@ async function anthropicChat(base: string, key: string, body: any, f: typeof fet
   throw new Error("The AI service failed: " + last);
 }
 async function chat(base: string, key: string, body: any, f: typeof fetch, signal?: AbortSignal, onToken?: (s: string) => void, note?: (s: string) => void) {
+  body = { ...body, messages: hideInMessages(body.messages) }; // nothing leaves for an AI except through here
   // Anthropic's own Messages API (with prompt caching) when the address is api.anthropic.com, unless the old OpenAI-compatible path is asked for (SYOK_ANTHROPIC_COMPAT=1).
   if (isAnthropicHost(base) && process.env.SYOK_ANTHROPIC_COMPAT !== "1") return anthropicChat(base, key, body, f, signal, onToken);
   let last = ""; let normal = 0, throttled = 0;

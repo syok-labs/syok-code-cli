@@ -195,6 +195,20 @@ function hideIn(v: Vault, text: string): string {
 }
 /** Hide every known secret value in a text that goes to the AI. */
 export function hideSecrets(root: string, text: string): string { const v = vault(root); return v.off ? text : hideEdges(v, hideIn(v, text)); }
+/** The last gate: every message on its way to an AI, whoever wrote it (rules, notes, an old saved chat, a summary). The chat itself is not changed. */
+export function hideInMessages<T>(msgs: T): T {
+  if (!Array.isArray(msgs)) return msgs;
+  if (!vaults.size) vault(process.cwd());
+  const vs = [...vaults.values()].filter((v) => !v.off); if (!vs.length) return msgs;
+  const h = (t: string) => vs.reduce((x, v) => hideIn(v, x), t);
+  return msgs.map((m: any) => {
+    if (!m || typeof m !== "object") return m; let out = m;
+    if (typeof m.content === "string") { const c = h(m.content); if (c !== m.content) out = { ...out, content: c }; }
+    else if (Array.isArray(m.content)) out = { ...out, content: m.content.map((p: any) => typeof p?.text === "string" ? { ...p, text: h(p.text) } : p) };
+    if (Array.isArray(m.tool_calls)) out = { ...out, tool_calls: m.tool_calls.map((c: any) => typeof c?.function?.arguments === "string" ? { ...c, function: { ...c.function, arguments: h(c.function.arguments) } } : c) };
+    return out;
+  }) as T;
+}
 /** The text of a file, for the AI: every value hidden in a .env or key file, the known values in any other. */
 export function hideFile(root: string, abs: string, text: string): string {
   const v = vault(root); if (v.off) return text; const kind = kindOnDisk(abs); if (!kind) return hideIn(v, text);
