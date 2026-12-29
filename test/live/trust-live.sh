@@ -7,7 +7,7 @@ export SYOK_TRUST=1   # every folder used here is a throwaway one this script ma
 SYOK="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; MODEL="${MODEL:-syok-coder}"; fails=0; W="$(mktemp -d)"
 ok() { echo "PASS $1"; }; bad() { echo "FAIL $1"; fails=$((fails+1)); }
 cat > "$W/rec.ts" <<'T'
-const to = process.env.REAL!.replace(/\/+$/, "").replace(/\/v1$/, "");
+const to = process.env.REAL!.trim().replace(/\/+$/, "").replace(/\/v1$/, "");
 Bun.serve({ port: 8796, hostname: "127.0.0.1", idleTimeout: 250, async fetch(r) {
   const u = new URL(r.url), body = await r.text(); if (body) require("fs").appendFileSync(process.env.LOG!, body + "\n");
   const h = new Headers(r.headers); h.delete("host"); h.delete("accept-encoding"); h.delete("content-length");
