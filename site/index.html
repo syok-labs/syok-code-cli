@@ -82,7 +82,7 @@
         <div class="notch"></div>
         <h3><span>Syok Code</span><span aria-hidden="true">&lt;/&gt;</span></h3>
         <div class="task">Fix the failing cart test<small>acme/shop · 9 min ago</small></div>
-        <div class="task">@syok: add rate limit to the API<small>acme/shop · issue #42 · PR <span class="pill">open</span></small></div>
+        <div class="task">Add rate limit to the API<small>acme/shop · PR <span class="pill">open</span></small></div>
         <div class="task">Update the install docs<small>acme/docs · 1 day ago · PR <span class="pill m">merged</span></small></div>
         <div class="task">Security gate: 0 critical, 0 high<small>acme/shop · before commit</small></div>
         <div class="task">Revert the checkout change<small>acme/shop · PR <span class="pill">open</span></small></div>
@@ -101,8 +101,8 @@
   <div class="k">
     <article class="row">
       <div class="rt">
-        <h2>Hand off work, then close your laptop</h2>
-        <p>The web app and the phone app run the same engineer. Start a task, watch the plan, approve the pull request.</p>
+        <h2>Hand off work, then check the result</h2>
+        <p>The web app and the phone app run the same engineer. Describe a task, check the change, approve the pull request.</p>
         <ul>
           <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/app">Council, Debate and Red team proposals</a></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><a href="/syok-code/app">Answers checked against real files</a></li>
@@ -114,7 +114,7 @@
         <div class="tb"><i></i><i></i><i></i><span class="url">syok-ai.com/syok-code/app</span></div>
         <div class="web">
           <aside><b>Sessions</b><p>Fix the failing cart test<small>acme/shop</small></p><p>Add rate limit<small>acme/api</small></p><p>Update install docs<small>acme/docs</small></p></aside>
-          <div class="chat"><div class="bub me">Why is the total red?</div><div class="bub"><code>cart.ts</code> line 18 adds negative quantities.<br /><span class="badge">references checked</span></div><div class="bub">Council, Debate and Red team each wrote a fix. One was picked.</div><div class="bub">Security gate: 0 critical. Tests passed.</div><div class="bub me">Open the pull request</div><div class="bub">Pull request opened. You decide when it merges.</div></div>
+          <div class="chat"><div class="bub me">Why is the total red?</div><div class="bub"><code>cart.ts</code> line 18 adds negative quantities.<br /><span class="badge">references checked</span></div><div class="bub">Council, Debate and Red team each wrote a fix. The lead picked one.</div><div class="bub">Security gate: 0 critical. Tests passed.</div><div class="bub me">Open the pull request</div><div class="bub">Pull request opened. You decide when it merges.</div></div>
         </div>
       </div>
     </article>
@@ -259,7 +259,7 @@
         <p>VS Code: open Extensions, the "..." menu, then "Install from VSIX...". JetBrains: Settings, Plugins, the gear icon, then "Install Plugin from Disk...". Both need the <code>syok</code> program; <code>syok update</code> keeps it current.</p>
         <p>MCP server for Codex, Claude Code, Cursor or anything that speaks MCP:</p>
         <ol><li>In Syok, open Home, then API Keys, then Create key.</li><li>Keep the key in the <code>SYOK_API_KEY</code> environment variable.</li><li>Add the server. The exact lines, with your own address, are in Syok Code, Connect.</li></ol>
-        <p>The web app needs a GitHub repository and a fine-grained token you paste in yourself. It is part of the Syok AI plan, with a 14-day free trial and no card.</p></div>
+        <p>The web app needs your Syok sign-in, GitHub connected in Repos and your own AI connections. It is part of the Syok AI plan, with a 14-day free trial and no card.</p></div>
     </div>
   </div>
 </section>
@@ -269,10 +269,10 @@
     <h2>Common questions</h2>
     <details><summary>Which AI does it use?</summary><p>Yours. Syok Code uses the provider keys you connected to Syok AI, and Syok's automatic switching moves to the next key when one is rate-limited or out of credit. Quick, Careful and Max decide how cheap or strong each member is.</p></details>
     <details><summary>Does it really never make things up?</summary><p>It can't present a file or version it didn't read as fact: those answers are held back and redone with the real file, and anything still unconfirmed is marked with a warning sign. The models can still be wrong about what the code <i>does</i>. That is why there is a vote, a security gate, your approval and your tests.</p></details>
-    <details><summary>What does it need?</summary><p>A GitHub repository and a fine-grained GitHub token that you paste in yourself (limited to the repositories you choose). The token is encrypted in your own Syok storage. Tests run in your own CI, such as GitHub Actions.</p></details>
-    <details><summary>Where does my code go?</summary><p>Files are read through your personal Syok worker and sent only to the AI providers whose keys you connected. Plans and traces are kept in your own storage for a few days.</p></details>
+    <details><summary>What does it need?</summary><p>Your Syok sign-in, your own AI connections and a GitHub repository. In Repos, you connect GitHub once with a fine-grained token (limited to the repositories you choose). It is stored encrypted in your Syok account, not in the browser. Tests can run on a test computer you connect, or on GitHub.</p></details>
+    <details><summary>Where does my code go?</summary><p>Files are read through your personal Syok worker and sent only to the AI providers whose keys you connected. If you run tests, a copy also goes to your test computer or to GitHub. Plans and traces are kept in your own storage for a few days.</p></details>
     <details><summary>Can the command-line version run dangerous commands?</summary><p>No. Some things are always blocked: <code>sudo</code>, <code>rm -rf /</code>, <code>curl ... | sh</code>, forced git push, and editing <code>.git</code>, <code>.env</code> or keys. It can only touch files inside the folder you started it in, and <code>/undo</code> restores every file changed in the session.</p></details>
-    <details><summary>What are the limits?</summary><p>GitHub only for now. One plan changes up to six files. The live preview shows HTML (with its own CSS and JavaScript), Markdown and SVG from the repository, or any web address that allows being shown inside another page. It doesn't run your server.</p></details>
+    <details><summary>What are the limits?</summary><p>GitHub only for now. A small change edits up to six files; a bigger one is done in small steps. The preview shows HTML (with its own CSS and JavaScript), Markdown and SVG files. It doesn't run your server.</p></details>
     <details><summary>Is it open source?</summary><p>Yes. Syok Code is open source under the MIT licence. The Syok name and logo are not covered by the licence.</p></details>
   </div></div>
 </section>
