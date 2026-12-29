@@ -129,6 +129,8 @@ Checking your setup:
   syok login                                   sign in through your browser (works on remote computers too); syok logout removes the sign-in here
   syok setup                                   a few questions, asked once: address, key, how much it asks, model, web, confinement, checks, parallel workers, memory, workflow edits
   syok setup --show | --reset                  see your saved choices | forget them (address and key stay)
+  syok computer connect <address>              connect this computer to your Syok Bot (asks for the key, hidden); syok computer shows the state, disconnect forgets it
+  syok computer start [--cwd folder]           while open: show each command your Bot sends and ask before running it (--timeout seconds; Ctrl+C stops)
   syok guidance [--save]                       the Syok Bot guidance file (names, limits, always-ask rules); --save writes syok-bot-guidance.md here
   syok codegraph add | remove | status         optional local code index (CodeGraph): add it, remove it with its indexes, or see if it is on
   syok mcp                                     list the hosted tool servers of this project and whether you are signed in
@@ -327,9 +329,13 @@ if (process.argv[2] === "login") {
 if (process.argv[2] === "logout") {
   const S = await import("./setup.ts"); const c = S.readConfig(homedir());
   if (!c.key && !c.base) { console.log("Not signed in on this computer."); process.exit(0); }
-  delete c.key; delete c.base; S.writeConfig(homedir(), c);
+  delete c.key; delete c.base; delete c.computer; S.writeConfig(homedir(), c);
   console.log("Signed out: the address and the key are removed from this computer. To switch the key off everywhere, revoke it in Syok, Home, API Keys.");
   process.exit(0);
+}
+if (process.argv[2] === "computer") { // commands your Syok Bot sends to this computer, each one asked (src/computer.ts)
+  const { computerCommand } = await import("./computer.ts");
+  process.exit(await computerCommand(process.argv.slice(2), { home: homedir(), base, defaults: mine }));
 }
 if (process.argv[2] === "guidance") { // Y16: the Syok Bot guidance file (same text as the Download in Syok Bot settings)
   const r = await (await import("./guidance.ts")).getGuidance({ saveDir: has("--save") ? resolve(arg("--cwd", process.cwd())) : undefined });
