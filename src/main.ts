@@ -19,6 +19,7 @@ import { currentShell } from "./shell.ts";
 import { newSessionId, saveSession, loadSession, describeSessions, healMessages, describeOpen, CARRY_ON, type OpenRun } from "./session.ts";
 import { markRunning, clearRunning, chatSessionsCommand, describeAll } from "./sessions-view.ts";
 import { takeCheckpoint, rewindTo, describeCheckpoints, type Checkpoint } from "./checkpoint.ts";
+import { undoNote } from "./snapshot.ts";
 import { loadCommands, renderCommand, describeCommands } from "./commands.ts";
 import { addPlugin, removePlugin, listPlugins, describePlugins, pluginSettings } from "./plugins.ts";
 import { extractImages } from "./image.ts";
@@ -684,6 +685,7 @@ const ask = async (what: string, detail: string) => {
 };
 const log = (s: string) => { if (!JSON_OUT) console.log(s); };
 const ctx = makeCtx(root, mode, ask, settings, profile);
+ctx.notify = (s) => { if (!JSON_OUT) console.error("(" + s + ")"); }; // e.g. what undo cannot cover here: for the person, not the AI
 // Workflow-file edits: only from your own config or this run's flag (never the project's settings, never in GitHub Actions).
 ctx.workflowEdits = (await import("./setup.ts")).workflowEdits(mine, { flag: has("--allow-workflow-edits"), env: process.env });
 if (ctx.workflowEdits.flag && ctx.workflowEdits.cloud) console.error("(--allow-workflow-edits is ignored inside GitHub Actions: workflow files stay protected there.)");
@@ -1093,7 +1095,7 @@ for (;;) {
     if (!rw) { console.log("No checkpoint " + n + ".\n" + describeCheckpoints(cps)); continue; }
     history = history && rw.msgLen > 0 ? history.slice(0, rw.msgLen) : undefined; persist();
     if (rw.restored.length && ctx.sandboxPut) console.log([...new Set(await syncSandbox(ctx, rw.restored))].join("\n"));
-    console.log("Rewound to checkpoint " + n + ". " + (rw.restored.length ? "Restored: " + rw.restored.join(", ") : "No files needed restoring.")); continue;
+    console.log("Rewound to checkpoint " + n + ". " + (rw.restored.length ? "Restored: " + rw.restored.join(", ") : "No files needed restoring.")); { const n2 = undoNote(ctx); if (n2) console.log(n2); } continue;
   }
   if (line === "/compact" || line.startsWith("/compact ")) {
     if (!history || history.length < 8) { console.log("The chat is still short; nothing to compact."); continue; }
@@ -1202,7 +1204,7 @@ for (;;) {
     }
     continue;
   }
-  if (line === "/undo") { const d = undoAll(ctx); console.log(d.length ? "Restored: " + d.join(", ") : "Nothing to undo."); if (d.length && ctx.sandboxPut) console.log([...new Set(await syncSandbox(ctx, d))].join("\n")); continue; }
+  if (line === "/undo") { const d = undoAll(ctx); console.log(d.length ? "Restored: " + d.join(", ") : "Nothing to undo."); { const n = undoNote(ctx); if (n) console.log(n); } if (d.length && ctx.sandboxPut) console.log([...new Set(await syncSandbox(ctx, d))].join("\n")); continue; }
   if (line === "/mode" || line.startsWith("/mode ")) { const w = line.slice(5).trim() as Mode; const nm = w || MODES[(MODES.indexOf(mode) + 1) % MODES.length]; if (!MODES.includes(nm)) { console.log("Modes: " + MODES.join(", ")); continue; } const em = (await import("./policy.ts")).enforceMode(nm); if (em.note) console.log(em.note); mode = em.mode as Mode; ctx.mode = mode; console.log("Mode: " + mode); continue; }
   if (line.startsWith("/model ")) { const nm = line.slice(7).trim(), mp = (await import("./policy.ts")).modelProblem(nm); if (mp) { console.log("Not changed: " + mp); continue; } model = nm; console.log("Model: " + model); continue; } // managed settings: a model the policy does not allow is refused here, not at the next step
   const sm = /^\/skills?(?=\s|$)\s*(.*)$/.exec(line), sx = /^\/([\w:-]+)(?=\s|$)\s*(.*)$/.exec(line);

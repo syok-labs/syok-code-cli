@@ -13,6 +13,7 @@ import { toolDefs, makeCtx, runTool, undoAll, READONLY, runCheckCommand, command
 import { projectCheck, worthChecking } from "./checks.ts";
 import { evaluate, gapMessage, hasRequirements, type CompletionCheck, type CompletionResult, type TestRun } from "./completion.ts";
 import { allowCommand } from "./perm.ts";
+import { hideSecrets } from "./secrets.ts";
 import { ProofLog, proofMessage, type Proof, type RunKind } from "./proof.ts";
 import { runHooks } from "./hooks.ts";
 import { startMcp } from "./mcp.ts";
@@ -873,6 +874,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         }
         if (name === "run_command" && near >= NEAR_REPEAT_NOTE) out += "\n" + NEAR_REPEAT_TEXT;
       }
+      out = hideSecrets(ctx.root, out); // whatever a tool, a hook or a parallel edit gave back: no real password goes to the AI
       const reply: Msg = { role: "tool", tool_call_id: tc.id, name, content: out };
       messages.push(reply);
       if (fresh && !READONLY.has(name) && i < calls.length - 1) saved();

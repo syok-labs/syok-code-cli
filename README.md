@@ -207,7 +207,7 @@ Safety:
 - Switch the web tools off with `--no-web` or `"web": false` in `.syok/settings.json`.
 
 ## Project instructions
-Put a `SYOK.md`, `AGENTS.md` or `CLAUDE.md` in the project root and it is added to the instructions (first 8,000 characters).
+Put a `SYOK.md`, `AGENTS.md` or `CLAUDE.md` in the project root and it is added to the instructions (long files get 14,000 to 100,000 characters in all, depending on the model; if something does not fit, Syok Code says which part).
 
 ## Making it better (scoring)
 `evals/` holds 16 small coding tasks (JavaScript, Python, Go, Rust, Java, TypeScript) with hidden tests. `bun evals/run.ts --check` proves each task is fair. In GitHub, Actions > score runs a model on all tasks and saves a score. `profiles.json` holds tuning profiles per model; keep a change only if the score goes up.
@@ -255,7 +255,11 @@ Syncing the skills you installed on the Syok website into the CLI, and a web bri
 ## New in 0.6
 
 - **Plan mode**: `syok --mode plan` or `/plan <task>` explores read-only, writes a plan and asks before anything changes. `/mode` cycles ask, accept-edits, plan, auto.
-- **Saved chats**: every chat is saved in .syok/sessions. `syok --continue`, `syok --resume 2` or `/resume` pick one up. `/compact` summarizes a long chat (this also happens by itself when it gets very long).
+- **Checked by Syok**: the real result of every test and build is printed under the AI's answer, with a warning when the AI says something else, or when a test was deleted, skipped or weakened.
+- **Passwords stay with you**: values in `.env` and key files are never sent to the AI; it sees the names and `[hidden:NAME]`. Turn it off only in your own `~/.syok/config.json`: `"hide_secrets": false`.
+- **No going back? Then not by itself**: auto mode refuses commands that cannot be undone. Allow one by name in your own `~/.syok/permissions.json`, for example `{"allow":["run_command:terraform destroy*"]}`. Forced pushes are always blocked.
+- **Undo also covers commands**: `/undo` and `/rewind` take back what commands changed. Not covered: files git ignores, databases, anything online, files outside the folder, files over 20 MB. Needs git; the copies stay in `~/.syok/snapshots` on your computer and go after 7 unused days. Turn off: `"undo_commands": false` in `~/.syok/config.json`.
+- **Saved chats**: every chat is saved in .syok/sessions after every step; after a crash, `syok --continue` carries on. `syok --continue`, `syok --resume 2` or `/resume` pick one up. `/compact` summarizes a long chat (this also happens by itself when it gets very long).
 - **Idle compaction** (off by default; interactive chat only): with `"idle_compact": true` in `~/.syok/config.json` or `.syok/settings.json`, or `SYOK_IDLE_COMPACT=1`, a very long chat that sits idle is summarized, so the next turn after a long pause starts from a small chat. It is off by default because the trade is not clearly worth it: the summary call itself is **not** cheaper, and detail from the older part of the chat is lost (the summary reads only the newest part of the old chat). It applies only to very long chats (at least 400,000 characters, about 100,000 tokens, or the profile's own compaction size if that is larger); the loop usually summarizes sooner than that, so in practice it is mostly for long-context models (GLM-5 and `syok-glm`). It runs 2 minutes before the provider's prompt cache would run out (5 minutes after the last request, or 30 for GPT-5.6 and later; a profile can set `"cacheTtlSec"`), at most once per pause, never while a background job or terminal is running, and typing cancels it. A `false` in either file wins over a `true`, `SYOK_IDLE_COMPACT=0` forces it off, and it never runs in one-off (`-p`) runs or in GitHub Actions.
 - **Checkpoints**: one is saved before each message. `/checkpoints`, `/rewind 3` puts every file and the chat back.
 - **Instructions**: SYOK.md, AGENTS.md, CLAUDE.md, .claude/CLAUDE.md and ~/.syok/SYOK.md are all read. `/init` writes SYOK.md for you.
@@ -266,7 +270,7 @@ Syncing the skills you installed on the Syok website into the CLI, and a web bri
 - **Pictures**: write @screenshot.png in a message, or `/image shot.png what is wrong?`.
 - **GitHub**: `syok review 12` reviews a pull request (read-only); `syok pr "title"` commits to a branch and opens a pull request after you approve.
 - **Scripts and CI**: `echo "task" | syok -p - --json`.
-- **Live output for CI**: `syok -p "task" --output-format stream-json` (or `--stream-json`) prints one JSON object per line: start, text, tool_call, tool_result, then a last result line.
+- **Live output for CI**: `syok -p "task" --output-format stream-json` (or `--stream-json`) prints one JSON object per line: start, text, tool_call, tool_result, proof (what tests and builds really did), then a last result line.
 - **Reasoning effort**: `--effort low|medium|high|max`, `SYOK_EFFORT`, or `/effort` in chat. Nothing is sent when it is not set.
 - **Off-limits files**: list paths in `.syokignore` (project) or `~/.syok/ignore` (all projects), gitignore style. The file tools refuse them; a shell command is only checked when it names a listed path directly.
 - **Isolation**: dangerous commands are always blocked; for real isolation use the Daytona sandbox (`syok sandbox start owner/repo`, then `--sandbox`). There is no Docker mode. With `--sandbox`, commands and the project check run in the sandbox's copy of your GitHub repository, and every file the AI edits is copied there too (text files up to 1 MB). The sandbox starts from what is on GitHub, so push your own uncommitted changes first if the commands need them.
