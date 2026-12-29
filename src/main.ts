@@ -23,6 +23,7 @@ import { loadCommands, renderCommand, describeCommands } from "./commands.ts";
 import { addPlugin, removePlugin, listPlugins, describePlugins, pluginSettings } from "./plugins.ts";
 import { extractImages } from "./image.ts";
 import { summarizeHistory } from "./compactor.ts";
+import { proofLines, proofMarkdown, type Proof } from "./proof.ts";
 import { idleCompactor, idleCompactOn, idleMinChars } from "./idle-compact.ts";
 import { reviewTask, openPr, realRun } from "./pr.ts";
 import { sandboxCall, sandboxExec, sandboxPut } from "./sandbox.ts";
@@ -207,7 +208,7 @@ Options:
   --no-stream           wait for the full answer instead of showing it as it is written
   --json                print the result as JSON (for tests and scripts)
   --output-format <text|json|stream-json>   text is the default; json = --json; stream-json (or --stream-json) prints one JSON event per line
-                        while the run happens (start, text, tool_call, tool_result, result); all human text goes to stderr
+                        while the run happens (start, text, tool_call, tool_result, proof, result); all human text goes to stderr
 Setup: run "syok setup". (Or set SYOK_BASE_URL, the Base URL from Syok, Home, API Keys, and SYOK_API_KEY, a syk_ key made on that page;
 or put {"base":"...","key":"..."} in ~/.syok/config.json.)
 In chat: /skills  /skill <name> <task>  (or /<name> <task>)  /gen /translate /debug /explain /test (same as above)  /diff (show every change so far)  /undo  /mode <m>  /model <m>  /effort [level]  /jobs  /usage (tokens and providers this session)  /help  /exit
@@ -475,7 +476,9 @@ if (process.argv[2] === "action") {
       c.bg.stopAll(); c.pty?.stopAll();
       const open = (res.todos || []).filter((x: any) => x.status !== "done").map((x: any) => x.id + ". " + x.text).join("; ");
       if (res.stats) console.log("Run log: " + JSON.stringify(res.stats));
-      return { summary: res.summary, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion, costUsd: costCap ? estimateCost(res.usage, st.prices) : undefined };
+      // The recorded facts go with the AI's words into the comment and the pull request: a warning first, the plain record after.
+      const record = proofMarkdown(res.proof); if (record) console.log(proofLines(res.proof).join("\n"));
+      return { summary: !record ? res.summary : res.proof?.warning ? record + "\n\n" + res.summary : res.summary + "\n\n" + record, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion, costUsd: costCap ? estimateCost(res.usage, st.prices) : undefined };
   };
   const taskFile = arg("--task-file", "");
   if (taskFile) {
@@ -794,10 +797,12 @@ if (has("--no-checks")) settings.checks = false;
 // What this whole session used (every task, skill and helper added up); shown by /usage and after each task.
 const sessionUsage = emptyUsage();
 let lastSummary = ""; // what the last task ended with: sent along by /cloud as notes
+/** What Syok itself recorded about the tests and builds, under the AI's answer (proof.ts). A warning stands out in a terminal. */
+function proofText(p?: Proof): string { return proofLines(p).map((l) => (process.stdout.isTTY && !STREAM && /^(WARNING|LOOK AT)/.test(l) ? "\x1b[1;33m" + l + "\x1b[0m" : l) + "\n").join(""); }
 function report(r: Result, extra = ""): string {
   mergeUsage(sessionUsage, r.usage);
   const chk = r.check ? (r.check.passed === true ? `; project check passed (${r.check.command})` : r.check.passed === false ? `; PROJECT CHECK STILL FAILING (${r.check.command})` : `; project check not run (${r.check.command})`) : "";
-  return `(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"}${extra}${chk})\n(${describeUsage(r.usage, settings.prices)})`;
+  return `${proofText(r.proof)}(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"}${extra}${chk})\n(${describeUsage(r.usage, settings.prices)})`;
 }
 {
   // Hold the AI's commands inside the project folder.
@@ -865,10 +870,10 @@ async function runSkill(sk: Skill, request: string, hist?: Msg[]) {
   try { return await runAgent({ root, task: buildSkillTask(sk, request, root), base, key, model, mode, ask, settings: ctx.settings, profile, ctx, log, history: hist, onToken, mustRun: sk.needsRun, message: request }); }
   finally { ctx.settings = saved; }
 }
-function skillReport(sk: Skill, r: { commands: number; declined: number; steps: number; touched: string[] }) {
+function skillReport(sk: Skill, r: { commands: number; declined: number; steps: number; touched: string[]; proof?: Proof }) {
   const parts = [`${r.steps} steps`, `commands run: ${r.commands}`, ...(r.declined ? [`not allowed: ${r.declined}`] : []), `files changed: ${r.touched.join(", ") || "none"}`];
   const warn = sk.needsRun && !r.commands && !r.declined ? "\nWARNING: this skill needs commands, but the AI ran none, so the skill did not do its job. Try again, or pick a stronger model with --model." : "";
-  return `(${parts.join(", ")})${warn}`;
+  return `${proofText(r.proof)}(${parts.join(", ")})${warn}`;
 }
 if (process.argv[2] === "sandbox") {
   const a = process.argv.slice(3).filter((x) => !x.startsWith("--")); const act = a[0] || "status";
@@ -906,7 +911,7 @@ if (process.argv[2] === "skills" || process.argv[2] === "skill") {
   const sk = loadSkills(root).get(pos[0].toLowerCase());
   if (!sk) { console.error(`No skill named "${pos[0]}". Your skills:\n` + listSkills()); process.exit(2); }
   const r = await runSkill(sk, pos.slice(1).join(" "));
-  if (JSON_OUT) console.log(JSON.stringify({ summary: r.summary, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, commands: r.commands, declined: r.declined }));
+  if (JSON_OUT) console.log(JSON.stringify({ summary: r.summary, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, commands: r.commands, declined: r.declined, ...(r.proof ? { proof: r.proof } : {}) }));
   else console.log("\n" + r.summary + "\n" + skillReport(sk, r));
   rl?.close(); process.exit(r.stopped === "finished" || r.stopped === "answered" ? 0 : 1);
 }
@@ -942,8 +947,8 @@ if (prompt) {
     const { writeJobSummary } = await import("./action.ts"); writeJobSummary(process.env, r.stats);
   }
   history = r.messages; lastSummary = r.summary || lastSummary; persist();
-  if (STREAM) { const code = r.stopped === "finished" || r.stopped === "answered" ? 0 : 1; emit({ type: "result", text: r.summary, stats: r.stats ?? null, exit: code }); streamDone = true; }
-  else if (JSON_OUT) console.log(JSON.stringify({ summary: r.summary, session: sessionId, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, ranTests: r.ranTests, commands: r.commands, declined: r.declined, usage: r.usage, check: r.check ?? null, todos: ctx.todos || [], stats: r.stats ?? null }));
+  if (STREAM) { const code = r.stopped === "finished" || r.stopped === "answered" ? 0 : 1; if (r.proof) emit({ type: "proof", ...r.proof }); emit({ type: "result", text: r.summary, stats: r.stats ?? null, exit: code }); streamDone = true; }
+  else if (JSON_OUT) console.log(JSON.stringify({ summary: r.summary, session: sessionId, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, ranTests: r.ranTests, commands: r.commands, declined: r.declined, usage: r.usage, check: r.check ?? null, todos: ctx.todos || [], stats: r.stats ?? null, ...(r.proof ? { proof: r.proof } : {}) }));
   else console.log("\n" + r.summary + "\n" + report(r));
   if (!stay) { rl?.close(); process.exit(r.stopped === "finished" || r.stopped === "answered" ? 0 : 1); }
   ctx.allowed = undefined;
@@ -968,7 +973,7 @@ if (process.argv[2] === "steering") {
         console.log("All steering files already exist. Nothing to do.");
       } else {
         const task = `Write ${names.filter((n) => !existing.includes(n)).join(", ")} steering files in .syok/steering from what you see in the project. Never overwrite an existing file; improve it instead.`;
-        const r = await runAgent({ root, task, base, key, model, mode: "ask", ask, settings, profile, ctx, log, history, onToken, message: line });
+        const r = await runAgent({ root, task, base, key, model, mode: "ask", ask, settings, profile, ctx, log, history, onToken, message: task });
         history = r.messages;
         console.log(r.summary);
       }
@@ -1021,7 +1026,7 @@ for (;;) {
     const b = modeTask(slash[1] as Kind, words(slash[2]));
     if (b.error) { console.log(b.error); continue; }
     ctx.allowed = b.readOnly ? READONLY : undefined;
-    try { const r = await runAgent({ root, task: b.task, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, message: line }); history = r.messages; lastSummary = r.summary || lastSummary; persist(); console.log("\n" + r.summary + `\n(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"})`); }
+    try { const r = await runAgent({ root, task: b.task, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, message: line }); history = r.messages; lastSummary = r.summary || lastSummary; persist(); console.log("\n" + r.summary + `\n${proofText(r.proof)}(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"})`); }
     catch (e: any) { console.log("Error: " + e.message); } finally { ctx.allowed = undefined; }
     continue;
   }
@@ -1081,7 +1086,7 @@ for (;;) {
       if (await ask("carry out this plan (changes allowed in mode " + ctx.mode + ")", "")) {
         mode = ctx.mode;
         const r2 = await runAgent({ root, task: "The user approved your plan. Carry it out now, then run the checks.", base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, message: line }); history = r2.messages; persist();
-        console.log("\n" + r2.summary + "\n(" + r2.steps + " steps, files changed: " + (r2.touched.join(", ") || "none") + ")");
+        console.log("\n" + r2.summary + "\n" + proofText(r2.proof) + "(" + r2.steps + " steps, files changed: " + (r2.touched.join(", ") || "none") + ")");
       } else ctx.mode = before;
     } catch (e: any) { ctx.mode = before; console.log("Error: " + e.message); }
     continue;

@@ -13,6 +13,7 @@ import { toolDefs, makeCtx, runTool, undoAll, READONLY, runCheckCommand, command
 import { projectCheck, worthChecking } from "./checks.ts";
 import { evaluate, gapMessage, hasRequirements, type CompletionCheck, type CompletionResult, type TestRun } from "./completion.ts";
 import { allowCommand } from "./perm.ts";
+import { ProofLog, proofMessage, type Proof, type RunKind } from "./proof.ts";
 import { runHooks } from "./hooks.ts";
 import { startMcp } from "./mcp.ts";
 import { langContext } from "./langs.ts";
@@ -31,7 +32,7 @@ Rules:
 1. Explore first (list_files, search, find_files, read_file). Never guess file contents.
 2. Make the smallest change that fully solves the task. Match the existing style. Do not reformat unrelated code.
 3. Use edit_file for changes to existing files (old_text must be exact and unique). Use write_file only for new files.
-4. After changing code, run the project's tests or build with run_command and fix failures you caused. If there are no tests, run a quick check or say so. Every edit is followed by an automatic syntax check of that file, shown in the tool result: if it says FAILED, fix that first. If the instructions you were given contradict each other, or doing what they say would break an existing test, do not invent a rule of your own to satisfy both: say so plainly in your answer, naming the instruction and the test, and leave that part undone.
+4. After changing code, run the project's tests or build with run_command and fix failures you caused. If there are no tests, run a quick check or say so. Every edit is followed by an automatic syntax check of that file, shown in the tool result: if it says FAILED, fix that first. Syok Code records the real result of every test and build command and shows it to the user beside your answer, so never say that tests pass unless they did, and never weaken, skip or delete a test to get a pass. If the instructions you were given contradict each other, or doing what they say would break an existing test, do not invent a rule of your own to satisfy both: say so plainly in your answer, naming the instruction and the test, and leave that part undone.
 5. Never write secrets, tokens or keys into files. Do not touch .git, .env or key files. Files in .github/workflows are blocked unless the user switched on workflow edits; even then the user approves each edit, or allowed them for this one run on the command line (they control GitHub Actions and can read the repository's secrets), so change them only when the task needs it.
 6. If a tool says it was blocked or the user said no, do not try to get around it; explain and continue another way or finish.
 7. For big searches or reading many files, use delegate with role explorer so your own memory stays small; several explorers can run at once. Use a worker only for one self-contained change. When a job splits into two or more independent changes in different files, parallel_edit (when it is offered) runs a worker for each at the same time, each in its own copy of the project, and joins the results; afterwards run the tests on the joined result yourself. If the delegate tool lists helpers the user defined, prefer the one whose description fits the sub-task.
@@ -45,8 +46,8 @@ export const SYSTEM_GENERAL = SYSTEM.replace(/You are specialised for programmin
 
 export interface Msg { role: string; content?: any; tool_calls?: any[]; tool_call_id?: string; name?: string }
 /** The weakness log of one run (decision 24): what the AI did and how the run ended, so the next fix can be chosen from data. */
-export interface RunStats { steps: number; aiCalls: number; tokens: number; endReason: string; toolCalls: Record<string, number>; refusedRepeats: number; duplicateCalls: number; escalations: number; compactions: number; failedEdits: number; testRuns: number; providerSwitches: number; nearRepeats: number; /** Input tokens read from the prompt cache (only when above 0; already inside `tokens`). */ cacheRead?: number; /** Input tokens written into the prompt cache (only when above 0). */ cacheWrite?: number; /** Finishes sent back by the completion check (completion.ts). */ completionRounds?: number; /** The reasoning effort in force (only when one was set). */ effort?: string }
-export interface Result { stats?: RunStats; summary: string; steps: number; tokens: number; touched: string[]; stopped: string; messages: Msg[]; ranTests: boolean; routes: Route[]; commands: number; declined: number; usage: Usage; check?: { command: string; passed: boolean | null }; /** The main agent's todo list at the end (empty when it kept none). */ todos?: TodoItem[]; /** The completion check at the end (only when Opts.completion asked for one). */ completion?: CompletionResult }
+export interface RunStats { steps: number; aiCalls: number; tokens: number; endReason: string; toolCalls: Record<string, number>; refusedRepeats: number; duplicateCalls: number; escalations: number; compactions: number; failedEdits: number; testRuns: number; providerSwitches: number; nearRepeats: number; /** Input tokens read from the prompt cache (only when above 0; already inside `tokens`). */ cacheRead?: number; /** Input tokens written into the prompt cache (only when above 0). */ cacheWrite?: number; /** Finishes sent back by the completion check (completion.ts). */ completionRounds?: number; /** Answers sent back because they did not match the recorded test result (proof.ts; only when above 0). */ proofRounds?: number; /** The reasoning effort in force (only when one was set). */ effort?: string }
+export interface Result { stats?: RunStats; summary: string; steps: number; tokens: number; touched: string[]; stopped: string; messages: Msg[]; ranTests: boolean; routes: Route[]; commands: number; declined: number; usage: Usage; check?: { command: string; passed: boolean | null }; /** The main agent's todo list at the end (empty when it kept none). */ todos?: TodoItem[]; /** The completion check at the end (only when Opts.completion asked for one). */ completion?: CompletionResult; /** What the tests and builds really did (proof.ts); undefined when nothing was changed or run. */ proof?: Proof }
 /** What one run used: tokens sent (input) and written (output), how many input tokens came from or went into the prompt
  *  cache (only present when above 0; both are already included in `input`), and how many steps each provider answered. */
 export interface Usage { input: number; output: number; total: number; steps: number; cacheRead?: number; cacheWrite?: number; by: Record<string, { steps: number; input: number; output: number; cacheRead?: number; cacheWrite?: number }> }
@@ -527,6 +528,9 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   const runTask = ((c: any): string => typeof c === "string" ? c : Array.isArray(c) ? c.map((p: any) => (p.type === "text" ? p.text : "")).join("") : "")(messages[messages.length - 1].content);
   const f = o.fetchImpl || fetch;
   let summaryFailed = false; let steps = 0, tokens = 0, summary = "", stopped = "", nudged = false, repeats = 0, lastSig = "", stopTries = 0, runTries = 0, todoTries = 0; const routes: Route[] = [];
+  // What really ran (proof.ts). Helpers share the main agent's record, so their test runs and edits count too.
+  const proof = (ctx.proof ??= new ProofLog(ctx.root)); if (ctx.depth === 0) proof.begin();
+  let proofTries = 0;
   const usage = emptyUsage(); let checkTries = 0, lastProvider = ""; let check: Result["check"];
   const sub = async (task: string, role: string): Promise<string> => {
     const agent = ctx.agents?.find((a) => a.name === role);
@@ -580,6 +584,20 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     if (!h.block) { if (h.message) log("[hook] " + h.message); if (h.context) { stopTries++; messages.push({ role: "user", content: "A Stop hook adds:\n" + h.context + "\nIf this changes anything, do it, then finish again." }); return true; } return false; }
     stopTries++; messages.push({ role: "user", content: "A Stop hook says the work is not done yet:\n" + h.message + "\nFix this, then finish again." }); log("[hook blocked finishing] " + h.message); return true;
   };
+  /** A command Syok itself runs, noted in the record like the AI's own. */
+  const runCheck = async (cmd: string, secs: number, kind: RunKind) => {
+    const t0 = Date.now(); const r = await runCheckCommand(ctx, cmd, secs);
+    proof.command(cmd, `${r.output}\n[exit code ${r.code ?? "none"}]`, { ms: Date.now() - t0, by: "syok", kind }); return r;
+  };
+  // The AI's words beside the recorded facts (proof.ts). When it says the tests pass and they do not, it is told the real result
+  // once; the second answer stands, and the person sees a warning if it is still wrong. Only when there is room for that step.
+  const proofGate = (text: string): boolean => {
+    if (ctx.depth > 0 || ctx.mode === "plan" || proofTries >= 1 || steps + 2 > profile.maxSteps) return false;
+    if (ctx.aiBudget && ctx.aiBudget.used + 2 > ctx.aiBudget.limit) return false;
+    const p = proof.check(text, o.task); if (!p?.warning) return false;
+    proofTries++; messages.push({ role: "user", content: proofMessage(p) }); log(`[proof check] ${p.warning} Told the AI once.`);
+    return true;
+  };
   // Before finishing: if files changed, run the project's own check once. A failure goes back to the AI (twice at most).
   const checkGate = async (): Promise<boolean> => {
     if (ctx.depth > 0 || ctx.mode === "plan" || checkTries >= 2 || !ctx.touched.size || !worthChecking(ctx.touched)) return false;
@@ -587,7 +605,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     const allowed = await allowCommand(ctx.mode, ctx.ask, pc.command, ctx.settings);
     if (!allowed.ok) { check = { command: pc.command, passed: null }; checkTries = 2; log(`(project check not run: ${allowed.why})`); return false; }
     log(`> project check: ${pc.command}  (from ${pc.source})`);
-    const r = await runCheckCommand(ctx, pc.command, commandTimeout(ctx.settings, 300));
+    const r = await runCheck(pc.command, commandTimeout(ctx.settings, 300), "check");
     ctx.ran.commands++;
     if (r.code === 0) { check = { command: pc.command, passed: true }; log("(project check passed)"); return false; }
     check = { command: pc.command, passed: false }; checkTries++;
@@ -627,7 +645,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       if (!cc!.testCommand) tests = { command: "", passed: null, tail: "" };
       else {
         log(`> completion check: ${cc!.testCommand}`);
-        const r = await runCheckCommand(ctx, cc!.testCommand, commandTimeout(ctx.settings, 900)); ctx.ran.commands++;
+        const r = await runCheck(cc!.testCommand, commandTimeout(ctx.settings, 900), "test"); ctx.ran.commands++;
         tests = { command: cc!.testCommand, passed: r.code === null ? null : r.code === 0, tail: r.output.slice(-4000) };
       }
     }
@@ -643,6 +661,16 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     ccRounds++; messages.push({ role: "user", content: gapMessage(r) });
     log(`[completion check] not done (${r.gaps.length} gap(s)); sent back to the AI (${ccRounds}/${cc.rounds})`);
     return true;
+  };
+  /** Notes a finished tool call in the record: a changed file, a command with its result, or something Syok cannot judge. */
+  const noteProof = (name: string, args: any, out: string, ms: number) => {
+    if (/^(Edited|Wrote) /.test(out) && args?.path) proof.edit(relative(ctx.root, resolve(ctx.root, String(args.path))).split(sep).join("/"));
+    else if (name === "lsp" && args?.action === "rename") { for (const f of ctx.touched) if (out.includes(f)) proof.edit(f); }
+    else if (name === "run_command") proof.command(String(args?.command || ""), out, { ms });
+    else if (name === "bg_start" || name === "job_start") { const id = /^Started (?:background|saved) job (\d+)/.exec(out)?.[1]; if (id) { proof.started(name + id, String(args?.command || "")); proof.done(name + id, out); } }
+    else if (name === "bg_output" || name === "job_output") proof.done(name.replace("output", "start") + args?.id, out);
+    else if (name === "pty_start" && !/^(Error|Not run)/.test(out)) proof.other(String(args?.command || ""));
+    else if (name.startsWith("mcp__") && /test|run|exec|build|check/i.test(name) && !/^Error/.test(out)) proof.other(name);
   };
   const ledger = new ReadLedger(ctx.root);
   const clock = o.now || Date.now;
@@ -708,6 +736,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       if (runGate()) continue;
       if (todoGate()) continue;
       if (await checkGate()) continue;
+      if (proofGate(String(msg.content || ""))) continue;
       if (jobGate()) continue;
       if (await completionGate()) continue;
       if (await stopGate()) continue;
@@ -724,7 +753,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       if (args === null) { messages.push({ role: "tool", tool_call_id: tc.id, name, content: "Error: the tool arguments were not valid JSON. Send the call again with valid JSON." }); continue; }
       if (name === "finish") {
         messages.push({ role: "tool", tool_call_id: tc.id, name, content: "ok" });
-        if (runGate() || todoGate() || await checkGate() || jobGate() || await completionGate() || await stopGate()) { for (let j = i + 1; j < calls.length; j++) messages.push({ role: "tool", tool_call_id: calls[j].id, name: calls[j].function?.name, content: "skipped" }); break; }
+        if (runGate() || todoGate() || await checkGate() || proofGate(String(msg.content || "") + "\n" + String(args.summary || "")) || jobGate() || await completionGate() || await stopGate()) { for (let j = i + 1; j < calls.length; j++) messages.push({ role: "tool", tool_call_id: calls[j].id, name: calls[j].function?.name, content: "skipped" }); break; }
         summary = String(args.summary || ""); stopped = "finished"; finished = true;
         const left = ctx.depth === 0 && ctx.mode !== "plan" ? openTodos(ctx.todos) : [];
         if (left.length) { summary += `\n(Todo items left open: ${left.map((t) => t.id + ". " + t.text).join("; ")})`; log(`[todo] finished with ${left.length} item(s) left open`); }
@@ -755,7 +784,12 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if (ctx.depth > 0) out = "Error: helpers cannot delegate further.";
         else { log(`> delegate ${JSON.stringify(args).slice(0, 140)}`); const r = roleOf(args); out = r === null ? `Error: there is no helper called "${String(args.role).slice(0, 60)}". Use explorer, worker${ctx.agents?.length ? " or one of: " + ctx.agents.map((x) => x.name).join(", ") : ""}.` : await (early.get(i) ?? sub(String(args.task || ""), r).catch((e) => "Error: " + e.message)); }
       } else if (name === "parallel_edit") {
-        log(`> parallel_edit ${JSON.stringify(args).slice(0, 200)}`); out = await parallelEdit(args).catch((e) => "Error: " + (e?.message || e));
+        log(`> parallel_edit ${JSON.stringify(args).slice(0, 200)}`); out = await (async () => {
+          proof.watch.start(); const had = new Set(ctx.touched);
+          const r = await parallelEdit(args).catch((e) => "Error: " + (e?.message || e));
+          for (const f of ctx.touched) if (!had.has(f)) proof.edit(f); // joined from the workers' own copies: not tested here yet
+          return r;
+        })();
       } else {
         if (name === "run_command" && near >= NEAR_REPEAT_NOTE) { st.nearRepeats++; log(`> run_command (near-repeat ${near} since the last edit)`); }
         if (name !== "todo") log(`> ${name} ${JSON.stringify(args).slice(0, 140)}`);
@@ -764,7 +798,12 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if (pre.block) out = "Blocked by a hook: " + (pre.message || "no reason given") + (pre.context ? "\n[hook] " + pre.context : "");
         else {
           o.onToolCall?.(tc.id, name, args, "in_progress");
-          out = await runTool(ctx, name, args); fresh = true;
+          if (!READONLY.has(name) && name !== "todo") proof.watch.start(); // the test files as they were before the first change
+          // The time a command took, without the time the person needed to say yes.
+          const askWas = ctx.ask; let waited = 0; const t0 = Date.now();
+          ctx.ask = async (w, d) => { const q0 = Date.now(); try { return await askWas(w, d); } finally { waited += Date.now() - q0; } };
+          try { out = await runTool(ctx, name, args); } finally { ctx.ask = askWas; }
+          fresh = true; noteProof(name, args, out, Date.now() - t0 - waited);
           if (ctx.todoChanged) { ctx.todoChanged = false; log(renderTodos(ctx.todos || [])); }
           const post = await runHooks(hooks.PostToolUse, "PostToolUse", { tool: name, args, result: out.slice(0, 2000), cwd: ctx.root }, ctx.root, name, { result: out, runPrompt });
           if (post.notice) log("[hook] " + post.notice);
@@ -833,8 +872,9 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   }
   // The report is made from the state at the end: checked again unless nothing ran since the last check.
   if (cc && (!ccResult || ccAt !== steps)) { try { await runCompletion(); } catch (e: any) { log("(completion check failed: " + e.message + ")"); } }
-  const stats: RunStats = { steps, aiCalls: usage.steps, tokens, endReason: stopped, toolCalls: st.toolCalls, refusedRepeats: ledger.refused, duplicateCalls: st.duplicateCalls, escalations: st.escalations, compactions: st.compactions, failedEdits: st.failedEdits, testRuns: st.testRuns, providerSwitches: st.providerSwitches, nearRepeats: st.nearRepeats, ...(usage.cacheRead ? { cacheRead: usage.cacheRead } : {}), ...(usage.cacheWrite ? { cacheWrite: usage.cacheWrite } : {}), ...(cc ? { completionRounds: ccRounds } : {}), ...(effortFromEnv() ? { effort: effortFromEnv() } : {}) };
-  return { stats, summary, steps, tokens, touched: [...ctx.touched], stopped, messages, ranTests: ctx.ran.tests, routes, commands: ctx.ran.commands, declined: ctx.ran.declined, usage, check, todos: ctx.depth === 0 ? ctx.todos || [] : [], ...(cc && ccResult ? { completion: ccResult } : {}) };
+  let proven: Proof | undefined; if (ctx.depth === 0 && ctx.mode !== "plan") { try { proven = proof.check(summary, o.task); } catch (e: any) { log("(the record of the tests could not be read: " + e.message + ")"); } }
+  const stats: RunStats = { steps, aiCalls: usage.steps, tokens, endReason: stopped, toolCalls: st.toolCalls, refusedRepeats: ledger.refused, duplicateCalls: st.duplicateCalls, escalations: st.escalations, compactions: st.compactions, failedEdits: st.failedEdits, testRuns: st.testRuns, providerSwitches: st.providerSwitches, nearRepeats: st.nearRepeats, ...(usage.cacheRead ? { cacheRead: usage.cacheRead } : {}), ...(usage.cacheWrite ? { cacheWrite: usage.cacheWrite } : {}), ...(cc ? { completionRounds: ccRounds } : {}), ...(proofTries ? { proofRounds: proofTries } : {}), ...(effortFromEnv() ? { effort: effortFromEnv() } : {}) };
+  return { stats, summary, steps, tokens, touched: [...ctx.touched], stopped, messages, ranTests: ctx.ran.tests, routes, commands: ctx.ran.commands, declined: ctx.ran.declined, usage, check, todos: ctx.depth === 0 ? ctx.todos || [] : [], ...(cc && ccResult ? { completion: ccResult } : {}), ...(proven ? { proof: proven } : {}) };
 }
 
 export { makeCtx, undoAll };
