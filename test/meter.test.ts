@@ -7,6 +7,8 @@ import { tmpDir, tmpProject, fakeAI, call } from "./helpers.ts";
 import { runAgent, askModel, describeUsage, addUsage, mergeUsage, emptyUsage, costReport } from "../src/agent.ts";
 import { moneyWords, usdWords, spentToday, resetMoney, capsNow, moneyStop, withTask, setProjectCaps, makeLine, describeHistory, todayLine } from "../src/usage.ts";
 import { allowCommand, chatKey, forgetChatYes, type AskMore } from "../src/perm.ts";
+import { parseRule } from "../src/rules.ts";
+import { runWorkflow } from "../src/workflow.ts";
 import { cleanDefaults, describeDefaults, runSetup } from "../src/setup.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
@@ -225,4 +227,25 @@ test.skipIf(process.platform === "win32")("in the terminal: [y/N/a], one questio
     expect(existsSync(join(root, ".syok", "sessions"))).toBe(true);
     pty.send(id, "/exit", { enter: true });
   } finally { pty.stopAll(); ai.stop(true); }
+}, 60000);
+
+test("a rule that says ask is not answered once for all", async () => {
+  const offered: boolean[] = []; const ask = async (_w: string, _d: string, more?: AskMore) => { offered.push(!!more?.forChat); return true; };
+  await allowCommand("ask", ask, "npm run build2", {});
+  await allowCommand("ask", ask, "npm run deploy", { rules: { deny: [], allow: [], ask: [parseRule("run_command:npm run deploy*", "user")!] } } as any);
+  expect(offered).toEqual([true, false]);
+});
+test("at the cap a workflow stops: no later command runs; a spec task is not ticked", async () => {
+  config({ max_task_usd: 0.05 }); let n = 0;
+  const ai = Bun.serve({ port: 0, async fetch() { n++; return Response.json({ choices: [{ message: call("read_file", { path: `f${n % 8}.txt` }) }], usage: priced(0.06) }); } });
+  try {
+    const base = `http://127.0.0.1:${ai.port}`, root = files(); mkdirSync(join(root, ".syok", "workflows"), { recursive: true });
+    writeFileSync(join(root, ".syok", "workflows", "w.json"), JSON.stringify({ name: "w", description: "d", steps: [{ id: "a", agent: { name: "a", prompt: "look" } }, { id: "b", gate: { command: "echo ran > gate.txt" } }] }));
+    await expect(withTask({}, () => runWorkflow({ root, name: "w", task: "T", base, key: "k", model: "m", mode: "auto", settings: {}, profile: { maxSteps: 8 }, ask: async () => "", log: () => {} } as any))).rejects.toThrow("max_task_usd");
+    expect(existsSync(join(root, "gate.txt"))).toBe(false);
+    resetMoney(); const spec = join(root, ".syok", "specs", "s"); mkdirSync(spec, { recursive: true }); writeFileSync(join(spec, "tasks.md"), "- [ ] 1. First task\n");
+    const p = Bun.spawn(["bun", main, "spec", "run", "s", "--task", "1", "--mode", "auto", "--no-confine", "--cwd", root], { cwd: root, env: { ...process.env, SYOK_TRUST: "1", SYOK_BASE_URL: base, SYOK_API_KEY: "k" }, stdout: "pipe", stderr: "pipe" });
+    const said = (await new Response(p.stdout).text()) + (await new Response(p.stderr).text()); expect(await p.exited).toBe(1); expect(said).toContain("not finished, so it is not ticked"); expect(said).toContain("max_task_usd");
+    expect(readFileSync(join(spec, "tasks.md"), "utf8")).toContain("- [ ] 1.");
+  } finally { ai.stop(true); }
 }, 60000);

@@ -151,7 +151,8 @@ export async function allowCommand(mode: Mode, ask: Asker, cmd: string, s: Setti
   if (gone.length && mode === "auto") return { ok: false, why: undoRefusal(gone) };
   if (gone.length) return (await ask("run command", undoQuestion(gone) + "\n" + cmd)) ? { ok: true, why: "" } : { ok: false, why: "The user did not allow this command." };
   if (mode === "auto" || k === "safe") return { ok: true, why: "" };
-  const chat = chatKey(cmd);
+  // an organization that wants every command asked, or a rule that says "ask" for this one, is not answered once for all
+  const chat = modeFloor() === "ask" || evaluate(s.rules, "run_command", { command: cmd }, ".").decision === "ask" ? null : chatKey(cmd);
   if (chat && chatYes.has(chat.key)) return { ok: true, why: "" };
   return (await ask("run command", cmd, chat ? { forChat: { label: chat.label, allow: () => { chatYes.add(chat.key); } } } : undefined)) ? { ok: true, why: "" } : { ok: false, why: "The user did not allow this command." };
 }

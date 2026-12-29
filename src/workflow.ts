@@ -283,6 +283,7 @@ export async function runWorkflowStep(
     record.output = outputs[step.id];
     writeFileSync(join(stepDir, "output.txt"), outputs[step.id]);
     history = r.messages;
+    if (r.stopped === "budget") throw new Error(r.summary); // a cap was reached: no later step runs, commands included
     return { output: outputs[step.id], status: "success" };
   }
 
@@ -311,6 +312,7 @@ export async function runWorkflowStep(
     record.output = outputs[step.id];
     writeFileSync(join(stepDir, "output.txt"), outputs[step.id]);
     history = r.messages;
+    if (r.stopped === "budget") throw new Error(r.summary); // a cap was reached: no later step runs, commands included
 
     const reviewers = step.loop.body.reviewers.map((r) => ({
       name: r.agent.name,
