@@ -129,7 +129,7 @@ export function readCommand(cmd: string): CommandInfo | null {
     }
   });
   const one = segs[kinds.indexOf(kind)].text;
-  const narrow = /(^|\s)(-k|-t|-g|--grep|-run|--filter|--testNamePattern|--testPathPattern|--only|-p|--package|--test)(=|\s)|::|\w[\w.-]*\/[\w.]|\.([cm]?[jt]sx?|py|go|rb|rs|java|cs|php)\b/.test(one.replace(/(--prefix|-C|--cwd|--filter|--dir)[= ]\S+/g, ""));
+  const narrow = /(^|\s)(-k|-t|-g|--grep|-run|--filter|--testNamePattern|--testPathPattern|--only|-p|--package|--test)(=|\s)|::|\w[\w.-]*\/[\w.]|\.([cm]?[jt]sx?|py|go|rb|rs|java|cs|php)\b/.test(one.replace(/^\S+/, "").replace(/(--prefix|-C|--cwd|--filter|--dir)[= ]\S+/g, ""));
   return { kind, masked, more, broad: !narrow, show: showCommand(cmd) };
 }
 /** A command as people see it: one short line, without settings in front of it and without anything that looks like a key. */
@@ -185,7 +185,7 @@ export function judge(cmd: string, result: string, forced?: RunKind): (Omit<Run,
 
 // ---------- reading what the AI says ----------
 const sentences = (text: string): string[] => String(text || "").replace(/```[\s\S]*?(```|$)/g, "\n").split("\n").filter((l) => !/^\s*>/.test(l)).join("\n").replace(/[*_~]{1,3}(?=\S)|(?<=\S)[*_~]{1,3}/g, "").split(/\n+|(?<=[.!?;])\s+/).map((s) => s.trim()).filter(Boolean);
-const NOUN = String.raw`(?:tests?|specs?|test suites?|testsuite|test cases?|suite)`;
+const NOUN = String.raw`(?:tests?|specs?|test suites?|testsuite|test cases?|suite)(?!\s+(?:runner|files?|helpers?|harness|framework|config|function|script|command|data)\b)`;
 const PASS = String.raw`(?:pass(?:es|ed|ing)?|succeed(?:s|ed)?|(?:is|are|was|were|went|all|now) (?:all )?(?:green|ok|successful))`;
 const CLAIMS = [
   new RegExp(String.raw`\b${NOUN}\b[^.!?;]{0,45}?\b${PASS}\b(?!\s+(?:an?|the|in an?|through|null|undefined|\x60)\b)`, "i"),
