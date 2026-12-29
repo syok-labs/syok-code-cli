@@ -3,6 +3,8 @@ name: bundle
 on:
   push:
     branches: [main]
+  # By hand, when a merge did not start it (for example a commit text that asks to skip checks).
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
