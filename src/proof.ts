@@ -380,5 +380,5 @@ export function proofMarkdown(p?: Proof): string {
 /** What the AI is told, once, when its words do not match the facts. */
 export function proofMessage(p: Proof): string {
   return `Syok Code recorded what really happened, and your answer does not match it: ${p.warning}\nRecorded: ${p.line}.` + (p.testChanges.length ? `\nTest files changed: ${p.testChanges.slice(0, 5).join("; ")}.` : "")
-    + "\nDo one of these now: fix the cause and run the tests again (never by weakening, skipping or deleting a test), or finish again and say plainly what does not pass or was not run. The user sees the recorded result next to your answer.";
+    + "\nWhat the user asked still holds. If they asked for a change: fix the cause and run the tests again (never by weakening, skipping or deleting a test), or finish again and say plainly what does not pass or was not run. If they only asked you to run, look or report, or said not to change files: change nothing, and finish again with the true result. The user sees the recorded result next to your answer.";
 }
