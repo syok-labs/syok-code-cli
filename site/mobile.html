@@ -50,15 +50,15 @@
 <section id="top" class="mobile-hero"><div class="k mobile-cols">
   <div>
     <h1>Syok Code<br />on your phone</h1>
-    <p class="mobile-lede">Start a task, check how it is going and open the pull request from your phone. The work runs on GitHub, so it carries on after you close the app.</p>
+    <p class="mobile-lede">Describe a change, check it and open the pull request from your phone. Sign in with your Syok account, and keep the app open while the change is written.</p>
     <div class="mobile-box">
       <p><strong>This is the web app added to your home screen.</strong> It is not in Google Play or the App Store.</p>
       <div class="btns"><a class="pb" href="/syok-code/app">Open the web app <svg class="i" aria-hidden="true"><use href="#i-go"/></svg></a></div>
       <p class="fine">Open this page on your phone, then follow the steps below.</p>
     </div>
   </div>
-  <div class="mobile-panel" role="img" aria-label="Drawing of a phone showing the Syok Code task list for the acme/shop repository, with a status on each task.">
-    <div class="phone"><div class="notch"></div><h3><span>Syok Code</span><span>&lt;/&gt;</span></h3><div class="task">Fix the failing cart test<small>acme/shop #42 <span class="mobile-s mobile-g">Succeeded</span></small></div><div class="task">Add rate limit to the API<small>acme/shop #41 <span class="mobile-s mobile-g">Running</span></small></div><div class="task">Update the install docs<small>acme/shop #39 <span class="mobile-s mobile-n">Done</span></small></div><div class="task">Add tests for the parser<small>acme/shop #38 <span class="mobile-s mobile-q">Queued</span></small></div><div class="task">Fix the date format<small>acme/shop #36 <span class="mobile-s mobile-r">Failed</span></small></div><div class="task">Rename the config module<small>acme/shop #35 <span class="mobile-s mobile-n">Done</span></small></div></div>
+  <div class="mobile-panel" role="img" aria-label="Drawing of a phone showing the Syok Code session list for the acme/shop repository, with a status on each task.">
+    <div class="phone"><div class="notch"></div><h3><span>Syok Code</span><span>&lt;/&gt;</span></h3><div class="task">Fix the failing cart test<small>acme/shop <span class="mobile-s mobile-g">Pull request #43</span></small></div><div class="task">Add rate limit to the API<small>acme/shop <span class="mobile-s mobile-g">Working</span></small></div><div class="task">Update the install docs<small>acme/shop <span class="mobile-s mobile-n">Undone</span></small></div><div class="task">Add tests for the parser<small>acme/shop <span class="mobile-s mobile-q">Waiting for your OK</span></small></div><div class="task">Fix the date format<small>acme/shop <span class="mobile-s mobile-r">Failed</span></small></div><div class="task">Rename the config module<small>acme/shop <span class="mobile-s mobile-n">Stopped</span></small></div></div>
   </div>
 </div></section>
 <section><div class="k">
@@ -78,16 +78,16 @@
   <article class="row">
     <div class="rt">
       <h2>The same web app, in your pocket</h2>
-      <p>Each task you send becomes a GitHub issue, and a job in your repository does the work.</p>
-      <ul><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Pick a repository and type your task</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Read the issue and the job's comments</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Open the pull request when one is mentioned</span></li></ul>
+      <p>For a small change, three AI members each write it and a lead picks one.</p>
+      <ul><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Pick a repository and type your task</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Look at the changed lines</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Approve and open PR, or Undo</span></li></ul>
       <a class="more" href="/syok-code/web">About the web app &gt;</a>
     </div>
-    <div class="card" role="img" aria-label="Drawing of the steps before your first task: add the Syok workflow, add two secrets, save a GitHub token on your phone, send a task.">
+    <div class="card" role="img" aria-label="Drawing of the steps before your first task: sign in to Syok, add your AI connections, connect GitHub in Repos, send a task.">
       <div class="tb"><i></i><i></i><i></i><span class="url">before your first task</span></div>
       <ul class="steps">
-        <li><span class="c">1</span>Add the workflow<em>on a computer</em></li>
-        <li><span class="c">2</span>Add two secrets on GitHub</li>
-        <li><span class="c">3</span>Save a GitHub token<em>on your phone</em></li>
+        <li><span class="c">1</span>Sign in<em>your Syok account</em></li>
+        <li><span class="c">2</span>Add your AI connections</li>
+        <li><span class="c">3</span>Connect GitHub<em>in Repos</em></li>
         <li><span class="c">4</span>Send your first task</li>
       </ul>
     </div>
@@ -96,7 +96,7 @@
 <section><div class="k">
   <div class="sec-h"><h2>Good to know</h2></div>
   <div class="g3">
-    <div class="card"><h3>Your token stays on the phone</h3><p>It is kept in your phone's browser storage. It is only sent to GitHub.</p></div>
+    <div class="card"><h3>Your token is not kept on the phone</h3><p>Your GitHub token is stored encrypted in your Syok account.</p></div>
     <div class="card"><h3>Offline, only the page opens</h3><p>The page is saved on your phone. Starting tasks and seeing progress still needs internet.</p></div>
     <div class="card"><h3>Not yet tried on many phones</h3><p>It was built and checked by tests, but not on a range of real phones. If something looks wrong, open an issue.</p><a class="more" href="https://github.com/syok-labs/syok-code-cli/issues">Open the issue list &gt;</a></div>
   </div>
@@ -105,7 +105,7 @@
   <h2>Phone app questions</h2>
   <details><summary>Is there a Google Play or App Store app?</summary><p>No. You add the web app to your home screen from your browser.</p></details>
   <details><summary>Why does my iPhone show a different icon?</summary><p>The icon is a simple drawn shape. iPhones prefer a picture file that we do not ship yet, so you may see a default icon.</p></details>
-  <details><summary>What do I need before the first task?</summary><p>A GitHub repository with the Syok workflow and its two secrets, and a fine-grained GitHub token saved on the page. The <a href="/syok-code/docs/surfaces/web-app">web app guide</a> has the steps.</p></details>
+  <details><summary>What do I need before the first task?</summary><p>A Syok account, at least one AI connection and GitHub connected in Repos. The <a href="/syok-code/web">web app page</a> has the steps.</p></details>
   <details><summary>Where is the full guide?</summary><p>Read <a href="/syok-code/docs/surfaces/phone-app">Install the web app on your phone</a>.</p></details>
 </div></div></section>
 <section class="band">

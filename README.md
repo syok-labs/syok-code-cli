@@ -36,7 +36,7 @@ Run one task and exit: `syok -p "fix the failing test" --mode accept-edits`
 Syok Code can work in GitHub's cloud, started by a comment:
 1. In your project run `syok github-action`. It writes `.github/workflows/syok.yml`. Commit and push it to your default branch.
 2. On GitHub, in the repository: **Settings > Secrets and variables > Actions**, add `SYOK_BASE_URL` (your Syok address) and `SYOK_API_KEY` (a developer key).
-3. **Settings > Actions > General**: tick "Allow GitHub Actions to create and approve pull requests". Without it a job still pushes its branch, and the [web app](https://syok-ai.com/syok-code/app) opens the pull request.
+3. **Settings > Actions > General**: tick "Allow GitHub Actions to create and approve pull requests". Without it a job still pushes its branch, and you open the pull request yourself on GitHub.
 4. Write `@syok fix the failing test` in an issue or a pull request.
 
 What happens:
