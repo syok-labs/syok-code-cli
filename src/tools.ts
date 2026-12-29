@@ -46,6 +46,7 @@ export function commandTimeout(s: Settings, asked?: number): number {
   return Math.min(cap, Math.max(5, asked || def));
 }
 import { hideSecrets, hideFile, hideOutput, commandProblem, restoreSecrets, firstNote, hasStandIn, kindOnDisk, HIDDEN_NOTE } from "./secrets.ts";
+import { tracked, snapshotNotice, commandOriginals, forgetCommands, putBack } from "./snapshot.ts";
 import type { ToolServer as McpClient } from "./mcp.ts";
 
 const SKIP = new Set([".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".next", "target"]);
@@ -113,7 +114,7 @@ export function sessionDiff(c: Ctx): string {
   }
   return out.join("\n\n");
 }
-export interface Ctx { /** The command the user has just approved although it cannot be undone. */ approved?: string; /** The main chat's last answered model request: when it was sent, and the request of that run (idle-compact.ts). */ chatRequest?: { at: number; model: string; task: string }; /** Idle summaries made since the last run, counted in the next run's statistics. */ idleCompactions?: number; /** Where memory notes are kept, when not the usual place (tests). */ memoryDir?: string; /** Language helpers started for this project, if any. */ lsp?: LspSet; agents?: Agent[]; root: string; mode: Mode; ask: Asker; settings: Settings; profile: Profile; snapshots: Map<string, string | null>; touched: Set<string>; ran: { tests: boolean; commands: number; declined: number }; bg: Bg; /** Interactive terminals (made on first use). */ pty?: Pty; mcp: McpClient[]; depth: number; allowed?: Set<string>; web?: WebDeps; webOk?: { hosts: Set<string>; search: boolean }; sandbox?: (cmd: string, secs: number) => Promise<string>; sandboxPut?: (rel: string, content: string | null) => Promise<string>; /** The user has skills the AI may open by itself (the skill tool). */ skillsOn?: boolean; /** The main agent's todo list (saved with the chat). */ todos?: TodoItem[]; /** Set when the todo tool changed the list, so the loop can show it. */ todoChanged?: boolean; /** Workflow-file edits the user allowed (never from a project's settings); unset = blocked. */ workflowEdits?: WorkflowEdits; /** Pictures from view_image and tool servers, waiting to be shown to the AI after this step's tool results. */ images?: { label: string; url: string }[]; /** This job's budget of AI calls (action.maxAiCalls): one shared counter for the whole job, helpers included. */ aiBudget?: { limit: number; used: number }; /** This job's spend cap (action.maxCostUsd): one shared estimate in US dollars for the whole job, helpers included; `warned` stops the no-price warning after one line. */ costCap?: { limit: number; prices: Record<string, { in?: number; out?: number }>; warned: boolean } }
+export interface Ctx { /** Shows the person a one-line notice. Without it the notice is added to the tool's answer. */ notify?: (s: string) => void; /** The command the user has just approved although it cannot be undone. */ approved?: string; /** The main chat's last answered model request: when it was sent, and the request of that run (idle-compact.ts). */ chatRequest?: { at: number; model: string; task: string }; /** Idle summaries made since the last run, counted in the next run's statistics. */ idleCompactions?: number; /** Where memory notes are kept, when not the usual place (tests). */ memoryDir?: string; /** Language helpers started for this project, if any. */ lsp?: LspSet; agents?: Agent[]; root: string; mode: Mode; ask: Asker; settings: Settings; profile: Profile; snapshots: Map<string, string | null>; touched: Set<string>; ran: { tests: boolean; commands: number; declined: number }; bg: Bg; /** Interactive terminals (made on first use). */ pty?: Pty; mcp: McpClient[]; depth: number; allowed?: Set<string>; web?: WebDeps; webOk?: { hosts: Set<string>; search: boolean }; sandbox?: (cmd: string, secs: number) => Promise<string>; sandboxPut?: (rel: string, content: string | null) => Promise<string>; /** The user has skills the AI may open by itself (the skill tool). */ skillsOn?: boolean; /** The main agent's todo list (saved with the chat). */ todos?: TodoItem[]; /** Set when the todo tool changed the list, so the loop can show it. */ todoChanged?: boolean; /** Workflow-file edits the user allowed (never from a project's settings); unset = blocked. */ workflowEdits?: WorkflowEdits; /** Pictures from view_image and tool servers, waiting to be shown to the AI after this step's tool results. */ images?: { label: string; url: string }[]; /** This job's budget of AI calls (action.maxAiCalls): one shared counter for the whole job, helpers included. */ aiBudget?: { limit: number; used: number }; /** This job's spend cap (action.maxCostUsd): one shared estimate in US dollars for the whole job, helpers included; `warned` stops the no-price warning after one line. */ costCap?: { limit: number; prices: Record<string, { in?: number; out?: number }>; warned: boolean } }
 export function makeCtx(root: string, mode: Mode, ask: Asker, settings: Settings, profile: Profile): Ctx {
   return { root: resolve(root), mode: clampMode(mode), ask, settings, profile, snapshots: new Map(), touched: new Set(), ran: { tests: false, commands: 0, declined: 0 }, bg: new Bg(), mcp: [], depth: 0, webOk: { hosts: new Set(), search: false }, agents: settings.agents === false ? [] : loadAgents(resolve(root)) };
 }
@@ -219,7 +220,11 @@ export function reindentToFile(fileLines: string[], oldLines: string[], newText:
 /** Every tool call goes through here: known secret values are hidden in whatever comes back (see secrets.ts). */
 export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
   const out = await runRuled(c, name, a);
-  try { return firstNote(c.root, CMD_TOOLS.has(name) ? hideOutput(c.root, String(a?.command || ""), out) : hideSecrets(c.root, out)); }
+  try {
+    const said = snapshotNotice(c), end = /\n\[exit code (-?\d+|none)\]$/.exec(out), add = said && !c.notify ? `\n(${said})` : ""; if (said) c.notify?.(said);
+    const text = !add ? out : end ? out.slice(0, end.index) + add + end[0] : out + add;
+    return firstNote(c.root, CMD_TOOLS.has(name) ? hideOutput(c.root, String(a?.command || ""), text) : hideSecrets(c.root, text));
+  }
   catch (e: any) { return "Error: the result could not be checked for secret values, so it is not shown (" + String(e?.message || e).slice(0, 200) + ")."; }
 }
 /** The permission rules (.syok/permissions.json) in front of every tool: deny stops it, ask asks even in auto mode, allow skips the usual question. */
@@ -252,7 +257,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
       if (hasStandIn(JSON.stringify(a ?? {})) && commandProblem(c.root, "[hidden:]")) return "Error: the call holds a [hidden:...] stand-in. Syok Code hid the real value from you, and a tool server would get or write the stand-in instead. Use edit_file for files, or refer to the value by its name.";
       if (c.mode !== "auto" && !(c.settings.allow || []).includes("mcp__" + srv) && !(await c.ask("use tool " + name, JSON.stringify(a).slice(0, 500)))) return "The user did not allow this tool.";
       const pics: string[] = [];
-      const text = cut(hideSecrets(c.root, await m.call(rest.join("__"), a, pics)), c.profile.maxToolChars);
+      const text = cut(hideSecrets(c.root, await tracked(c, null, () => m.call(rest.join("__"), a, pics))), c.profile.maxToolChars);
       if (pics.length) (c.images ||= []).push(...pics.map((url) => ({ label: name, url })));
       return text;
     }
@@ -395,7 +400,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         c.ran.commands++;
         if (TEST_RE.test(cmd)) c.ran.tests = true;
         const secs = commandTimeout(c.settings, a.timeout_sec);
-        return c.sandbox ? await c.sandbox(cmd, secs) : await sh(c, cmd, secs);
+        return c.sandbox ? await c.sandbox(cmd, secs) : await tracked(c, cmd, () => sh(c, cmd, secs));
       }
       case "bg_start": {
         const cmd = String(a.command || "");
@@ -404,8 +409,11 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         const p = await allowCommand(c.mode, c.ask, cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
-        const id = c.bg.start(cmd, c.root);
-        await waitForFirstOutput(() => { const j = c.bg.jobs.get(id); return !!j && j.out.length > 0; }, () => { const j = c.bg.jobs.get(id); return !!j && j.code === null; });
+        const id = await tracked(c, cmd, async () => {
+          const id = c.bg.start(cmd, c.root);
+          await waitForFirstOutput(() => { const j = c.bg.jobs.get(id); return !!j && j.out.length > 0; }, () => { const j = c.bg.jobs.get(id); return !!j && j.code === null; });
+          return id;
+        });
         return `Started background job ${id}. Output so far:\n` + c.bg.output(id, 1500);
       }
       case "job_start": {
@@ -416,8 +424,11 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
         const mins = Math.max(0, Number(a.max_minutes) || 0);
-        const id = startJob(c.root, cmd, Math.round(mins * 60));
-        await waitForFirstOutput(() => { try { return statSync(join(c.root, ".syok", "jobs", String(id), "out.log")).size > 0; } catch { return false; } }, () => jobInfo(c.root, id)?.state === "running");
+        const id = await tracked(c, cmd, async () => {
+          const id = startJob(c.root, cmd, Math.round(mins * 60));
+          await waitForFirstOutput(() => { try { return statSync(join(c.root, ".syok", "jobs", String(id), "out.log")).size > 0; } catch { return false; } }, () => jobInfo(c.root, id)?.state === "running");
+          return id;
+        });
         return `Started saved job ${id}. It keeps running even if Syok Code exits. Log: .syok/jobs/${id}/out.log. Output so far:\n` + jobLog(c.root, id, 1500);
       }
       case "job_output": return a.id == null ? describeJobs(c.root) : jobLog(c.root, +a.id, a.tail || 4000);
@@ -436,10 +447,12 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         const p = await allowCommand(c.mode, (_w, d) => c.ask("start an interactive terminal", d + "\n(Once started, the AI types into it without asking again. What it types is checked: blocked commands, keys and shells are refused.)"), cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         const pty = (c.pty ||= new Pty());
-        const id = pty.start(cmd, c.root, a.cols, a.rows);
-        if (typeof id === "string") return id;
-        c.ran.commands++;
-        return `Started terminal ${id}. Type with pty_send id=${id}, read with pty_read id=${id}, stop with pty_stop id=${id}. Output so far:\n` + (await pty.read(id, { wait_ms: 1500 }));
+        return tracked(c, cmd, async () => {
+          const id = pty.start(cmd, c.root, a.cols, a.rows);
+          if (typeof id === "string") return id;
+          c.ran.commands++;
+          return `Started terminal ${id}. Type with pty_send id=${id}, read with pty_read id=${id}, stop with pty_stop id=${id}. Output so far:\n` + (await pty.read(id, { wait_ms: 1500 }));
+        });
       }
       case "pty_send": {
         const pty = c.pty; if (!pty || !pty.sessions.has(+a.id)) return `Error: no terminal ${a.id}. Start one with pty_start.`;
@@ -450,9 +463,9 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         const line = pty.line(+a.id) + text, gone = undoStops(line, c.settings), what = gone[0]?.what || irreversibleText(line);
         if (what && c.mode === "auto") { c.ran.declined++; return `Not typed: this cannot be undone (it would remove ${what}), so Syok Code does not type it by itself in auto mode. Do not look for another way: tell the user, who can do it in their own terminal.`; }
         if (what && !(await c.ask("type this into the terminal", `${UNDO_WARNING} It would remove ${what}.\n${line.slice(0, 800)}`))) { c.ran.declined++; return "The user did not allow typing this."; }
-        return pty.send(+a.id, text, { enter: !!a.enter });
+        return tracked(c, null, async () => pty.send(+a.id, text, { enter: !!a.enter }));
       }
-      case "pty_read": return a.id == null ? (c.pty?.list() || "No terminals.") : c.pty ? cut(await c.pty.read(+a.id, { wait_ms: a.wait_ms, max_chars: a.max_chars }), Math.max(c.profile.maxToolChars, 2000)) : `Error: no terminal ${a.id}.`;
+      case "pty_read": return a.id == null ? (c.pty?.list() || "No terminals.") : c.pty?.sessions.has(+a.id) ? cut(await tracked(c, null, () => c.pty!.read(+a.id, { wait_ms: a.wait_ms, max_chars: a.max_chars })), Math.max(c.profile.maxToolChars, 2000)) : `Error: no terminal ${a.id}.`;
       case "pty_stop": return c.pty ? c.pty.stop(+a.id) : `Error: no terminal ${a.id}.`;
       case "bg_output": return a.id == null ? c.bg.list() : c.bg.output(+a.id, 4000);
       case "bg_stop": return c.bg.stop(+a.id);
@@ -565,13 +578,12 @@ function sh(c: Ctx, cmd: string, secs: number): Promise<string> {
     ch.on("error", (e) => { done = true; clearTimeout(t); res("Error: " + e.message); });
   });
 }
+/** Put every file back the way it was before this chat changed it: the AI's edits, and what its commands changed (see snapshot.ts; undoNote(c) says what that does not cover). */
 export function undoAll(c: Ctx): string[] {
-  const done: string[] = [];
-  for (const [rel, orig] of c.snapshots) {
-    const abs = resolve(c.root, rel);
-    if (orig === null) { try { unlinkSync(abs); } catch {} } else writeFileSync(abs, orig);
-    done.push(rel);
-  }
-  c.snapshots.clear(); c.touched.clear(); return done;
+  const want = new Map<string, any>(); for (const [rel, orig] of c.snapshots) want.set(rel, { text: orig });
+  const edits = putBack(c, want, true), later = new Map<string, any>();
+  for (const x of commandOriginals(c)) if (!x.edited) later.set(x.rel, { was: x.before });
+  const done = [...new Set([...edits, ...putBack(c, later)])];
+  forgetCommands(c); c.snapshots.clear(); c.touched.clear(); return done;
 }
 export { spawnSync };

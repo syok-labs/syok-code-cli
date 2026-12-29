@@ -146,6 +146,9 @@ function refresh(v: Vault): void {
   else for (const f of [...v.files.keys()]) if (secretPath(f)) load(v, f);
 }
 
+/** The .env and key files found in this project so far. */
+export function knownSecretFiles(root: string): string[] { const v = vault(root); return [...v.files.keys()].filter(secretPath); }
+
 // ---- hiding ----
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
 const MARK = /\[hidden:[^\]\n]*\]?/g;
