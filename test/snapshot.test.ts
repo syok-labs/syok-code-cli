@@ -107,5 +107,20 @@ test("stores not used for a week are removed; a damaged store is made again", as
 });
 test("cheap: 3,000 files", async () => {
   const d = tmpDir("syok-many-"); for (let i = 0; i < 100; i++) { mkdirSync(join(d, "d" + i)); for (let j = 0; j < 30; j++) writeFileSync(join(d, "d" + i, j + ".ts"), "line " + i + j + "\n"); }
-  const c = makeCtx(d, "auto", async () => true, {}, DEFAULT); await run(c, js("0")); const t = performance.now(); await run(c, js("f.unlinkSync('d1/1.ts')")); expect(performance.now() - t).toBeLessThan(4000); expect(undoAll(c)).toEqual(["d1/1.ts"]);
+  const c = makeCtx(d, "auto", async () => true, {}, DEFAULT); const t0 = performance.now(); await run(c, js("0")); expect(performance.now() - t0).toBeLessThan(10000); const t = performance.now(); await run(c, js("f.unlinkSync('d1/1.ts')")); expect(performance.now() - t).toBeLessThan(4000); expect(undoAll(c)).toEqual(["d1/1.ts"]);
 }, 30000);
+test("many files at once are kept byte for byte: programs, links, binary, line ends, names in any language, empty ones", async () => {
+  const d = tmpDir("syok-pack-"); for (let i = 0; i < 150; i++) writeFileSync(join(d, `f${i}.txt`), "row " + i + "\r\nend\n");
+  const bin = Buffer.from(Array.from({ length: 5000 }, (_, i) => (i * 7) % 256)); writeFileSync(join(d, "p.bin"), bin); writeFileSync(join(d, "empty"), ""); writeFileSync(join(d, "你好 é 'q'.txt"), "blob\nmark :1\ndata 3\nabc\n");
+  if (unix) { writeFileSync(join(d, "run.sh"), "x"); chmodSync(join(d, "run.sh"), 0o755); symlinkSync("f1.txt", join(d, "ln")); }
+  const c = makeCtx(d, "auto", async () => true, {}, DEFAULT), files = tree(d);
+  await run(c, js("for(const n of f.readdirSync('.'))f.unlinkSync(n);f.writeFileSync('made.txt','m')")); expect(readdirSync(d)).toEqual(["made.txt"]);
+  undoAll(c); expect(tree(d)).toEqual(files); expect(readFileSync(join(d, "p.bin")).equals(bin)).toBe(true); if (unix) expect(lstatSync(join(d, "ln")).isSymbolicLink()).toBe(true);
+  await run(c, js("f.writeFileSync('f3.txt','new')")); expect(undoAll(c)).toEqual(["f3.txt"]);
+});
+test("a locked file of the undo store never costs a command its answer, and undo goes on", async () => {
+  const { d, c } = mk({ "a.txt": "a" }); await run(c, js("0"));
+  const mine = readdirSync(snapshotBase()).map((x) => join(snapshotBase(), x)).sort((a, b) => statSync(join(b, "used")).mtimeMs - statSync(join(a, "used")).mtimeMs)[0];
+  const lock = join(mine, `index.${process.pid}.lock`); mkdirSync(join(lock, "x"), { recursive: true }); // cannot be removed, like a file Windows still holds
+  await run(c, js("f.unlinkSync('a.txt')")); expect(undoAll(c)).toEqual(["a.txt"]); expect(readFileSync(join(d, "a.txt"), "utf8")).toBe("a");
+});

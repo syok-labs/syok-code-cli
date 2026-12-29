@@ -1,10 +1,12 @@
 // a project steering file must not carry the values of a secret file into the AI's instructions.
-import { test, expect } from "bun:test";
+import { afterAll, beforeAll, test, expect } from "bun:test";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { runAgent } from "../src/agent.ts";
 import { tmpProject, tmpDir, fakeAI } from "./helpers.ts";
-const h = tmpDir("syok-home-"); process.env.HOME = h; process.env.USERPROFILE = h;
+const keep = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+afterAll(() => { for (const k of ["HOME", "USERPROFILE"] as const) if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; });
+beforeAll(() => { const h = tmpDir("syok-home-"); process.env.HOME = h; process.env.USERPROFILE = h; });
 const KEY = "tok_demo_9fQ2mZx81LpVwT7c", PW = "Zq81mmTopSecret9";
 test("steering [[file:...]] of a secret file does not reach the AI", async () => {
   const d = tmpProject({ ".dev.vars": "API_TOKEN=" + KEY + "\n", "prod.env": "DB_PASSWORD=" + PW + "\n", ".npmrc": "//registry.npmjs.org/:_authToken=npm_A1b2C3d4E5f6G7h8I9j0K1l2\n", ".env": "OTHER=" + "Qq77zzLmN0pRst55" + "\n",

@@ -7,7 +7,7 @@
 // first time. The files git ignores are left out; .env and key files are never put in the store (they are kept in memory for this run).
 // Off: "undo_commands": false in your own ~/.syok/config.json. Stores not used for 7 days are removed.
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -43,7 +43,7 @@ class Store {
     mkdirSync(join(this.dir, "info"), { recursive: true });
     writeFileSync(join(this.dir, "info", "attributes"), "* -text -filter -ident -working-tree-encoding\n"); // every file byte for byte, and no program of the project's choice is run
     writeFileSync(join(this.dir, "info", "exclude"), [...EXCLUDE, ...this.otherIgnores()].join("\n") + "\n");
-    for (const f of readdirSync(this.dir)) { const m = /^index\.(\d+)/.exec(f); if (m && +m[1] !== process.pid) { try { process.kill(+m[1], 0); } catch (e: any) { if (e?.code !== "EPERM") rmSync(join(this.dir, f), { force: true }); } } }
+    for (const f of readdirSync(this.dir)) { const m = /^index\.(\d+)/.exec(f); if (m && +m[1] !== process.pid) { try { process.kill(+m[1], 0); } catch (e: any) { if (e?.code !== "EPERM") try { rmSync(join(this.dir, f), { force: true }); } catch {} } } }
     this.fresh(true); this.tidy();
   }
   private env() { const env: NodeJS.ProcessEnv = {}; for (const [k, v] of Object.entries(process.env)) if (!/^GIT_/i.test(k)) env[k] = v; return { ...env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_INDEX_FILE: this.index }; }
@@ -54,11 +54,16 @@ class Store {
     return [];
   }
   /** Start from the saved list of the last run (its files need no second reading), or from nothing. */
-  fresh(saved: boolean) { rmSync(this.index, { force: true }); rmSync(this.index + ".lock", { force: true }); if (saved && existsSync(join(this.dir, "index"))) copyFileSync(join(this.dir, "index"), this.index); this.tree = ""; }
-  git(args: string[], input?: string): Buffer {
+  fresh(saved: boolean) {
+    this.tree = "";
+    // Windows keeps a file locked for a moment after its program was stopped: then go on under another name (the old one is removed by a later run)
+    try { rmSync(this.index, { force: true }); rmSync(this.index + ".lock", { force: true }); } catch { this.index = join(this.dir, `index.${process.pid}-${randomBytes(4).toString("hex")}`); }
+    if (saved) try { copyFileSync(join(this.dir, "index"), this.index); } catch { try { rmSync(this.index, { force: true }); } catch {} }
+  }
+  git(args: string[], input?: string | Buffer, any = false): Buffer {
     const r = spawnSync(LIMITS.git, [`--git-dir=${this.dir}`, `--work-tree=${this.root}`, "-c", "core.quotepath=off", "-c", "core.fsync=none", "-c", "core.looseCompression=0", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true", "-c", "gc.auto=0", ...args], { cwd: this.root, env: this.env(), input, maxBuffer: 1 << 30, timeout: LIMITS.ms, windowsHide: true });
     if (r.error) throw new Stop((r.error as any).code === "ENOENT" ? "git was not found on this computer" : (r.error as any).code === "ETIMEDOUT" ? "the project is too large to note its state quickly" : "git failed"); // the caller says what follows from it
-    if (r.status !== 0) throw new Error(String(r.stderr).slice(0, 300)); return r.stdout as Buffer;
+    if (r.status !== 0 && !any) throw new Error(String(r.stderr).slice(0, 300)); return r.stdout as Buffer;
   }
   private list(args: string[]) { return [...new Set(this.git(["ls-files", ...args, "-z"]).toString("utf8").split("\0"))].filter((x) => x && !x.endsWith("/")); }
   /** Note the state of the project now. Returns what changed since the last time, with what was there before. */
@@ -73,12 +78,40 @@ class Store {
     const old = this.tree;
     if (add.length || drop.length || !old) {
       if (drop.length) this.git(["update-index", "--force-remove", "-z", "--stdin"], drop.join("\0") + "\0");
-      if (add.length) this.git(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], add.join("\0") + "\0");
+      const rest = add.length > 100 ? this.pack(add) : add;
+      if (rest.length) this.git(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], rest.join("\0") + "\0");
       this.tree = this.git(["write-tree"]).toString("utf8").trim();
       try { const tmp = this.index + ".save"; copyFileSync(this.index, tmp); renameSync(tmp, join(this.dir, "index")); } catch {}
     }
     if (!old || old === this.tree) return [];
     return this.between(old, this.tree);
+  }
+  /** Many files at once: their content goes into the store as a few packs, not as one small file each (3,000 of those take 18 seconds on Windows).
+   * Returns the ones that are not plain files or could not be read: the usual way decides about them. */
+  private pack(names: string[]): string[] {
+    const rest: string[] = [], info: string[] = []; let parts: Buffer[] = [], batch: Array<{ f: string; mode: string }> = [], size = 0;
+    const marks = this.index + ".marks";
+    const flush = () => {
+      if (!batch.length) return;
+      this.git(["fast-import", "--quiet", "--export-marks=" + marks], Buffer.concat(parts));
+      const oid = new Map(readFileSync(marks, "utf8").split("\n").filter(Boolean).map((l) => l.split(" ") as [string, string]));
+      batch.forEach((b, i) => { const o = oid.get(":" + (i + 1)); if (o) info.push(`${b.mode} ${o}\t${b.f}`); else rest.push(b.f); });
+      parts = []; batch = []; size = 0;
+    };
+    try {
+      for (const f of names) {
+        const p = join(this.root, f); let data: Buffer, mode = "100644";
+        try { const s = lstatSync(p); if (!s.isFile()) { rest.push(f); continue; } if (process.platform !== "win32" && s.mode & 0o100) mode = "100755"; data = readFileSync(p); } catch { rest.push(f); continue; }
+        batch.push({ f, mode }); parts.push(Buffer.from(`blob\nmark :${batch.length}\ndata ${data.length}\n`), data, Buffer.from("\n")); size += data.length;
+        if (size > 32_000_000) flush();
+      }
+      flush();
+    } finally { try { rmSync(marks, { force: true }); } catch {} }
+    if (info.length) {
+      this.git(["update-index", "--add", "--replace", "-z", "--index-info"], info.join("\0") + "\0");
+      this.git(["update-index", "-q", "--refresh"], undefined, true); // note size and time of each file, so the next look is quick; a file that changed meanwhile simply counts as changed
+    }
+    return rest;
   }
   /** What differs between two noted states, with what was there in the first. */
   between(old: string, now: string): Change[] {
@@ -97,7 +130,7 @@ class Store {
   }
 }
 const stores = new Map<string, Store>();
-process.on("exit", () => { for (const s of stores.values()) rmSync(s.index, { force: true }); });
+process.on("exit", () => { for (const s of stores.values()) try { rmSync(s.index, { force: true }); } catch {} });
 
 function noteNow(c: Ctx, st: State): Change[] {
   if (st.off) return [];
@@ -121,7 +154,7 @@ export async function tracked<T>(c: Ctx, cmd: string | null, run: () => Promise<
   const keys = new Map<string, Was>(); for (const f of knownSecretFiles(c.root)) { const rel = relative(c.root, f).split(sep).join("/"); if (rel.startsWith("..") || isAbsolute(rel)) continue; try { const s = lstatSync(f); if (s.isFile()) keys.set(rel, { mode: s.mode & 0o100 ? "100755" : "100644", data: readFileSync(f) }); } catch {} }
   try { return await run(); } finally {
     for (const ch of noteNow(c, st)) st.log.push({ ...ch, edited: c.snapshots.has(ch.rel) });
-    for (const [rel, was] of keys) if (!same(c.root, rel, was, st)) st.log.push({ rel, before: was, edited: c.snapshots.has(rel) });
+    for (const [rel, was] of keys) if (differs(c.root, rel, was, st)) st.log.push({ rel, before: was, edited: c.snapshots.has(rel) });
   }
 }
 /** Said once, when what commands change cannot be taken back here; "" otherwise. */
@@ -141,6 +174,8 @@ function same(root: string, rel: string, was: Was | null, st: State): boolean {
   if (now.mode !== was.mode && !(process.platform === "win32" && now.mode !== "dir")) return false;
   return !!now.data?.equals(was.data || st.store!.read(was.oid!));
 }
+/** Noting what a command changed must never cost the command's own answer: a file that cannot be read now counts as not changed. */
+function differs(root: string, rel: string, was: Was, st: State): boolean { try { return !same(root, rel, was, st); } catch { return false; } }
 /** The earliest version since command number `from`, for every file a command changed. `edited` ones are known better by the caller. */
 export function commandOriginals(c: Ctx, from = 0): Array<{ rel: string; before: Was | null; edited: boolean }> {
   const seen = new Set<string>(); return (states.get(c.snapshots)?.log || []).slice(from).filter((x) => !seen.has(x.rel) && !!seen.add(x.rel));

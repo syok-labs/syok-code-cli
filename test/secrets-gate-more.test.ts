@@ -1,5 +1,5 @@
 // other ways a secret value could reach the AI in the terminal program.
-import { test, expect } from "bun:test";
+import { afterAll, beforeAll, test, expect } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -7,7 +7,9 @@ import { runAgent } from "../src/agent.ts";
 import { makeCtx, runTool } from "../src/tools.ts";
 import { DEFAULT } from "../src/profiles.ts";
 import { tmpProject, tmpDir, fakeAI, call } from "./helpers.ts";
-const h = tmpDir("syok-home-"); process.env.HOME = h; process.env.USERPROFILE = h;
+const keep = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+afterAll(() => { for (const k of ["HOME", "USERPROFILE"] as const) if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; });
+beforeAll(() => { const h = tmpDir("syok-home-"); process.env.HOME = h; process.env.USERPROFILE = h; });
 const KEY = "tok_demo_9fQ2mZx81LpVwT7c", PW = "Zq81mmTopSecret9", WORD = "letmein";
 const ENV = `PORT=3000\nDB_PASSWORD=${PW}\nSTRIPE_KEY=${KEY}\nADMIN_PASSWORD=${WORD}\n`;
 test("an old saved chat (from before the protection) that holds a value is sent again as it is?", async () => {
