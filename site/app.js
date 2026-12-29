@@ -109,6 +109,12 @@ var prs = Jobs && Jobs.prs({ json: json, getToken: getToken, repo: function () {
 var root = document.documentElement;
 var page = { handle: null }; // what the shared header needs to know about this page (header-adapter.js)
 function chrome() { if (page.handle) page.handle.refresh(); }
+var announced = false;
+function announce() {
+if (announced) return;
+announced = true; window.SyokCodePage = page;
+if (window.dispatchEvent && window.Event) window.dispatchEvent(new window.Event("syok-code-page"));
+}
 function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; } }
 function setNote(id, t) { var e = $(id); if (e) e.textContent = t; }
 
@@ -224,23 +230,6 @@ h.menu(btn, [{ label: "Settings", run: openSettings }, { label: "Get help", run:
 a.inn ? { label: "Log out of Syok", run: function () { h.signOut("/syok-code/"); } } : { label: "Sign in to Syok", href: a.signInUrl }]);
 });
 }
-
-// ---------- what the shared header asks for ----------
-page.theme = theme;
-page.path = function () {
-return [
-{ t: state.repo.split("/")[1] || state.repo, run: function () { setPane(true); var s = $("repo-select"); s.focus(); try { if (s.showPicker) s.showPicker(); } catch (e) {} } },
-{ t: state.issue ? state.issue.title : "Select a session" }
-];
-};
-page.pane = { open: paneOpen, toggle: function () { setPane(!paneOpen()); }, width: paneWidth };
-page.busy = function () { return !!$("composer-input").value.trim(); };
-page.search = function () {
-var out = [{ t: "New session", s: "Code", k: "new task start", run: newSession }, { t: "Settings", s: "Code", k: "github token appearance dark light theme install app", run: openSettings }];
-state.issues.forEach(function (i) { out.push({ t: i.title, s: "Session", k: "#" + i.number, run: function () { openSession(i); } }); });
-[].forEach.call($("repo-select").options, function (o) { out.push({ t: o.value, s: "Repository", k: "repo", run: function () { chooseRepo(o.value); } }); });
-return out;
-};
 
 function loadRepos() {
 var tk = getToken();
@@ -388,7 +377,8 @@ fill($("mcp-body"), d ? d.mcp : [], d && d.error ? ".syok/settings.json could no
 }).catch(function (e) { showError($("hooks-body"), e); showError($("mcp-body"), e); });
 }
 
-function init() {
+// ---------- base: what works whoever runs the page ----------
+function base() {
 try { if (localStorage.getItem(PANE_KEY) === "0") root.classList.add("pane-off"); } catch (e) {}
 $("sidebar-toggle").addEventListener("click", function () { setPane(!paneOpen()); });
 $("pane-scrim").addEventListener("click", function () { setPane(false); });
@@ -397,17 +387,42 @@ window.addEventListener("resize", function () { if (!narrow()) $("app-sidebar").
 var rp = $("right-panel-toggle");
 rp.addEventListener("click", function () { var o = $("right-panel").classList.toggle("open"); rp.setAttribute("aria-expanded", String(o)); });
 $("right-panel-close").addEventListener("click", function () { $("right-panel").classList.remove("open"); rp.setAttribute("aria-expanded", "false"); rp.focus(); });
-var tabs = document.querySelectorAll(".panel-tabs [role=tab]");
-tabs.forEach(function (btn) { btn.addEventListener("click", function () { tabs.forEach(function (b) { var on = b === btn; b.setAttribute("aria-selected", on ? "true" : "false"); b.tabIndex = on ? 0 : -1; var p = $(b.getAttribute("aria-controls")); if (p) p.hidden = !on; }); }); });
-$("new-session").addEventListener("click", newSession);
-$("refresh-session").addEventListener("click", function () { fetchSessions(); if (state.issue) loadSession(state.issue); });
-$("copy-link").addEventListener("click", function () { if (state.issue && navigator.clipboard) navigator.clipboard.writeText(state.issue.html_url).catch(function () {}); });
+// by delegation, so tabs added later work too
+$("right-panel").addEventListener("click", function (e) {
+var btn = e.target && e.target.closest && e.target.closest(".panel-tabs [role=tab]");
+if (!btn) return;
+[].forEach.call(document.querySelectorAll(".panel-tabs [role=tab]"), function (b) { var on = b === btn; b.setAttribute("aria-selected", on ? "true" : "false"); b.tabIndex = on ? 0 : -1; var p = $(b.getAttribute("aria-controls")); if (p) p.hidden = !on; });
+});
 $("account-btn").addEventListener("click", accountMenu);
 $("open-settings").addEventListener("click", function () { ownMenu(false); openSettings(); });
 document.addEventListener("mousedown", function (e) { if (!$("account-menu").hidden && !$("account-menu").contains(e.target) && !$("account-btn").contains(e.target)) ownMenu(false); });
 [].forEach.call(document.querySelectorAll("input[name=appearance]"), function (i) { i.addEventListener("change", function () { if (i.checked) setTheme(i.value); }); });
 var light = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
 if (light && light.addEventListener) light.addEventListener("change", chrome);
+page.theme = theme;
+page.pane = { open: paneOpen, toggle: function () { setPane(!paneOpen()); }, width: paneWidth };
+paneState();
+}
+
+// ---------- the page run on GitHub: the only part that talks to api.github.com ----------
+function github() {
+// what the shared header asks for
+page.path = function () {
+return [
+{ t: state.repo.split("/")[1] || state.repo, run: function () { setPane(true); var s = $("repo-select"); s.focus(); try { if (s.showPicker) s.showPicker(); } catch (e) {} } },
+{ t: state.issue ? state.issue.title : "Select a session" }
+];
+};
+page.busy = function () { return !!$("composer-input").value.trim(); };
+page.search = function () {
+var out = [{ t: "New session", s: "Code", k: "new task start", run: newSession }, { t: "Settings", s: "Code", k: "github token appearance dark light theme install app", run: openSettings }];
+state.issues.forEach(function (i) { out.push({ t: i.title, s: "Session", k: "#" + i.number, run: function () { openSession(i); } }); });
+[].forEach.call($("repo-select").options, function (o) { out.push({ t: o.value, s: "Repository", k: "repo", run: function () { chooseRepo(o.value); } }); });
+return out;
+};
+$("new-session").addEventListener("click", newSession);
+$("refresh-session").addEventListener("click", function () { fetchSessions(); if (state.issue) loadSession(state.issue); });
+$("copy-link").addEventListener("click", function () { if (state.issue && navigator.clipboard) navigator.clipboard.writeText(state.issue.html_url).catch(function () {}); });
 $("token-save").addEventListener("click", function () {
 var v = $("token-input").value.trim();
 if (!v) { setNote("token-state", "Paste a token first."); return; }
@@ -428,9 +443,29 @@ state.repo = (was && parseRepo(was.repo)) || saved || DEFAULT_REPO;
 loadRepos(); setRepo(state.repo);
 if (was && was.n) goTo(was); else remember(true);
 window.addEventListener("popstate", function (e) { if (e.state && e.state.sc && parseRepo(e.state.repo)) { goTo(e.state); chrome(); } });
-paneState();
-window.SyokCodePage = page;
-if (window.dispatchEvent && window.Event) window.dispatchEvent(new window.Event("syok-code-page"));
+announce();
+}
+
+// Another host may supply its own engine (window.SYOK_CODE_ENGINE). One try: if it fails, is not wanted or takes
+// longer than 6 seconds, the page runs on GitHub as usual and a late engine is ignored.
+function init() {
+base();
+var src = window.SYOK_CODE_ENGINE;
+if (!src) { github(); return; }
+var done = false, timer = setTimeout(plain, 6000);
+function plain() { if (done) return; done = true; clearTimeout(timer); github(); }
+var tag = document.createElement("script");
+tag.src = src; tag.async = false; tag.onerror = plain;
+tag.onload = function () {
+if (done) return;
+var engine = window.SyokCodeEngine, wanted = false;
+try { wanted = !!engine && engine.wanted() === true; } catch (e) {}
+if (!wanted) { plain(); return; }
+done = true; clearTimeout(timer);
+try { engine.start({ page: page, $: $, chrome: chrome, setPane: setPane, paneOpen: paneOpen, closeDrawer: closeDrawer, narrow: narrow, openSettings: openSettings, theme: theme, announce: announce }); }
+catch (e) { if (!announced) github(); } // it broke before showing anything
+};
+document.head.appendChild(tag);
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 /* Paste at the end of the existing IIFE in app.js, before the closing "})();". */
