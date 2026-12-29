@@ -4,6 +4,7 @@ import { evaluate, commandGlob, type RuleSet } from "./rules.ts";
 import { forcedPush, irreversible, type Danger } from "./danger.ts";
 export { irreversible } from "./danger.ts";
 import { plainParts, wordsOf, writesByOption } from "./cmdscan.ts";
+import { secretPath } from "./secrets.ts";
 export type Mode = "ask" | "accept-edits" | "plan" | "auto";
 export const MODES: Mode[] = ["ask", "accept-edits", "plan", "auto"];
 export const PROTECTED = [/(^|\/)\.git\//, /(^|\/)\.github\/workflows\//i,/(^|\/)\.env($|\.)/, /(^|\/)(id_rsa|id_ed25519)/, /\.(pem|key|p12|pfx)$/i, /(^|\/)\.syok\/(permissions|trusted)\.json$/];
@@ -59,13 +60,17 @@ export interface Settings { allow?: string[]; deny?: string[];
   web?: boolean; allow_hosts?: string[];
   /** Checks after edits: false switches off the syntax check after each edit and the project check before finishing. check_command: your own project check (for example "npm run typecheck"). */
   checks?: boolean; check_command?: string;
+  /** Money caps in US dollars (estimates): for one request, and for one day on this computer. A project's can only lower your own. */
+  max_task_usd?: number; max_day_usd?: number;
   /** Optional prices in US dollars per million tokens, by a piece of the model or provider name, to show an estimated cost: { "gpt-5": { "in": 1.25, "out": 10 } } */
   prices?: Record<string, { in?: number; out?: number }>;
   /** General terminal mode: not only programming. */
   general?: boolean; hooks?: Record<string, Array<{ match?: string; command: string; timeout_sec?: number }>>; mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> }> }
 /** The mode after the organization's floor (managed settings, see policy.ts): never looser than the floor. Every check below goes through it, so a mode set anywhere else cannot get round the policy. */
 export function clampMode(mode: Mode): Mode { return clampTo(mode, modeFloor()) as Mode; }
-export type Asker = (what: string, detail: string) => Promise<boolean>;
+/** `forChat`: the question may also be answered "yes for this chat". Who asks passes it on; an asker that does not know it ignores it. */
+export interface AskMore { forChat?: { label: string; allow(): void } }
+export type Asker = (what: string, detail: string, more?: AskMore) => Promise<boolean>;
 export function isProtected(rel: string): boolean { return PROTECTED.some((r) => r.test(rel.replace(/\\/g, "/"))); }
 // Workflow files (.github/workflows/*.yml|yaml) are protected unless YOU allow them: allow_workflow_edits in your own
 // ~/.syok/config.json (syok setup), or --allow-workflow-edits for one run. A project's .syok/settings.json cannot do it.
@@ -115,6 +120,26 @@ export async function allowEdit(mode: Mode, ask: Asker, rel: string, preview: st
   if (r) return r.ok && (!r.ask || ask("edit " + rel, WORKFLOW_WARNING + "\n" + preview));
   return mode === "ask" ? ask("edit " + rel, preview) : true;
 }
+// "Yes for this chat": kept in memory only, never written to disk, forgotten when another chat is opened.
+const chatYes = new Set<string>();
+export function forgetChatYes(): void { chatYes.clear(); }
+/** Programs that only start something else, run text as code, or remove files: a yes for one of their lines would cover far more than it shows. */
+const NEVER_CHAT = /^(sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh|eval|source|\.|exec|sudo|doas|su|env|xargs|parallel|nohup|timeout|time|nice|setsid|stdbuf|watch|ssh|command|builtin|start|iex|invoke-expression|rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri)(\.exe|\.cmd|\.bat)?$/i;
+/** The program and the word after it, when "yes for this chat" may be offered for this command; null for every case where it may not:
+ *  cannot be undone, a forced push, workflow or secrets files, a compound or redirected command, and options that hide what runs. */
+export function chatKey(cmd: string, platform: string = process.platform): { key: string; label: string } | null {
+  const c = cmd.trim(), win = platform === "win32";
+  if (!c || /[\n\r]/.test(c) || forcedPush(c, win) || irreversible(c, platform).length) return null;
+  const bare = c.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "q"); // what is outside quotes
+  if (/[;&|<>`(){}]|\$\(/.test(bare)) return null;
+  const parts = plainParts(c, win); if (parts?.length !== 1) return null;
+  const words = wordsOf(parts[0]), [prog, first] = words;
+  if (!prog || prog.live || first?.live || /=/.test(prog.text) || NEVER_CHAT.test(prog.text.split(/[\\/]/).pop()!) || first?.text.startsWith("-") || writesByOption(words)) return null;
+  const all = c.replace(/["'\\]/g, "").replace(/\*|\?|\[|\]/g, "");
+  if (/\.github([\/]+workflows|\b)/i.test(c.replace(/\\/g, "/")) || /\.git\/|\.syok[\\/]/i.test(c) || [c, all].some((t) => t.split(/[\s=:<>,]+/).some((x) => x && secretPath(x.replace(/^["']|["']$/g, ""))))) return null;
+  const key = JSON.stringify([prog.text, first?.text ?? ""]);
+  return { key, label: first ? `${prog.text} ${first.text} …` : prog.text };
+}
 /** `approved`: the user has just said yes to this very command, with the warning in front of them. */
 export async function allowCommand(mode: Mode, ask: Asker, cmd: string, s: Settings, approved = false) {
   mode = clampMode(mode);
@@ -126,5 +151,7 @@ export async function allowCommand(mode: Mode, ask: Asker, cmd: string, s: Setti
   if (gone.length && mode === "auto") return { ok: false, why: undoRefusal(gone) };
   if (gone.length) return (await ask("run command", undoQuestion(gone) + "\n" + cmd)) ? { ok: true, why: "" } : { ok: false, why: "The user did not allow this command." };
   if (mode === "auto" || k === "safe") return { ok: true, why: "" };
-  return (await ask("run command", cmd)) ? { ok: true, why: "" } : { ok: false, why: "The user did not allow this command." };
+  const chat = chatKey(cmd);
+  if (chat && chatYes.has(chat.key)) return { ok: true, why: "" };
+  return (await ask("run command", cmd, chat ? { forChat: { label: chat.label, allow: () => { chatYes.add(chat.key); } } } : undefined)) ? { ok: true, why: "" } : { ok: false, why: "The user did not allow this command." };
 }

@@ -153,7 +153,11 @@ The AI's changes are checked automatically, so mistakes are caught while it is s
 ## Usage and cost
 After each task you see how many tokens went in and out and which provider answered, and a line whenever Syok switched provider for you. `/usage` shows the total for the session; `--json` output has a `usage` field.
 
-Syok cannot know what each of your providers charges, so it shows no money amount by itself. For an estimate, add your prices (US dollars per million tokens) to `.syok/settings.json`, matched by a piece of the provider or model name:
+When the server sends a price estimate, the line also shows it: "about $0.04", or "about $0.04 + 3 calls with unknown price" when some calls have no price. It is an estimate, not a bill.
+
+**Your own money cap.** Add `"max_task_usd": 0.5` (one request, with all its helpers and workers) or `"max_day_usd": 5` (one day on this computer, all runs together) to `~/.syok/config.json`. Before each AI call the total is checked; at the cap Syok Code stops, keeps the work and the chat, and says how to go on. One call, or calls already running side by side, can end a little above the cap. Calls with an unknown price do not count towards it. A project's `.syok/settings.json` can only lower your caps. The day's amounts are kept in `~/.syok/usage/spend/`.
+
+Without an estimate from the server there is no money amount. For your own estimate, add your prices (US dollars per million tokens) to `.syok/settings.json`, matched by a piece of the provider or model name:
 ```json
 { "prices": { "gpt-5": { "in": 1.25, "out": 10 }, "groq": { "in": 0, "out": 0 } } }
 ```
@@ -255,6 +259,7 @@ Syncing the skills you installed on the Syok website into the CLI, and a web bri
 ## New in 0.6
 
 - **Plan mode**: `syok --mode plan` or `/plan <task>` explores read-only, writes a plan and asks before anything changes. `/mode` cycles ask, accept-edits, plan, auto.
+- **Yes for this chat**: a question about a command shows `[y/N/a]`; `a` allows that program and the word after it (for example `npm run`) until you open another chat. It is kept in memory only. It is never offered for commands that cannot be undone, forced pushes, workflow or secrets files, shells, removing files, or commands joined or redirected.
 - **Checked by Syok**: the real result of every test and build is printed under the AI's answer, with a warning when the AI says something else, or when a test was deleted, skipped or weakened.
 - **Passwords stay with you**: Syok Code hides the values in `.env` and key files before anything goes to the AI; it sees the names and `[hidden:NAME]`. A value that was changed first (split, reversed, encrypted) or a picture of it cannot be recognised. Turn it off only in your own `~/.syok/config.json`: `"hide_secrets": false`.
 - **No going back? Then not by itself**: auto mode refuses commands that cannot be undone. Allow one by name in your own `~/.syok/permissions.json`, for example `{"allow":["run_command:terraform destroy*"]}`. Forced pushes are blocked in every mode.

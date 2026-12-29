@@ -5,7 +5,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { VERSION } from "./version.ts";
 import { join, resolve } from "node:path";
-import { runAgent, askModel, size, type Msg , emptyUsage, mergeUsage, describeUsage, estimateCost, type Result } from "./agent.ts";
+import { runAgent, askModel, size, type Msg , emptyUsage, mergeUsage, describeUsage, estimateCost, money, costReport, type Result } from "./agent.ts";
+import { setProjectCaps, withTask, moneyStop, moneyWords, todayLine } from "./usage.ts";
 import { makeCtx, undoAll } from "./tools.ts";
 import { sessionDiff } from "./tools.ts";
 import { colorize } from "./diff.ts";
@@ -13,7 +14,7 @@ import { startMcp } from "./mcp.ts";
 import { buildTask, KINDS, type Kind } from "./tasks.ts";
 import { READONLY, syncSandbox } from "./tools.ts";
 import { pickProfile } from "./profiles.ts";
-import { MODES, type Mode, SECRET_LIKE } from "./perm.ts";
+import { MODES, type Mode, type AskMore, SECRET_LIKE, forgetChatYes } from "./perm.ts";
 import { loadSkills, addSkill, preview, buildSkillTask, uniqueSkills, skillLabel, type Skill } from "./skills.ts";
 import { currentShell } from "./shell.ts";
 import { newSessionId, saveSession, loadSession, describeSessions, healMessages, describeOpen, CARRY_ON, type OpenRun } from "./session.ts";
@@ -60,6 +61,8 @@ let streamOpen = false, streamDone = false;
 const redactStream = (v: any): any => { const key = process.env.SYOK_API_KEY || ""; const f = (s: string) => { let t = s.replace(new RegExp(SECRET_LIKE.source, "g"), "[redacted]"); if (key.length >= 8) t = t.split(key).join("[redacted]"); return t; }; const walk = (x: any): any => typeof x === "string" ? f(x) : Array.isArray(x) ? x.map(walk) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y)])) : x; return walk(v); };
 const emit = (o: any) => { if (STREAM && !streamDone) emitRaw(JSON.stringify(redactStream(o)) + "\n"); };
 function readJson(p: string) { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return {}; } }
+// A project's money caps count for every command, trusted folder or not: they can only lower your own.
+setProjectCaps(readJson(join(resolve(arg("--cwd", process.cwd())), ".syok", "settings.json")));
 const HELP = `Syok Code (command line)
 First time? Run: syok login   (signs in through your browser: nothing to copy or paste), then syok setup for your everyday choices
 Usage:
@@ -104,6 +107,7 @@ Usage: after each task you see tokens in and out and which provider answered; /u
   syok policy [--json]                         your organization's managed settings in force on this computer, and where they come from
   syok usage [--days 30|--all] [--by day|model|project] [--json]   everything used before, kept on this computer (token counts only)
   "prices": { "gpt-5": { "in": 1.25, "out": 10 } }   in .syok/settings.json: US dollars per million tokens, for a cost estimate
+  "max_task_usd": 0.5, "max_day_usd": 5   in ~/.syok/config.json: stop before the next AI call once the estimate reaches this (a project can only lower them)
 GitLab: the same, from GitLab CI (pipeline variable SYOK_TASK, or a merge request note forwarded with SYOK_NOTE):
   syok gitlab-ci [--force] [--minutes N] [--file F]   write .gitlab-ci.yml (or F) with the "syok" job and show the variables to add
 GitHub: let people write "@syok <what to do>" in issues and pull requests (runs in GitHub Actions, on your Syok key):
@@ -190,7 +194,7 @@ Scripts and CI: syok -p "task" --json   or pipe the task in:  echo "task" | syok
 Options:
   --cwd <folder>        project folder (default: current folder)
   --model <name>        model or preset (default: syok-coder; syok-auto = general routing)
-  --mode <ask|accept-edits|plan|auto>   ask = ask before edits and commands (default)
+  --mode <ask|accept-edits|plan|auto>   ask = ask before edits and commands (default; answer "a" to allow that command for this chat)
                         accept-edits = edit freely, ask before other commands
                         auto = run everything except blocked commands
   --profile <name>      tuning profile from profiles.json
@@ -678,9 +682,11 @@ if (arg("--max-timeout")) settings.max_timeout_sec = +arg("--max-timeout");
 const profile = pickProfile(model, arg("--profile") || undefined, table);
 if (arg("--max-steps")) profile.maxSteps = +arg("--max-steps");
 const rl = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : null;
-const ask = async (what: string, detail: string) => {
+const ask = async (what: string, detail: string, more?: AskMore) => {
   if (!rl) return false;
-  const a = (await rl.question(`\nAllow ${what}?\n${process.stdout.isTTY ? colorize(detail.slice(0, 1800)) : detail.slice(0, 1800)}\n[y/N] `)).trim().toLowerCase();
+  const chat = more?.forChat;
+  const a = (await rl.question(`\nAllow ${what}?\n${process.stdout.isTTY ? colorize(detail.slice(0, 1800)) : detail.slice(0, 1800)}\n${chat ? `(a = yes for this chat: do not ask again for "${chat.label}")\n[y/N/a] ` : "[y/N] "}`)).trim().toLowerCase();
+  if (chat && a === "a") { chat.allow(); return true; }
   return a === "y" || a === "yes";
 };
 const log = (s: string) => { if (!JSON_OUT) console.log(s); };
@@ -746,7 +752,8 @@ if (process.argv[2] === "workflow") {
     }
     let result;
     try {
-      result = await runWorkflow({
+      // one money count for all the steps of the workflow
+      result = await withTask(settings, () => runWorkflow({
         root,
         name: args[0],
         task,
@@ -759,7 +766,7 @@ if (process.argv[2] === "workflow") {
         ask,
         log,
         fetchImpl: fetch,
-      });
+      }).then((r) => { const why = moneyStop(); if (why) { console.log(why); process.exit(1); } return r; }));
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exit(1);
@@ -807,8 +814,14 @@ function proofText(p?: Proof): string { return proofLines(p).map((l) => (process
 function report(r: Result, extra = ""): string {
   mergeUsage(sessionUsage, r.usage);
   const chk = r.check ? (r.check.passed === true ? `; project check passed (${r.check.command})` : r.check.passed === false ? `; PROJECT CHECK STILL FAILING (${r.check.command})` : `; project check not run (${r.check.command})`) : "";
-  return `${proofText(r.proof)}(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"}${extra}${chk})\n(${describeUsage(r.usage, settings.prices)})`;
+  return `${proofText(r.proof)}(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"}${extra}${chk})\n(${describeUsage(r.usage, settings.prices)})${savedNote(r)}`;
 }
+/** After a stop at a money cap: say that the chat can be picked up. */
+const savedNote = (r: { capped?: boolean }) => (r.capped && !saveFailed ? "\nThis chat is saved." : "");
+/** stream-json's "cost": only when there is something to say (a price, or the server said it has none). */
+function costField(u: Result["usage"]) { const m = money(u, settings.prices); return m.server || m.usd !== undefined ? { cost: costReport(u, settings.prices) } : {}; }
+/** ", about $0.04" for the runs that print no usage line; "" when the server gave no price. Also counts them for /usage. */
+function spentNote(r: Result): string { mergeUsage(sessionUsage, r.usage); const m = money(r.usage, settings.prices); return m.usd !== undefined || m.server ? ", " + moneyWords(m.usd, m.unknown) : ""; }
 {
   // Hold the AI's commands inside the project folder.
   //  - Asked for (a flag, or "confine" in your settings): if it cannot be done on this computer, stop. Never run unconfined silently.
@@ -893,10 +906,10 @@ async function runSkill(sk: Skill, request: string, hist?: Msg[]) {
   try { return await runAgent({ root, task: buildSkillTask(sk, request, root), base, key, model, mode, ask, settings: ctx.settings, profile, ctx, log, history: hist, onToken, onStep, mustRun: sk.needsRun, message: request }); }
   finally { ctx.settings = saved; }
 }
-function skillReport(sk: Skill, r: { commands: number; declined: number; steps: number; touched: string[]; proof?: Proof }) {
+function skillReport(sk: Skill, r: Result) {
   const parts = [`${r.steps} steps`, `commands run: ${r.commands}`, ...(r.declined ? [`not allowed: ${r.declined}`] : []), `files changed: ${r.touched.join(", ") || "none"}`];
   const warn = sk.needsRun && !r.commands && !r.declined ? "\nWARNING: this skill needs commands, but the AI ran none, so the skill did not do its job. Try again, or pick a stronger model with --model." : "";
-  return `${proofText(r.proof)}(${parts.join(", ")})${warn}`;
+  return `${proofText(r.proof)}(${parts.join(", ")}${spentNote(r)})${warn}${savedNote(r)}`;
 }
 if (process.argv[2] === "sandbox") {
   const a = process.argv.slice(3).filter((x) => !x.startsWith("--")); const act = a[0] || "status";
@@ -973,7 +986,7 @@ if (prompt) {
     const { writeJobSummary } = await import("./action.ts"); writeJobSummary(process.env, r.stats);
   }
   finished(r);
-  if (STREAM) { const code = r.stopped === "finished" || r.stopped === "answered" ? 0 : 1; if (r.proof) emit({ type: "proof", ...r.proof }); emit({ type: "result", text: r.summary, stats: r.stats ?? null, exit: code }); streamDone = true; }
+  if (STREAM) { const code = r.stopped === "finished" || r.stopped === "answered" ? 0 : 1; if (r.proof) emit({ type: "proof", ...r.proof }); emit({ type: "result", text: r.summary, stats: r.stats ?? null, exit: code, ...costField(r.usage) }); streamDone = true; }
   else if (JSON_OUT) { for (const n of r.rulesCut || []) console.error("(rules: " + n + ")"); console.log(JSON.stringify({ summary: r.summary, session: sessionId, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, ranTests: r.ranTests, commands: r.commands, declined: r.declined, usage: r.usage, check: r.check ?? null, todos: ctx.todos || [], stats: r.stats ?? null, ...(r.proof ? { proof: r.proof } : {}) })); }
   else console.log("\n" + r.summary + "\n" + report(r));
   if (!stay) { rl?.close(); process.exit(r.stopped === "finished" || r.stopped === "answered" ? 0 : 1); }
@@ -1053,7 +1066,7 @@ for (;;) {
     const b = modeTask(slash[1] as Kind, words(slash[2]));
     if (b.error) { console.log(b.error); continue; }
     ctx.allowed = b.readOnly ? READONLY : undefined;
-    try { const r = await runAgent({ root, task: b.task, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, onStep, message: line }); finished(r); console.log("\n" + r.summary + `\n${proofText(r.proof)}(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"})`); }
+    try { const r = await runAgent({ root, task: b.task, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, onStep, message: line }); finished(r); console.log("\n" + r.summary + `\n${proofText(r.proof)}(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"}${spentNote(r)})${savedNote(r)}`); }
     catch (e: any) { failed(e); } finally { ctx.allowed = undefined; }
     continue;
   }
@@ -1069,7 +1082,7 @@ for (;;) {
   if (line === "/todo" || line === "/todos") { console.log(ctx.todos?.length ? renderTodos(ctx.todos) : "No todo list in this chat yet. The AI makes one for long tasks with several steps."); continue; }
   if (line === "/sessions" || line.startsWith("/sessions ")) {
     const r = chatSessionsCommand(root, line.split(/\s+/).slice(1), sessionId);
-    if (r.switchTo || r.fresh) { persist(); clearRunning(root, sessionId); sessionId = r.switchTo?.id || newSessionId(); ctx.chatRequest = undefined; history = r.switchTo && healMessages(r.switchTo.messages); cutOff = r.switchTo?.open; ctx.rulesText = undefined; ctx.rulesNamed = undefined; ctx.todos = r.switchTo?.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (r.switchTo?.model) model = r.switchTo.model; if (r.switchTo) markRunning(root, sessionId); }
+    if (r.switchTo || r.fresh) { forgetChatYes(); persist(); clearRunning(root, sessionId); sessionId = r.switchTo?.id || newSessionId(); ctx.chatRequest = undefined; history = r.switchTo && healMessages(r.switchTo.messages); cutOff = r.switchTo?.open; ctx.rulesText = undefined; ctx.rulesNamed = undefined; ctx.todos = r.switchTo?.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (r.switchTo?.model) model = r.switchTo.model; if (r.switchTo) markRunning(root, sessionId); }
     console.log(r.text + openNote(r.switchTo)); continue;
   }
   if (line === "/voice" || line.startsWith("/voice ")) {
@@ -1083,7 +1096,7 @@ for (;;) {
     if (!ref) { console.log(describeSessions(root) + "\nType /resume <number> to open one."); continue; }
     const s2 = loadSession(root, ref);
     if (!s2) { console.log("No such chat."); continue; }
-    history = healMessages(s2.messages); cutOff = s2.open; ctx.rulesText = undefined; ctx.rulesNamed = undefined; sessionId = s2.id; ctx.todos = s2.todos; ctx.chatRequest = undefined; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (s2.model) model = s2.model; console.log("Continuing: " + s2.title + openNote(s2)); continue;
+    forgetChatYes(); history = healMessages(s2.messages); cutOff = s2.open; ctx.rulesText = undefined; ctx.rulesNamed = undefined; sessionId = s2.id; ctx.todos = s2.todos; ctx.chatRequest = undefined; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (s2.model) model = s2.model; console.log("Continuing: " + s2.title + openNote(s2)); continue;
   }
   if (line === "/plugins") { console.log(describePlugins(listPlugins(root), (await import("./plugins.ts")).blockedPlugins(root))); continue; }
   if (line === "/commands") { console.log(describeCommands(loadCommands(root))); continue; }
@@ -1105,24 +1118,25 @@ for (;;) {
   if (line === "/plan" || line.startsWith("/plan ")) {
     const t = line.slice(5).trim(); if (!t) { console.log("Use: /plan <what you want done>"); continue; }
     const before = ctx.mode; ctx.mode = "plan";
-    try {
+    try { await withTask(settings, async () => { // planning and carrying out are one task for the money cap
       takeCheckpoint(ctx, cps, "plan: " + t, history?.length || 0);
       const r1 = await runAgent({ root, task: t, base, key, model, mode: "plan", ask, settings, profile, ctx, log, history, onToken, onStep, message: line }); finished(r1);
-      console.log("\n" + r1.summary);
+      console.log("\n" + r1.summary); const spent1 = spentNote(r1); if (spent1) console.log(`(planning${spent1})`);
+      if (r1.capped) { console.log("This chat is saved."); ctx.mode = before; return; }
       ctx.mode = before === "plan" ? "accept-edits" : before;
       if (await ask("carry out this plan (changes allowed in mode " + ctx.mode + ")", "")) {
         mode = ctx.mode;
         const r2 = await runAgent({ root, task: "The user approved your plan. Carry it out now, then run the checks.", base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, onStep, message: line }); finished(r2);
-        console.log("\n" + r2.summary + "\n" + proofText(r2.proof) + "(" + r2.steps + " steps, files changed: " + (r2.touched.join(", ") || "none") + ")");
+        console.log("\n" + r2.summary + "\n" + proofText(r2.proof) + "(" + r2.steps + " steps, files changed: " + (r2.touched.join(", ") || "none") + spentNote(r2) + ")" + savedNote(r2));
       } else ctx.mode = before;
-    } catch (e: any) { ctx.mode = before; failed(e); }
+    }); } catch (e: any) { ctx.mode = before; failed(e); }
     continue;
   }
   const cm = /^\/([\w:-]+)(?=\s|$)\s*(.*)$/.exec(line);
   const custom = cm ? loadCommands(root).get(cm[1].toLowerCase()) : undefined;
   if (cm && (cm[1] === "init" || cm[1] === "image" || custom)) { await turn(cm[1] === "init" ? INIT_TASK : cm[1] === "image" ? cm[2] : renderCommand(custom!, cm[2])); continue; }
   if (line === "/effort" || line.startsWith("/effort ")) { const E = await import("./effort.ts"); const r = E.effortCommand(E.effortFromEnv(), line.slice(7)); if (r.set) process.env.SYOK_EFFORT = r.set; else if (r.set === null) delete process.env.SYOK_EFFORT; console.log(r.text); continue; }
-  if (line === "/usage" || line === "/cost") { console.log("This session so far: " + describeUsage(sessionUsage, settings.prices) + (process.env.SYOK_EFFORT ? " | effort: " + process.env.SYOK_EFFORT : "") + (settings.prices ? "" : "\n(No money amount: Syok cannot know each provider's price. Add \"prices\" to .syok/settings.json to get an estimate.)")); continue; }
+  if (line === "/usage" || line === "/cost") { const day = todayLine(); console.log("This session so far: " + describeUsage(sessionUsage, settings.prices) + (process.env.SYOK_EFFORT ? " | effort: " + process.env.SYOK_EFFORT : "") + (day ? "\n" + day : "") + (settings.prices || money(sessionUsage).server ? "" : "\n(No money amount: the server has given no price. Add \"prices\" to .syok/settings.json to get an estimate.)")); continue; }
   if (line === "/workflow" || line.startsWith("/workflow ")) {
     const args = line.slice(9).trim().split(/\s+/);
     const cmd = args[0] || "list";
@@ -1173,7 +1187,7 @@ for (;;) {
         continue;
       }
       try {
-        const result = await runWorkflow({
+        const result = await withTask(settings, () => runWorkflow({
           root,
           name: args[1],
           task,
@@ -1185,7 +1199,7 @@ for (;;) {
           profile,
           ask,
           log,
-        });
+        }).then((r) => { const why = moneyStop(); if (why) console.log(why); return r; }));
         if (result.status === "completed") {
           console.log("Workflow completed successfully.");
         } else if (result.status === "not approved") {
