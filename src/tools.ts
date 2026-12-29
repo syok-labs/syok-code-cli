@@ -45,6 +45,7 @@ export function commandTimeout(s: Settings, asked?: number): number {
   const def = Math.min(cap, Math.max(5, s.timeout_sec || 120));
   return Math.min(cap, Math.max(5, asked || def));
 }
+import { hideSecrets, hideFile, hideOutput, commandProblem, restoreSecrets, firstNote, hasStandIn, kindOnDisk, HIDDEN_NOTE } from "./secrets.ts";
 import type { ToolServer as McpClient } from "./mcp.ts";
 
 const SKIP = new Set([".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".next", "target"]);
@@ -215,8 +216,14 @@ export function reindentToFile(fileLines: string[], oldLines: string[], newText:
   return out.join("\n");
 }
 
-/** The permission rules (.syok/permissions.json) in front of every tool: deny stops it, ask asks even in auto mode, allow skips the usual question. */
+/** Every tool call goes through here: known secret values are hidden in whatever comes back (see secrets.ts). */
 export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
+  const out = await runRuled(c, name, a);
+  try { return firstNote(c.root, CMD_TOOLS.has(name) ? hideOutput(c.root, String(a?.command || ""), out) : hideSecrets(c.root, out)); }
+  catch (e: any) { return "Error: the result could not be checked for secret values, so it is not shown (" + String(e?.message || e).slice(0, 200) + ")."; }
+}
+/** The permission rules (.syok/permissions.json) in front of every tool: deny stops it, ask asks even in auto mode, allow skips the usual question. */
+async function runRuled(c: Ctx, name: string, a: any): Promise<string> {
   const v = c.settings.rules ? evaluate(c.settings.rules, name, a, c.root) : null;
   if (!v || v.decision === "none") return runToolInner(c, name, a);
   const why = describeRule(v.rule!);
@@ -242,9 +249,10 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
       const [, srv, ...rest] = name.split("__");
       const m = c.mcp.find((x) => x.name === srv);
       if (!m) return `Error: no tool server named ${srv}.`;
+      if (hasStandIn(JSON.stringify(a ?? {})) && commandProblem(c.root, "[hidden:]")) return "Error: the call holds a [hidden:...] stand-in. Syok Code hid the real value from you, and a tool server would get or write the stand-in instead. Use edit_file for files, or refer to the value by its name.";
       if (c.mode !== "auto" && !(c.settings.allow || []).includes("mcp__" + srv) && !(await c.ask("use tool " + name, JSON.stringify(a).slice(0, 500)))) return "The user did not allow this tool.";
       const pics: string[] = [];
-      const text = cut(await m.call(rest.join("__"), a, pics), c.profile.maxToolChars);
+      const text = cut(hideSecrets(c.root, await m.call(rest.join("__"), a, pics)), c.profile.maxToolChars);
       if (pics.length) (c.images ||= []).push(...pics.map((url) => ({ label: name, url })));
       return text;
     }
@@ -269,10 +277,11 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use list_files or find_files.`;
         if (statSync(abs).isDirectory()) return `Error: ${rel} is a folder. Use list_files.`;
         if (statSync(abs).size > 2_000_000) return "Error: file is larger than 2 MB. Use peek_file (summary, patterns, sample, around, columns) or search.";
-        const lines = readFileSync(abs, "utf8").split("\n");
+        const secret = kindOnDisk(abs), whole = readFileSync(abs, "utf8"), shown = hideFile(c.root, abs, whole);
+        const lines = shown.split("\n");
         const s = Math.max(1, a.start_line || 1), e = Math.min(lines.length, a.end_line || lines.length);
         const body = lines.slice(s - 1, e).map((l, i) => `${String(s + i).padStart(5)}  ${l}`).join("\n");
-        return cut(body, c.profile.maxToolChars) + (e < lines.length && !a.end_line ? "" : "");
+        return cut(body, c.profile.maxToolChars) + (secret && shown !== whole ? "\n" + HIDDEN_NOTE : "");
       }
       case "search": {
         const { abs } = safePath(c, a.path || ".");
@@ -286,7 +295,8 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
           if (gre && !gre.test(f)) continue;
           let t: string; try { const p = resolve(c.root, f); if (statSync(p).size > 1_000_000) continue; t = readFileSync(p, "utf8"); } catch { continue; }
           if (t.includes("\0")) continue;
-          t.split("\n").forEach((l, i) => { if (out.length < 200 && re.test(l)) out.push(`${f}:${i + 1}:${l.slice(0, 200)}`); });
+          const p = resolve(c.root, f), secret = kindOnDisk(p); if (secret) t = hideFile(c.root, p, t);
+          t.split("\n").forEach((l, i) => { if (out.length < 200 && re.test(l)) out.push(`${f}:${i + 1}:${(secret ? l : hideSecrets(c.root, l)).slice(0, 200)}`); });
           if (out.length >= 200) break;
         }
         return out.length ? out.join("\n") : "No matches.";
@@ -326,6 +336,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         { const off = offLimits(c, abs); if (off) return off; }
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use list_files or find_files.`;
         const real = relative(realpathSync(c.root), realpathSync(abs)); if (real.startsWith("..") || isAbsolute(real)) return "Error: that file is a link to a place outside the project folder.";
+        if (kindOnDisk(abs) && statSync(abs).size < 1_000_000) { const t = readFileSync(abs, "utf8"), h = hideFile(c.root, abs, t); if (h !== t) return cut(h, c.profile.maxToolChars || 12000) + "\n" + HIDDEN_NOTE; }
         return cut(await peekFile(abs, rel, a), c.profile.maxToolChars || 12000);
       }
       case "outline": {
@@ -333,7 +344,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         { const off = offLimits(c, abs); if (off) return off; }
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use list_files or find_files.`;
         if (statSync(abs).isDirectory()) return `Error: ${rel} is a folder. Use list_files.`;
-        const text = readSmall(c.root)(rel); if (text === null) return "Error: that file is too large or is not text.";
+        const raw = readSmall(c.root)(rel), text = raw === null ? null : hideFile(c.root, abs, raw); if (text === null) return "Error: that file is too large or is not text.";
         return cut(describeOutline(rel, symbolOutline(text, rel), text.split("\n").length), c.profile.maxToolChars);
       }
       case "find_files": {
@@ -346,8 +357,9 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         { const off = ignoreFileEdit(c, abs) || offLimits(c, abs); if (off) return off; }
         const blocked = editBlocked(c.mode, c.workflowEdits, rel); if (blocked) return blocked;
         if (SECRET_LIKE.test(a.content || "")) return "Error: the content looks like a secret key or token. Not written.";
-        if (!(await allowEdit(c.mode, c.ask, rel, existsSync(abs) ? unifiedDiff(readFileSync(abs, "utf8"), a.content ?? "", rel) : "new file " + rel + "\n" + (a.content || "").slice(0, 1200), c.workflowEdits))) return "The user did not allow this change.";
-        snapshot(c, abs, rel); mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, a.content ?? ""); c.touched.add(rel);
+        const was = existsSync(abs) ? readFileSync(abs, "utf8") : null, back = restoreSecrets(c.root, a.content ?? "", was); if ("problem" in back) return "Error: " + back.problem;
+        if (!(await allowEdit(c.mode, c.ask, rel, was !== null ? hideSecrets(c.root, unifiedDiff(was, back.text, rel)) : "new file " + rel + "\n" + (a.content || "").slice(0, 1200), c.workflowEdits))) return "The user did not allow this change.";
+        snapshot(c, abs, rel); mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, back.text); c.touched.add(rel);
         return `Wrote ${rel} (${(a.content || "").split("\n").length} lines).` + (await afterEdit(c, abs, rel));
       }
       case "edit_file": {
@@ -356,8 +368,11 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         const blocked = editBlocked(c.mode, c.workflowEdits, rel); if (blocked) return blocked;
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use write_file to create it.`;
         if (SECRET_LIKE.test(a.new_text || "")) return "Error: the new text looks like a secret key or token. Not written.";
-        const text = readFileSync(abs, "utf8"); const old = a.old_text ?? "";
-        if (!old) return "Error: old_text is empty.";
+        const text = readFileSync(abs, "utf8");
+        if (!a.old_text) return "Error: old_text is empty.";
+        const oldBack = restoreSecrets(c.root, a.old_text, text); if ("problem" in oldBack) return "Error: " + oldBack.problem;
+        const newBack = restoreSecrets(c.root, a.new_text ?? "", text); if ("problem" in newBack) return "Error: " + newBack.problem;
+        const old = oldBack.text; if (a.new_text !== undefined) a = { ...a, new_text: newBack.text };
         let next: string;
         const count = text.split(old).length - 1;
         if (count === 1 || (count > 1 && a.replace_all)) next = a.replace_all ? text.split(old).join(a.new_text) : text.replace(old, () => a.new_text);
@@ -367,12 +382,13 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
           if (!f) { const first = old.split("\n").find((l) => l.trim()) || ""; const at = first.trim() ? text.split("\n").findIndex((l) => l.includes(first.trim())) : -1; return `Error: old_text was not found in ${rel}.` + (at >= 0 ? ` A similar line exists at line ${at + 1}; read the file again and copy the text exactly.` : " Read the file again and copy the text exactly."); }
           next = text.slice(0, f.start) + reindentToFile(f.fileLines, f.oldLines, a.new_text) + text.slice(f.end);
         }
-        if (!(await allowEdit(c.mode, c.ask, rel, unifiedDiff(text, next, rel), c.workflowEdits))) return "The user did not allow this change.";
+        if (!(await allowEdit(c.mode, c.ask, rel, hideSecrets(c.root, unifiedDiff(text, next, rel)), c.workflowEdits))) return "The user did not allow this change.";
         snapshot(c, abs, rel); writeFileSync(abs, next); c.touched.add(rel);
         return `Edited ${rel}.` + (await afterEdit(c, abs, rel));
       }
       case "run_command": {
         const cmd = String(a.command || "");
+        { const no = commandProblem(c.root, cmd); if (no) { c.ran.declined++; return "Not run. " + no; } }
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
         const p = await allowCommand(c.mode, c.ask, cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
@@ -383,6 +399,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "bg_start": {
         const cmd = String(a.command || "");
+        { const no = commandProblem(c.root, cmd); if (no) { c.ran.declined++; return "Not run. " + no; } }
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
         const p = await allowCommand(c.mode, c.ask, cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
@@ -393,6 +410,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "job_start": {
         const cmd = String(a.command || "");
+        { const no = commandProblem(c.root, cmd); if (no) { c.ran.declined++; return "Not run. " + no; } }
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
         const p = await allowCommand(c.mode, c.ask, cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
@@ -410,6 +428,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         if (c.mode === "plan") return "Not run. Plan mode: interactive terminals are not available. Finish with your plan; the user approves it before anything changes.";
         const cmd = String(a.command || "").trim();
         if (!cmd) return "Error: give the command to start.";
+        { const no = commandProblem(c.root, cmd); if (no) { c.ran.declined++; return "Not run. " + no; } }
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
         if (checkCommand(cmd, c.settings) === "deny") { c.ran.declined++; return "Not run. That command is blocked by Syok Code's safety rules."; }
         const bare = bareShell(cmd);
@@ -425,6 +444,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
       case "pty_send": {
         const pty = c.pty; if (!pty || !pty.sessions.has(+a.id)) return `Error: no terminal ${a.id}. Start one with pty_start.`;
         const text = String(a.text ?? "");
+        if (hasStandIn(text) && commandProblem(c.root, text)) { c.ran.declined++; return "Not typed: [hidden:...] is only a stand-in for a value Syok Code hid from you. Ask the user to type it."; }
         const bad = typedProblem(pty.line(+a.id) + text, c.settings); // the whole line it makes, not only the new letters
         if (bad) { c.ran.declined++; return "Not typed: " + bad; }
         const line = pty.line(+a.id) + text, gone = undoStops(line, c.settings), what = gone[0]?.what || irreversibleText(line);
@@ -530,7 +550,7 @@ export async function runCheckCommand(c: Ctx, cmd: string, secs: number): Promis
   // With --sandbox the check runs where the commands run: in the sandbox.
   const raw = c.sandbox ? await c.sandbox(cmd, secs) : await sh(c, cmd, secs);
   const m = /\n?\[exit code (-?\d+|none)\]$/.exec(raw);
-  return { code: m && m[1] !== "none" ? +m[1] : null, output: m ? raw.slice(0, m.index) : raw };
+  return { code: m && m[1] !== "none" ? +m[1] : null, output: hideOutput(c.root, cmd, m ? raw.slice(0, m.index) : raw) };
 }
 function sh(c: Ctx, cmd: string, secs: number): Promise<string> {
   return new Promise((res) => {
@@ -541,7 +561,7 @@ function sh(c: Ctx, cmd: string, secs: number): Promise<string> {
     ch.stdout!.on("data", add); ch.stderr!.on("data", add);
     const kill = () => killTree(ch);
     const t = setTimeout(() => { if (!done) { kill(); out += `\n[stopped after ${secs} seconds]`; } }, secs * 1000);
-    ch.on("close", (code) => { done = true; clearTimeout(t); res(cut(out.trim(), c.profile.maxToolChars) + `\n[exit code ${code ?? "none"}]`); });
+    ch.on("close", (code) => { done = true; clearTimeout(t); res(cut(hideOutput(c.root, cmd, out.trim()), c.profile.maxToolChars) + `\n[exit code ${code ?? "none"}]`); });
     ch.on("error", (e) => { done = true; clearTimeout(t); res("Error: " + e.message); });
   });
 }
