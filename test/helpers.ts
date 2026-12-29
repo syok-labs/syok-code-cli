@@ -31,3 +31,9 @@ export function fakeAI(script: Array<any | ((req: any) => any)>) {
 }
 let n = 0;
 export const call = (name: string, args: any) => ({ role: "assistant", content: "", tool_calls: [{ id: "c" + n++, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
+/** A fake AI service on a local port, for tests that start the whole program. {__status: 400} answers with that error. */
+export function serve(script: any[]) {
+  let i = 0; const seen: any[] = [];
+  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (req) => { seen.push(await req.json()); const m = script[Math.min(i++, script.length - 1)]; return m.__status ? new Response("down", { status: m.__status }) : new Response(JSON.stringify({ choices: [{ message: m }], usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 } }), { headers: { "content-type": "application/json" } }); } });
+  return { s, seen };
+}

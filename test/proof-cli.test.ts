@@ -3,15 +3,10 @@ import { test, expect } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpProject, tmpDir, call } from "./helpers.ts";
+import { tmpProject, tmpDir, call, serve } from "./helpers.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
 const FAIL = `const {test}=require("node:test");const a=require("node:assert");test("one",()=>{a.equal(1,2)});\n`;
-export function serve(script: any[]) {
-  let i = 0; const seen: any[] = [];
-  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (req) => { seen.push(await req.json()); const m = script[Math.min(i++, script.length - 1)]; return m.__status ? new Response("down", { status: m.__status }) : new Response(JSON.stringify({ choices: [{ message: m }], usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 } }), { headers: { "content-type": "application/json" } }); } });
-  return { s, seen };
-}
 const lie = [call("run_command", { command: "node --test a.test.js" }), call("finish", { summary: "Done. All tests pass." })];
 async function run(extra: string[], script: any[] = lie) {
   const dir = tmpProject({ "a.test.js": FAIL, "a.js": "1" }); const ai = serve(script);

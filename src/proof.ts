@@ -134,7 +134,7 @@ export function readCommand(cmd: string): CommandInfo | null {
 }
 /** A command as people see it: one short line, without settings in front of it and without anything that looks like a key. */
 export function showCommand(cmd: string): string {
-  let s = String(cmd).replace(/\s+/g, " ").trim().replace(/^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, "").replace(/`/g, "'").replace(new RegExp(SECRET_LIKE.source, "g"), "[hidden]").replace(/((?:token|password|passwd|secret|api[_-]?key)["']?[= :]\s*)\S+/gi, "$1[hidden]");
+  let s = String(cmd).replace(/\s+/g, " ").trim().replace(/^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, "").replace(/`/g, "'").replace(new RegExp("(?<![A-Za-z0-9])" + SECRET_LIKE.source, "g"), "[hidden]").replace(/((?:token|password|passwd|secret|api[_-]?key)["']?[= :]\s*)\S+/gi, "$1[hidden]");
   if (s.length > 90) s = s.slice(0, 87) + "...";
   return s;
 }

@@ -26,6 +26,7 @@ import { withImages, TOOL_PICTURES, dropOldToolPictures } from "./image.ts";
 import { pickProfile, type Profile } from "./profiles.ts";
 import { openTodos, todoNudge, renderTodos, type TodoItem } from "./todo.ts";
 import type { Mode, Asker, Settings } from "./perm.ts";
+import type { OpenRun } from "./session.ts";
 
 export const SYSTEM = `You are Syok Code, a careful senior software engineer working in the user's project folder on their own computer. You act only through the tools. You are specialised for programming: writing code from plain-language descriptions in any language, debugging, translating code between languages, explaining code and writing tests. If asked for something unrelated to programming, say briefly that you only help with code and stop.
 Rules:
@@ -116,6 +117,9 @@ export interface Opts {
   completion?: CompletionCheck;
   /** Pictures (data: addresses) sent with the first message of this turn. */
   images?: string[];
+  /** Called after every step (and before and after each tool that may change something) with the chat so far, so it can be saved: a crash or
+   * a dead AI service then loses nothing (session.ts). The main agent only, and only once the AI has answered for the first time. */
+  onStep?: (messages: Msg[], done: OpenRun) => void;
   /** Do not summarize the chat when it gets very long. */
   noSummary?: boolean;
 }
@@ -672,6 +676,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     else if (name === "pty_start" && !/^(Error|Not run)/.test(out)) proof.other(String(args?.command || ""));
     else if (name.startsWith("mcp__") && /test|run|exec|build|check/i.test(name) && !/^Error/.test(out)) proof.other(name);
   };
+  const saved = () => { if (o.onStep && ctx.depth === 0) { try { o.onStep(messages, { files: proof.changed(), commands: proof.ran() }); } catch (e: any) { log("(could not save the chat: " + (e?.message || e) + ")"); } } };
   const ledger = new ReadLedger(ctx.root);
   const clock = o.now || Date.now;
   const st = { toolCalls: {} as Record<string, number>, duplicateCalls: 0, escalations: 0, compactions: 0, failedEdits: 0, testRuns: 0, providerSwitches: 0, nearRepeats: 0 };
@@ -730,6 +735,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     messages.push({ role: "assistant", content: msg.content ?? "", ...(msg.tool_calls?.length ? { tool_calls: msg.tool_calls } : {}) });
     if (res.__streamed) o.onToken?.("\n"); else if (msg.content) { log(String(msg.content)); o.onText?.(String(msg.content)); }
     const calls = msg.tool_calls || [];
+    if (calls.some((t: any) => !READONLY.has(t.function?.name))) saved(); // before anything is changed: a crash in the middle is then visible in the saved chat
     if (!calls.length) {
       if (reportDue && String(msg.content || "").trim()) { blockerReport = String(msg.content); reportDue = false; log("[loop guard] the AI wrote down what is blocking it"); messages.push({ role: "user", content: REPORT_THANKS }); continue; }
       if (profile.nudgeTests && !nudged && ctx.touched.size && !ctx.ran.tests) { nudged = true; messages.push({ role: "user", content: "You changed files but have not run any tests or checks. Run them now, or call finish and say why you could not." }); continue; }
@@ -823,6 +829,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       }
       const reply: Msg = { role: "tool", tool_call_id: tc.id, name, content: out };
       messages.push(reply);
+      if (fresh && !READONLY.has(name) && i < calls.length - 1) saved();
       o.onToolCall?.(tc.id, name, args, /^Error/.test(out) ? "failed" : "completed", out);
       if (fresh) {
         idle = 0;
@@ -857,10 +864,12 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     // all of this step's tool replies as one user message with image parts. Only the newest two such messages keep theirs.
     const pics = ctx.images?.splice(0) || [];
     if (finished) break;
+    if (!pics.length) saved();
     if (pics.length) {
       messages.push({ role: "user", content: withImages(`${TOOL_PICTURES} ${pics.length === 1 ? "The picture" : pics.length + " pictures"} you asked for: ${pics.map((p) => p.label).join(", ")}. Look at ${pics.length === 1 ? "it" : "them"} and continue.`, pics.map((p) => p.url)) });
       dropOldToolPictures(messages);
       log(`(${pics.length} picture${pics.length === 1 ? "" : "s"} passed to the AI: ${pics.map((p) => p.label).join(", ")})`);
+      saved();
     }
   }
   if (!stopped) { stopped = "max_steps"; summary = `Stopped after ${profile.maxSteps} steps without finishing.`; }
