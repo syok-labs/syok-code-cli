@@ -91,7 +91,7 @@ test("head: title, description, canonical, og tags, JSON-LD SoftwareApplication"
   const h = html();
   expect((h.match(/<title>([^<]+)<\/title>/) || [])[1]?.trim().length).toBeGreaterThan(5);
   expect(h).toMatch(/<meta name="description" content="[^"]{20,}"/);
-  expect(h).toContain('<link rel="canonical" href="https://syok-ai.com/syok-code"');
+  expect(h).toContain('<link rel="canonical" href="https://syok-ai.com/syok-code/"');
   for (const p of ["og:title", "og:description", "og:url"]) expect(h).toContain(`property="${p}"`);
   const ld = [...h.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)];
   expect(ld.length).toBe(1);
