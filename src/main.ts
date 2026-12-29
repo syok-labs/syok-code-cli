@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { runAgent, askModel, size, type Msg , emptyUsage, mergeUsage, describeUsage, estimateCost, money, costReport, type Result } from "./agent.ts";
 import { setProjectCaps, withTask, moneyStop, moneyWords, todayLine } from "./usage.ts";
 import { makeCtx, undoAll } from "./tools.ts";
-import { sessionDiff } from "./tools.ts";
+import { diffView } from "./readfirst.ts";
 import { colorize } from "./diff.ts";
 import { startMcp } from "./mcp.ts";
 import { buildTask, KINDS, type Kind } from "./tasks.ts";
@@ -217,7 +217,7 @@ Options:
                         while the run happens (start, text, tool_call, tool_result, proof, result); all human text goes to stderr
 Setup: run "syok setup". (Or set SYOK_BASE_URL, the Base URL from Syok, Home, API Keys, and SYOK_API_KEY, a syk_ key made on that page;
 or put {"base":"...","key":"..."} in ~/.syok/config.json.)
-In chat: /skills  /skill <name> <task>  (or /<name> <task>)  /gen /translate /debug /explain /test (same as above)  /diff (show every change so far)  /undo  /mode <m>  /model <m>  /effort [level]  /jobs  /usage (tokens and providers this session)  /help  /exit
+In chat: /skills  /skill <name> <task>  (or /<name> <task>)  /gen /translate /debug /explain /test (same as above)  /diff (every change so far, risky files first)  /undo  /mode <m>  /model <m>  /effort [level]  /jobs  /usage (tokens and providers this session)  /help  /exit
 Extras (in <project>/.syok/settings.json):
   "hooks": { "PreToolUse": [{"match":"edit_file|write_file","command":"./check.sh"}], "PostToolUse": [...], "Stop": [{"command":"npm test"}], "FileSaved": [{"match":"edit_file|write_file","type":"prompt","prompt":"Review {{path}}"}] }
       your command gets the event as JSON on its input; exit code 2 blocks the action (or sends the message back to the AI for Stop)
@@ -484,7 +484,7 @@ if (process.argv[2] === "action") {
       if (res.stats) console.log("Run log: " + JSON.stringify(res.stats));
       // The recorded facts go with the AI's words into the comment and the pull request: a warning first, the plain record after.
       const record = proofMarkdown(res.proof); if (record) console.log(proofLines(res.proof).join("\n"));
-      return { summary: !record ? res.summary : res.proof?.warning ? record + "\n\n" + res.summary : res.summary + "\n\n" + record, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion, costUsd: costCap ? estimateCost(res.usage, st.prices) : undefined };
+      return { proof: res.proof, summary: !record ? res.summary : res.proof?.warning ? record + "\n\n" + res.summary : res.summary + "\n\n" + record, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion, costUsd: costCap ? estimateCost(res.usage, st.prices) : undefined };
   };
   const taskFile = arg("--task-file", "");
   if (taskFile) {
@@ -1077,7 +1077,7 @@ for (;;) {
   }
   if (line === "/memory" || line.startsWith("/memory ")) { const M = await import("./memory.ts"); console.log(M.memoryCommand(M.memoryDir(), root, line.split(/\s+/).slice(1), settings.memory !== false)); continue; }
   if (line === "/agents") { const { describeAgents } = await import("./agents.ts"); console.log(describeAgents(ctx.agents || [])); continue; }
-  if (line === "/diff") { const d = sessionDiff(ctx); console.log(d ? colorize(d) : "No changes yet."); continue; }
+  if (line === "/diff") { const d = diffView(ctx); console.log(d ? colorize(d) : "No changes yet."); continue; }
   if (line === "/jobs") { console.log(ctx.bg.list() + "\nSaved jobs (keep running after you exit):\n" + describeJobs(root)); continue; }
   if (line === "/todo" || line === "/todos") { console.log(ctx.todos?.length ? renderTodos(ctx.todos) : "No todo list in this chat yet. The AI makes one for long tasks with several steps."); continue; }
   if (line === "/sessions" || line.startsWith("/sessions ")) {
