@@ -972,7 +972,7 @@ if (prompt) {
   }
   finished(r);
   if (STREAM) { const code = r.stopped === "finished" || r.stopped === "answered" ? 0 : 1; if (r.proof) emit({ type: "proof", ...r.proof }); emit({ type: "result", text: r.summary, stats: r.stats ?? null, exit: code }); streamDone = true; }
-  else if (JSON_OUT) console.log(JSON.stringify({ summary: r.summary, session: sessionId, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, ranTests: r.ranTests, commands: r.commands, declined: r.declined, usage: r.usage, check: r.check ?? null, todos: ctx.todos || [], stats: r.stats ?? null, ...(r.proof ? { proof: r.proof } : {}) }));
+  else if (JSON_OUT) { for (const n of r.rulesCut || []) console.error("(rules: " + n + ")"); console.log(JSON.stringify({ summary: r.summary, session: sessionId, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, ranTests: r.ranTests, commands: r.commands, declined: r.declined, usage: r.usage, check: r.check ?? null, todos: ctx.todos || [], stats: r.stats ?? null, ...(r.proof ? { proof: r.proof } : {}) })); }
   else console.log("\n" + r.summary + "\n" + report(r));
   if (!stay) { rl?.close(); process.exit(r.stopped === "finished" || r.stopped === "answered" ? 0 : 1); }
   ctx.allowed = undefined;
@@ -1067,7 +1067,7 @@ for (;;) {
   if (line === "/todo" || line === "/todos") { console.log(ctx.todos?.length ? renderTodos(ctx.todos) : "No todo list in this chat yet. The AI makes one for long tasks with several steps."); continue; }
   if (line === "/sessions" || line.startsWith("/sessions ")) {
     const r = chatSessionsCommand(root, line.split(/\s+/).slice(1), sessionId);
-    if (r.switchTo || r.fresh) { persist(); clearRunning(root, sessionId); sessionId = r.switchTo?.id || newSessionId(); ctx.chatRequest = undefined; history = r.switchTo && healMessages(r.switchTo.messages); cutOff = r.switchTo?.open; ctx.todos = r.switchTo?.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (r.switchTo?.model) model = r.switchTo.model; if (r.switchTo) markRunning(root, sessionId); }
+    if (r.switchTo || r.fresh) { persist(); clearRunning(root, sessionId); sessionId = r.switchTo?.id || newSessionId(); ctx.chatRequest = undefined; history = r.switchTo && healMessages(r.switchTo.messages); cutOff = r.switchTo?.open; ctx.rulesText = undefined; ctx.rulesNamed = undefined; ctx.todos = r.switchTo?.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (r.switchTo?.model) model = r.switchTo.model; if (r.switchTo) markRunning(root, sessionId); }
     console.log(r.text + openNote(r.switchTo)); continue;
   }
   if (line === "/voice" || line.startsWith("/voice ")) {
@@ -1081,7 +1081,7 @@ for (;;) {
     if (!ref) { console.log(describeSessions(root) + "\nType /resume <number> to open one."); continue; }
     const s2 = loadSession(root, ref);
     if (!s2) { console.log("No such chat."); continue; }
-    history = healMessages(s2.messages); cutOff = s2.open; sessionId = s2.id; ctx.todos = s2.todos; ctx.chatRequest = undefined; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (s2.model) model = s2.model; console.log("Continuing: " + s2.title + openNote(s2)); continue;
+    history = healMessages(s2.messages); cutOff = s2.open; ctx.rulesText = undefined; ctx.rulesNamed = undefined; sessionId = s2.id; ctx.todos = s2.todos; ctx.chatRequest = undefined; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (s2.model) model = s2.model; console.log("Continuing: " + s2.title + openNote(s2)); continue;
   }
   if (line === "/plugins") { console.log(describePlugins(listPlugins(root), (await import("./plugins.ts")).blockedPlugins(root))); continue; }
   if (line === "/commands") { console.log(describeCommands(loadCommands(root))); continue; }

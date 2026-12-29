@@ -11,7 +11,7 @@ import { SECRET_LIKE } from "./perm.ts";
 import { wordsOf } from "./cmdscan.ts";
 import { worthChecking } from "./checks.ts";
 
-declare module "./tools.ts" { interface Ctx { /** What really ran in this session (proof.ts); helpers share it. */ proof?: ProofLog } }
+declare module "./tools.ts" { interface Ctx { /** What really ran in this session (proof.ts); helpers share it. */ proof?: ProofLog; /** The rules text in the chat's system message, and what was said about files that did not fit (agent.ts). */ rulesText?: string; rulesNote?: string; /** #name rules the person asked for in this chat. */ rulesNamed?: Set<string> } }
 
 export type RunKind = "test" | "build" | "check";
 export interface Counts { passed: number; failed: number; skipped: number }
