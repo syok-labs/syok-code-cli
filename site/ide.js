@@ -93,6 +93,7 @@ function parseQuery(search) {
   if (path && path.length <= 500 && path.indexOf("..") < 0) q.path = path;
   return q;
 }
+function isTokenShape(v) { return /^[A-Za-z0-9_]{20,255}$/.test(v); }
 function encPath(p) { return String(p).split("/").map(encodeURIComponent).join("/"); }
 
 function initIde() {
@@ -128,11 +129,11 @@ function initIde() {
   }
   function httpMsg(r, data) {
     var m = data && data.message ? String(data.message) : "";
-    if (r.status === 401) return "GitHub did not accept your token. Add a new one in the app page.";
+    if (r.status === 401) return "GitHub did not accept your token. Press Change token above and paste a new one.";
     if (r.status === 403 || r.status === 429) {
       if (r.headers.get("x-ratelimit-remaining") === "0") {
         var t = +r.headers.get("x-ratelimit-reset");
-        return "GitHub rate limit reached." + (t ? " Try again after " + new Date(t * 1000).toLocaleTimeString() + "." : "") + (token ? "" : " Adding a token in the app page raises the limit.");
+        return "GitHub rate limit reached." + (t ? " Try again after " + new Date(t * 1000).toLocaleTimeString() + "." : "") + (token ? "" : " Press Add a GitHub token above to raise the limit.");
       }
       return "GitHub said no (403). " + (token ? "Your token may not have access to this repository." : "This needs a token with access.");
     }
@@ -149,11 +150,45 @@ function initIde() {
     $("repo-name").textContent = S.repo;
     $("ref-name").textContent = S.ref ? "@ " + S.ref : "";
     $("gh-open").href = q.pr && !S.fork ? "https://github.com/" + q.repo + "/pull/" + q.pr : ghUrl();
-    var tl = $("tokline");
-    if (!token) { tl.hidden = false; tl.innerHTML = 'Add a GitHub token in the <a href="/syok-code/app">app page</a> to edit. You can still read public repositories.'; }
-    else tl.hidden = true;
+    $("tok-text").textContent = token ? "A GitHub token is saved in this browser." : "You can read public repositories. Editing needs a token.";
+    $("tok-btn").textContent = token ? "Change token" : "Add a GitHub token";
   }
   function canEdit() { return !!token && !S.fork; }
+
+  // ---- the editor's own token box
+  function tokenForm(open) {
+    $("tok-form").hidden = !open; $("tok-btn").setAttribute("aria-expanded", String(open));
+    $("tok-in").value = ""; $("tok-out").textContent = "";
+    $("tok-forget").hidden = !token;
+    (open ? $("tok-in") : $("tok-btn")).focus();
+  }
+  // Applies a saved or removed token to what is on screen. The text in the editor is not touched.
+  function setToken(t) {
+    token = t; showHead();
+    if (!canEdit()) $("commit-form").hidden = true;
+    if (S.file) {
+      ta.readOnly = !canEdit(); $("btn-commit").disabled = !canEdit();
+      $("file-name").textContent = S.file.path + (canEdit() ? "" : "  (read only)");
+    }
+    tokenForm(false);
+    say(t ? "Token saved in this browser." : "Token removed from this browser.");
+    if (S.failed) load(); else if (S.failedPath) openFile(S.failedPath);
+  }
+  $("tok-btn").addEventListener("click", function () { tokenForm($("tok-form").hidden); });
+  $("tok-cancel").addEventListener("click", function () { tokenForm(false); });
+  $("tok-form").addEventListener("keydown", function (ev) { if (ev.key === "Escape") tokenForm(false); });
+  $("tok-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var v = $("tok-in").value.trim();
+    if (!v) { $("tok-out").textContent = "Paste a token first."; return; }
+    if (!isTokenShape(v)) { $("tok-out").textContent = "That does not look like a GitHub token. Copy only the token itself: letters, numbers and _ with no spaces."; return; }
+    try { localStorage.setItem(TOKEN_KEY, v); } catch (e) { $("tok-out").textContent = "This browser would not save it."; return; }
+    setToken(v);
+  });
+  $("tok-forget").addEventListener("click", function () {
+    try { localStorage.removeItem(TOKEN_KEY); } catch (e) { $("tok-out").textContent = "This browser would not remove it."; return; }
+    setToken("");
+  });
 
   // ---- tree
   function rebuild() {
@@ -226,7 +261,7 @@ function initIde() {
       } else if (lazy) { note.hidden = false; note.textContent = "Folder by folder mode: open a folder to load it."; }
       else note.hidden = true;
       say(""); rebuild();
-    }, function (e) { say(e.message, true); });
+    }, function (e) { S.failed = true; say(e.message, true); });
   }
   $("tree").addEventListener("click", function (ev) {
     var el = ev.target.closest ? ev.target.closest(".tr") : null;
@@ -274,7 +309,7 @@ function initIde() {
   function openFile(path) {
     if (dirty() && !confirm("You have unsaved changes in this file. Discard them?")) return;
     $("commit-form").hidden = true; selectTab("edit");
-    S.file = null; $("file-name").textContent = path; $("dirty").hidden = true; say("Opening " + path + "...");
+    S.file = null; S.failedPath = ""; $("file-name").textContent = path; $("dirty").hidden = true; say("Opening " + path + "...");
     var other = '<p><a href="' + esc(ghUrl(path)) + '" target="_blank" rel="noopener">Open on GitHub</a></p>';
     history.replaceState(null, "", "?" + new URLSearchParams(Object.assign({ repo: q.repo }, q.pr ? { pr: q.pr } : { ref: S.ref }, { path: path })).toString());
     api("GET", "/repos/" + S.repo + "/contents/" + encPath(path) + "?ref=" + encodeURIComponent(S.ref)).then(function (d) {
@@ -287,7 +322,7 @@ function initIde() {
       S.file = { path: path, sha: d.sha, orig: text }; ta.value = text; ta.readOnly = !canEdit(); S.gutN = 0; updateGutter();
       $("file-name").textContent = path + (canEdit() ? "" : "  (read only)");
       $("btn-commit").disabled = !canEdit(); renderTree();
-    }, function (e) { showMsg('<p class="err"></p>'); $("msgbox").firstChild.textContent = e.message; say("", false); });
+    }, function (e) { S.failedPath = path; showMsg('<p class="err"></p>'); $("msgbox").firstChild.textContent = e.message; say("", false); });
   }
 
   // find
@@ -427,7 +462,7 @@ function initIde() {
     });
   }
   function loadPr() {
-    say("Loading pull request...");
+    say("Loading pull request..."); $("chips").textContent = "";
     api("GET", "/repos/" + q.repo + "/pulls/" + q.pr).then(function (pr) {
       S.pr = pr;
       var hr = pr.head.repo;
@@ -451,7 +486,7 @@ function initIde() {
         say(""); renderDiff(pr, r[0]); selectTab("diff");
         if (q.path) openFile(q.path);
       });
-    }).catch(function (e) { say(e.message, true); });
+    }).catch(function (e) { S.failed = true; say(e.message, true); });
   }
 
   // ---- start
@@ -467,11 +502,16 @@ function initIde() {
   }
   $("ide").hidden = false; showHead();
   if (q.error) { say(q.error, true); return; }
-  if (q.pr) { loadPr(); return; }
-  (S.ref ? api("GET", "/repos/" + S.repo).then(function (r) { S.def = r.default_branch; }) : api("GET", "/repos/" + S.repo).then(function (r) { S.def = r.default_branch; S.ref = r.default_branch; }))
-    .then(function () { showHead(); return loadTree(false); })
-    .then(function () { if (q.path) openFile(q.path); })
-    .catch(function (e) { say(e.message, true); });
+  load();
+  // Also run again after a token is saved, when the first try failed (a private repository).
+  function load() {
+    S.failed = false;
+    if (q.pr) { loadPr(); return; }
+    api("GET", "/repos/" + S.repo)
+      .then(function (r) { S.def = r.default_branch; S.ref = S.ref || r.default_branch; showHead(); return loadTree(false); })
+      .then(function () { if (q.path && !S.failed) openFile(q.path); })
+      .catch(function (e) { S.failed = true; say(e.message, true); });
+  }
 }
 if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", initIde);
-if (typeof module !== "undefined") module.exports = { b64ToUtf8: b64ToUtf8, utf8ToB64: utf8ToB64, buildTree: buildTree, parsePatch: parsePatch, newBranchName: newBranchName, parseQuery: parseQuery, isBinaryLike: isBinaryLike, fileLabel: fileLabel, esc: esc };
+if (typeof module !== "undefined") module.exports = { b64ToUtf8: b64ToUtf8, utf8ToB64: utf8ToB64, buildTree: buildTree, parsePatch: parsePatch, newBranchName: newBranchName, parseQuery: parseQuery, isBinaryLike: isBinaryLike, fileLabel: fileLabel, esc: esc, isTokenShape: isTokenShape, initIde: initIde };
