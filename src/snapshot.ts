@@ -119,7 +119,17 @@ class Store {
     for (let i = 0; i + 1 < p.length; i += 2) { const m = /^:(\d+) \d+ ([0-9a-f]+) /.exec(p[i]); if (m) out.push({ rel: p[i + 1], before: m[1] === "000000" ? null : { mode: m[1], oid: m[2] }, edited: false }); }
     return out;
   }
-  read(oid: string): Buffer { return this.git(["cat-file", "blob", oid]); }
+  read(oid: string): Buffer { return this.held.get(oid) || this.git(["cat-file", "blob", oid]); }
+  private held = new Map<string, Buffer>();
+  /** Get many contents with one question to git (one question each takes seconds on Windows); kept until drop(). */
+  fetch(oids: string[]) {
+    const want = [...new Set(oids)]; if (want.length < 3) return;
+    try {
+      const out = this.git(["cat-file", "--batch"], want.join("\n") + "\n"); let at = 0;
+      while (at < out.length) { const e = out.indexOf(10, at); if (e < 0) break; const m = /^([0-9a-f]+) blob (\d+)$/.exec(out.toString("latin1", at, e)); if (!m) { at = e + 1; continue; } this.held.set(m[1], out.subarray(e + 1, e + 1 + +m[2])); at = e + 2 + +m[2]; }
+    } catch { this.held.clear(); } // then one by one
+  }
+  drop() { this.held.clear(); }
   private clear(base: string) { // stores of projects not worked on for a week
     try { for (const n of readdirSync(base)) { const d = join(base, n); if (d === this.dir) continue; let t = 0; try { t = statSync(join(d, "used")).mtimeMs; } catch { try { t = statSync(d).mtimeMs; } catch { continue; } } if (Date.now() - t > 7 * DAY) rmSync(d, { recursive: true, force: true }); } } catch {}
   }
@@ -182,6 +192,10 @@ export function commandOriginals(c: Ctx, from = 0): Array<{ rel: string; before:
 }
 /** Put files back. `text`: from the edit tools (null = the file was not there). Files are removed first, then written, and nothing is written through a link. Returns what changed. */
 export function putBack(c: Ctx, want: Map<string, { text: string | null } | { was: Was | null }>, always = false): string[] {
+  const store = states.get(c.snapshots)?.store; store?.fetch([...want.values()].flatMap((w) => "was" in w && w.was?.oid ? [w.was.oid] : []));
+  try { return putFiles(c, want, always); } finally { store?.drop(); }
+}
+function putFiles(c: Ctx, want: Map<string, { text: string | null } | { was: Was | null }>, always: boolean): string[] {
   const st = stateOf(c), root = c.root, todo: Array<[string, Was | null]> = [], done: string[] = []; st.failed = [];
   for (const [rel, w] of want) {
     try {
