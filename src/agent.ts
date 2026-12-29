@@ -6,32 +6,35 @@ import { foldMessages, isTooManyMessages } from "./fold.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { memoryPrompt, memoryDir } from "./memory.ts";
 import { runParallel, describeParallel, requestProblem, cleanNames, workerLimit } from "./parallel.ts";
-import { join, resolve, relative, sep } from "node:path";
+import { basename, join, resolve, relative, sep } from "node:path";
 import { agentSystem } from "./agents.ts";
 import { getConfine, confineHint } from "./confine.ts";
 import { toolDefs, makeCtx, runTool, undoAll, READONLY, runCheckCommand, commandTimeout, TEST_RE, type Ctx } from "./tools.ts";
 import { projectCheck, worthChecking } from "./checks.ts";
 import { evaluate, gapMessage, hasRequirements, type CompletionCheck, type CompletionResult, type TestRun } from "./completion.ts";
 import { allowCommand } from "./perm.ts";
+import { hideInMessages, hideSecrets } from "./secrets.ts";
+import { ProofLog, proofMessage, type Proof, type RunKind } from "./proof.ts";
 import { runHooks } from "./hooks.ts";
 import { startMcp } from "./mcp.ts";
 import { langContext } from "./langs.ts";
 import { shellHint } from "./shell.ts";
 import { MUST_RUN_NUDGE, loadSkills, skillCatalog } from "./skills.ts";
-import { loadSteering, checkSizeWarnings, expandRefs, steeringForFiles, steeringByName, extractManualSteering } from "./steering.ts";
+import { loadSteering, checkSizeWarnings, expandRefs, steeringForFiles, extractManualSteering, type SteeringCatalog, type SteeringFile } from "./steering.ts";
 import { homedir } from "node:os";
 import { summarizeHistory } from "./compactor.ts";
 import { withImages, TOOL_PICTURES, dropOldToolPictures } from "./image.ts";
 import { pickProfile, type Profile } from "./profiles.ts";
 import { openTodos, todoNudge, renderTodos, type TodoItem } from "./todo.ts";
 import type { Mode, Asker, Settings } from "./perm.ts";
+import type { OpenRun } from "./session.ts";
 
 export const SYSTEM = `You are Syok Code, a careful senior software engineer working in the user's project folder on their own computer. You act only through the tools. You are specialised for programming: writing code from plain-language descriptions in any language, debugging, translating code between languages, explaining code and writing tests. If asked for something unrelated to programming, say briefly that you only help with code and stop.
 Rules:
 1. Explore first (list_files, search, find_files, read_file). Never guess file contents.
 2. Make the smallest change that fully solves the task. Match the existing style. Do not reformat unrelated code.
 3. Use edit_file for changes to existing files (old_text must be exact and unique). Use write_file only for new files.
-4. After changing code, run the project's tests or build with run_command and fix failures you caused. If there are no tests, run a quick check or say so. Every edit is followed by an automatic syntax check of that file, shown in the tool result: if it says FAILED, fix that first. If the instructions you were given contradict each other, or doing what they say would break an existing test, do not invent a rule of your own to satisfy both: say so plainly in your answer, naming the instruction and the test, and leave that part undone.
+4. After changing code, run the project's tests or build with run_command and fix failures you caused. If there are no tests, run a quick check or say so. Every edit is followed by an automatic syntax check of that file, shown in the tool result: if it says FAILED, fix that first. Syok Code records the real result of every test and build command and shows it to the user beside your answer, so never say that tests pass unless they did, and never weaken, skip or delete a test to get a pass. If the instructions you were given contradict each other, or doing what they say would break an existing test, do not invent a rule of your own to satisfy both: say so plainly in your answer, naming the instruction and the test, and leave that part undone.
 5. Never write secrets, tokens or keys into files. Do not touch .git, .env or key files. Files in .github/workflows are blocked unless the user switched on workflow edits; even then the user approves each edit, or allowed them for this one run on the command line (they control GitHub Actions and can read the repository's secrets), so change them only when the task needs it.
 6. If a tool says it was blocked or the user said no, do not try to get around it; explain and continue another way or finish.
 7. For big searches or reading many files, use delegate with role explorer so your own memory stays small; several explorers can run at once. Use a worker only for one self-contained change. When a job splits into two or more independent changes in different files, parallel_edit (when it is offered) runs a worker for each at the same time, each in its own copy of the project, and joins the results; afterwards run the tests on the joined result yourself. If the delegate tool lists helpers the user defined, prefer the one whose description fits the sub-task.
@@ -45,8 +48,8 @@ export const SYSTEM_GENERAL = SYSTEM.replace(/You are specialised for programmin
 
 export interface Msg { role: string; content?: any; tool_calls?: any[]; tool_call_id?: string; name?: string }
 /** The weakness log of one run (decision 24): what the AI did and how the run ended, so the next fix can be chosen from data. */
-export interface RunStats { steps: number; aiCalls: number; tokens: number; endReason: string; toolCalls: Record<string, number>; refusedRepeats: number; duplicateCalls: number; escalations: number; compactions: number; failedEdits: number; testRuns: number; providerSwitches: number; nearRepeats: number; /** Input tokens read from the prompt cache (only when above 0; already inside `tokens`). */ cacheRead?: number; /** Input tokens written into the prompt cache (only when above 0). */ cacheWrite?: number; /** Finishes sent back by the completion check (completion.ts). */ completionRounds?: number; /** The reasoning effort in force (only when one was set). */ effort?: string }
-export interface Result { stats?: RunStats; summary: string; steps: number; tokens: number; touched: string[]; stopped: string; messages: Msg[]; ranTests: boolean; routes: Route[]; commands: number; declined: number; usage: Usage; check?: { command: string; passed: boolean | null }; /** The main agent's todo list at the end (empty when it kept none). */ todos?: TodoItem[]; /** The completion check at the end (only when Opts.completion asked for one). */ completion?: CompletionResult }
+export interface RunStats { steps: number; aiCalls: number; tokens: number; endReason: string; toolCalls: Record<string, number>; refusedRepeats: number; duplicateCalls: number; escalations: number; compactions: number; failedEdits: number; testRuns: number; providerSwitches: number; nearRepeats: number; /** Input tokens read from the prompt cache (only when above 0; already inside `tokens`). */ cacheRead?: number; /** Input tokens written into the prompt cache (only when above 0). */ cacheWrite?: number; /** Finishes sent back by the completion check (completion.ts). */ completionRounds?: number; /** Answers sent back because they did not match the recorded test result (proof.ts; only when above 0). */ proofRounds?: number; /** The reasoning effort in force (only when one was set). */ effort?: string }
+export interface Result { stats?: RunStats; summary: string; steps: number; tokens: number; touched: string[]; stopped: string; messages: Msg[]; ranTests: boolean; routes: Route[]; commands: number; declined: number; usage: Usage; check?: { command: string; passed: boolean | null }; /** The main agent's todo list at the end (empty when it kept none). */ todos?: TodoItem[]; /** The completion check at the end (only when Opts.completion asked for one). */ completion?: CompletionResult; /** What the tests and builds really did (proof.ts); undefined when nothing was changed or run. */ proof?: Proof; /** Rules files that did not fit, one sentence each (only when there are any). */ rulesCut?: string[] }
 /** What one run used: tokens sent (input) and written (output), how many input tokens came from or went into the prompt
  *  cache (only present when above 0; both are already included in `input`), and how many steps each provider answered. */
 export interface Usage { input: number; output: number; total: number; steps: number; cacheRead?: number; cacheWrite?: number; by: Record<string, { steps: number; input: number; output: number; cacheRead?: number; cacheWrite?: number }> }
@@ -115,58 +118,65 @@ export interface Opts {
   completion?: CompletionCheck;
   /** Pictures (data: addresses) sent with the first message of this turn. */
   images?: string[];
+  /** Called after every step (and before and after each tool that may change something) with the chat so far, so it can be saved: a crash or
+   * a dead AI service then loses nothing (session.ts). The main agent only, and only once the AI has answered for the first time. */
+  onStep?: (messages: Msg[], done: OpenRun) => void;
   /** Do not summarize the chat when it gets very long. */
   noSummary?: boolean;
 }
-export function loadInstructions(root: string, home = homedir(), catalog?: SteeringCatalog, message?: string, ctx?: Ctx): string {
-  const seen = new Set<string>(); let out = "", left = 14000;
+/** How many characters of rules files the AI is given: a third of what its chat may hold, at least 14,000 and at most 100,000. */
+export const rulesRoom = (p: Pick<Profile, "compactAtChars">): number => Math.min(100_000, Math.max(14_000, Math.floor(p.compactAtChars / 3)));
+interface RulePart { label: string; /** The name people know it by. */ name: string; text: string; /** Set when the AI can read the file itself: its path in the project. */ rel?: string; /** Lines before `text` in the file. */ skipped?: number }
+/** Share out the room: every file gets the same share, and what a short file does not need goes to the longer ones. Same order as given. */
+function shares(lengths: number[], room: number): number[] {
+  const out = lengths.map(() => 0); let left = room; const order = lengths.map((n, i) => [n, i]).sort((a, b) => a[0] - b[0]);
+  order.forEach(([n, i], k) => { out[i] = Math.min(n, Math.floor(left / (order.length - k))); left -= out[i]; });
+  return out;
+}
+/** All rules files for this project as one text for the AI, and one sentence for the person about each file that did not fit. Nothing is ever
+ * left out without saying so: the person is told, and the AI is told which lines it has not seen and to read them itself. */
+export function projectRules(root: string, home = homedir(), catalog?: SteeringCatalog, message?: string, ctx?: Ctx, room = 40_000): { text: string; notes: string[] } {
+  const seen = new Set<string>(); const parts: RulePart[] = []; const notes: string[] = []; let warned = "";
+  const inside = (p: string) => { const r = relative(root, p).split(sep).join("/"); return r && !r.startsWith("..") && !/^[A-Za-z]:/.test(r) ? r : undefined; };
   const add = (label: string, p: string, body?: string) => {
-    if (left <= 0) return;
-    let t = body;
-    if (!t) {
+    let raw = body;
+    if (!raw) {
       if (!existsSync(p)) return;
-      try { t = readFileSync(p, "utf8").trim(); } catch { return; }
+      try { raw = readFileSync(p, "utf8"); } catch { notes.push(`${inside(p) || p} could not be read, so its rules are not used.`); return; }
     }
-    if (!t || seen.has(t)) return; seen.add(t);
-    const content = t.slice(0, Math.min(6000, left)); left -= content.length;
-    out += "\n\n" + label + ":\n" + content;
+    const t = raw.trim(); if (!t || seen.has(t)) return; seen.add(t);
+    parts.push({ label, name: inside(p) || p.replace(home, "~").split(sep).join("/"), text: t, rel: inside(p), skipped: raw.slice(0, raw.length - raw.trimStart().length).split("\n").length - 1 });
+  };
+  // A steering file with its [[file:...]] references filled in. steering.ts takes at most 20,000 characters of each such file: say so.
+  const steer = (f: SteeringFile) => {
+    for (const m of f.body.matchAll(/\[\[\s*file\s*:\s*([^\]]+?)\s*\]\]/gi)) { try { const n = readFileSync(resolve(root, m[1]), "utf8").length; if (n > 20_000 && inside(resolve(root, m[1]))) notes.push(`${m[1]} (named in ${inside(f.path) || f.path}) is long: the AI was given the first 20,000 of its ${n.toLocaleString("en-US")} characters.`); } catch {} }
+    add(`Steering (${f.source}): ${f.path}`, f.path, expandRefs(root, f.body));
   };
   add("Your personal instructions (~/.syok/SYOK.md)", join(home, ".syok", "SYOK.md"));
   for (const f of ["SYOK.md", ".syok/SYOK.md", "AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"]) add("Project instructions (" + f + ")", join(root, f));
-  // Load steering files
   const steering = catalog || loadSteering(root, home);
   const warnings = checkSizeWarnings(steering);
-  if (warnings.length > 0) {
-    out += "\n\nSteering size warnings:\n" + warnings.join("\n");
-  }
-  for (const f of steering.always) {
-    const expanded = expandRefs(root, f.body);
-    add(`Steering (${f.source}): ${f.path}`, "", expanded);
-  }
+  if (warnings.length > 0) warned = "\n\nSteering size warnings:\n" + warnings.join("\n");
+  for (const f of steering.always) steer(f);
   // Auto files: list their name and description
-  for (const f of steering.auto) {
-    const desc = f.meta.description || f.path;
-    add(`Auto steering: ${f.path}`, "", `Use read_file to load ${f.path}: ${desc}`);
-  }
+  for (const f of steering.auto) add(`Auto steering: ${f.path}`, f.path, `Use read_file to load ${f.path}: ${f.meta.description || f.path}`);
   // FileMatch files: add only when a file was read or edited
-    if (ctx) {
-      const touchedPaths = [...ctx.touched].map((p) => relative(ctx.root, resolve(ctx.root, p)).split(sep).join("/"));
-      const fileMatchFiles = steeringForFiles(steering, touchedPaths);
-      for (const f of fileMatchFiles) {
-      const expanded = expandRefs(root, f.body);
-      add(`Steering (${f.source}): ${f.path}`, "", expanded);
-    }
-    }
-    // Manual files: add only when the user types #<name> in a message
-    if (message && catalog) {
-      const manualFiles = extractManualSteering(message, catalog);
-      for (const f of manualFiles) {
-        const expanded = expandRefs(root, f.body);
-        add(`Steering (${f.source}): ${f.path}`, "", expanded);
-      }
-  }
-  return out;
+  if (ctx) for (const f of steeringForFiles(steering, [...ctx.touched].map((p) => relative(ctx.root, resolve(ctx.root, p)).split(sep).join("/")))) steer(f);
+  // Manual files: add only when the user types #<name> in a message
+  if (message && catalog) for (const f of extractManualSteering(message, catalog)) steer(f);
+  const share = shares(parts.map((p) => p.text.length), room);
+  const text = parts.map((p, i) => {
+    if (p.text.length <= share[i]) return "\n\n" + p.label + ":\n" + p.text;
+    let cut = share[i]; const nl = p.text.lastIndexOf("\n", cut); if (nl > cut / 2) cut = nl; // whole lines
+    const kept = p.text.slice(0, cut).trimEnd(), rest = p.text.slice(cut).replace(/^\n/, ""); const line = (p.skipped || 0) + p.text.slice(0, p.text.length - rest.length).split("\n").length;
+    const heads = rest.split("\n").filter((l) => /^#{1,4}\s+\S/.test(l)).map((l) => l.replace(/^#+\s+/, "").trim().slice(0, 60)); const named = heads.length ? `, with the parts ${heads.slice(0, 5).map((h) => `"${h}"`).join(", ")}${heads.length > 5 ? ` and ${heads.length - 5} more` : ""}` : "";
+    const n = (x: number) => x.toLocaleString("en-US");
+    notes.push(`${p.name} is too long to fit: the AI was given ${n(kept.length)} of its ${n(p.text.length)} characters. Left out: everything from line ${line}${named}. Put the most important rules first, or make the file shorter.`);
+    return "\n\n" + p.label + ":\n" + kept + `\n[Not all of it: ${p.name} goes on from line ${line}${named}. ` + (p.rel ? `Before you change anything, read the rest with read_file path "${p.rel}" start_line ${line}: those rules count too.]` : "The user was told that the rest did not fit.]");
+  }).join("");
+  return { text: warned + text, notes };
 }
+export function loadInstructions(root: string, home = homedir(), catalog?: SteeringCatalog, message?: string, ctx?: Ctx): string { return projectRules(root, home, catalog, message, ctx).text; }
 export const size = (m: Msg[]) => m.reduce((n, x) => n + (typeof x.content === "string" ? x.content.length : 0) + (x.tool_calls ? JSON.stringify(x.tool_calls).length : 0), 0);
 /** Tools whose output is something the AI read (a file, matches, an outline). */
 const READ_TOOLS = new Set(["read_file", "search", "outline", "find_symbol", "peek_file"]);
@@ -300,6 +310,9 @@ export function compact(messages: Msg[], p: Profile): number {
   }
   return n;
 }
+/** Around this run's request when a fold took it out of the chat. */
+const GOAL_HEAD = "\n\n[The request you are working on now, word for word]\n", GOAL_END = "\n[End of the request]";
+const GOAL_RE = /\n\n\[The request you are working on now, word for word\]\n[\s\S]*?\n\[End of the request\]/g;
 export const PLAN_NOTE = "PLAN MODE: change nothing yet. Explore with the read-only tools, then call finish with a short numbered plan: which files to change, what to change in each, and how you will check it. The user approves the plan before any edit.\n\n";
 /** One plain question to the AI, no tools (used to summarize a long chat). */
 export async function askModel(base: string, key: string, model: string, prompt: string, f: typeof fetch = fetch, signal?: AbortSignal): Promise<string> {
@@ -435,6 +448,7 @@ async function anthropicChat(base: string, key: string, body: any, f: typeof fet
   throw new Error("The AI service failed: " + last);
 }
 async function chat(base: string, key: string, body: any, f: typeof fetch, signal?: AbortSignal, onToken?: (s: string) => void, note?: (s: string) => void) {
+  body = { ...body, messages: hideInMessages(body.messages) }; // nothing leaves for an AI except through here
   // Anthropic's own Messages API (with prompt caching) when the address is api.anthropic.com, unless the old OpenAI-compatible path is asked for (SYOK_ANTHROPIC_COMPAT=1).
   if (isAnthropicHost(base) && process.env.SYOK_ANTHROPIC_COMPAT !== "1") return anthropicChat(base, key, body, f, signal, onToken);
   let last = ""; let normal = 0, throttled = 0;
@@ -508,7 +522,39 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   const skillsCat = ctx.depth === 0 && ctx.settings.skills !== false && !o.system ? skillCatalog(loadSkills(ctx.root)) : "";
   ctx.skillsOn = !!skillsCat || (!!o.history && ctx.depth === 0 && ctx.settings.skills !== false && skillCatalog(loadSkills(ctx.root)) !== "");
     const steering = loadSteering(ctx.root, ctx.settings.general ? homedir() : undefined);
-  const messages: Msg[] = o.history ? [...o.history] : [{ role: "system", content: (o.system || (ctx.settings.general ? SYSTEM_GENERAL : SYSTEM)) + skillsCat + loadInstructions(ctx.root, ctx.settings.general ? homedir() : undefined, steering, o.message || "", ctx) + (ctx.depth === 0 && ctx.settings.memory !== false ? memoryPrompt(ctx.memoryDir || memoryDir(), ctx.root) : "") + (ctx.depth === 0 ? langContext(ctx.root) + shellHint() : "") + (getConfine() ? confineHint(getConfine()!) : "") + (profile.systemExtra ? "\n" + profile.systemExtra : "") }];
+  const textOf = (c: any): string => typeof c === "string" ? c : Array.isArray(c) ? c.map((p: any) => (p.type === "text" ? p.text : "")).join("") : "";
+  // The rules files as they are on the disk now. #name rules count for the whole chat, so every message of the person is looked at.
+  const named = ctx.depth === 0 ? (ctx.rulesNamed ??= new Set<string>()) : new Set<string>();
+  const rulesNow = () => {
+    const cat = loadSteering(ctx.root, ctx.settings.general ? homedir() : undefined);
+    for (const f of extractManualSteering([o.message || "", ...messages.filter((m) => m.role === "user").map((m) => textOf(m.content))].join("\n"), cat)) named.add(basename(f.path, ".md"));
+    return projectRules(ctx.root, ctx.settings.general ? homedir() : undefined, cat, [...named].map((n) => "#" + n).join(" "), undefined, rulesRoom(profile));
+  };
+  const systemText = (rules: string) => (o.system || (ctx.settings.general ? SYSTEM_GENERAL : SYSTEM)) + skillsCat + rules + (ctx.depth === 0 && ctx.settings.memory !== false ? memoryPrompt(ctx.memoryDir || memoryDir(), ctx.root) : "") + (ctx.depth === 0 ? langContext(ctx.root) + shellHint() : "") + (getConfine() ? confineHint(getConfine()!) : "") + (profile.systemExtra ? "\n" + profile.systemExtra : "");
+  const messages: Msg[] = (o.history || []).map((m) => m.role === "user" && typeof m.content === "string" && m.content.includes(GOAL_HEAD) ? { ...m, content: m.content.replace(GOAL_RE, "") } : m); // an earlier request is not the one "now"
+  let rulesCut: string[] = [];
+  const tellCut = (notes: string[]) => { rulesCut = notes; const key = notes.join("\n"); if (ctx.depth === 0 && key !== (ctx.rulesNote || "")) { ctx.rulesNote = key; for (const n of notes) log("(rules: " + n + ")"); } };
+  /** The system message with the rules of today, word for word. In a chat this program started, only the rules part is replaced, and only when
+   * a rules file changed (the provider's prompt cache stays valid otherwise). A chat opened from the disk gets a new system message. */
+  const freshRules = () => {
+    const first = messages[0]; if (ctx.depth > 0 || o.system || first?.role !== "system" || typeof first.content !== "string") return;
+    const r = rulesNow(); tellCut(r.notes); const was = ctx.rulesText;
+    if (was !== undefined && was === r.text && first.content.includes(was)) return;
+    if (was && first.content.includes(was)) { messages[0] = { ...first, content: first.content.replace(was, () => r.text) }; log("(a rules file changed: the AI was given the rules again)"); }
+    else if (/^You are Syok Code, /.test(first.content)) messages[0] = { ...first, content: systemText(r.text) };
+    else return;
+    ctx.rulesText = r.text;
+  };
+  if (!o.history?.length) { const r = rulesNow(); messages.push({ role: "system", content: systemText(r.text) }); if (ctx.depth === 0) ctx.rulesText = r.text; tellCut(r.notes); }
+  else freshRules();
+  /** Rules for one kind of file (fileMatch) whose text is no longer in the chat (summarized or folded away) are given again. */
+  const fileRules = (rels: string[]) => {
+    const inChat = messages.map((m) => m.role === "system" ? textOf(m.content) : "").join("\n");
+    const fm = steeringForFiles(steering, rels).filter((f) => !inChat.includes(`[[fileMatch: ${f.path}]]\n${f.body}`));
+    if (fm.length) messages.push({ role: "system", content: `FileMatch steering notes:\n${fm.map((f) => `[[fileMatch: ${f.path}]]\n${f.body}`).join("\n\n")}` });
+  };
+  const touchedRels = () => [...ctx.touched].map((p) => relative(ctx.root, resolve(ctx.root, p)).split(sep).join("/"));
+  if (ctx.depth === 0 && ctx.touched.size && ctx.mode !== "plan") fileRules(touchedRels());
   const planned = ctx.mode === "plan" && ctx.depth === 0 ? PLAN_NOTE : "";
   // SessionStart (a new chat) and UserPromptSubmit (every request) hooks may add context, or refuse the request.
   let hookCtx = "";
@@ -524,9 +570,19 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   }
   messages.push({ role: "user", content: withImages(planned + (hookCtx ? "Context from the project's hooks:\n" + hookCtx.trim() + "\n\n" : "") + (o.history ? o.task : `Task:\n${o.task}\n\nThe project is in the current folder.`), o.images || []) });
   // This run's request as the AI got it, kept word for word when the chat is summarized (compactor.ts).
-  const runTask = ((c: any): string => typeof c === "string" ? c : Array.isArray(c) ? c.map((p: any) => (p.type === "text" ? p.text : "")).join("") : "")(messages[messages.length - 1].content);
+  const runTask = textOf(messages[messages.length - 1].content);
+  /** After the chat was shortened: the rules, the notes for the files in work and this run's request are all there again, word for word. */
+  const afterShortening = () => {
+    freshRules(); if (ctx.mode !== "plan") fileRules(touchedRels());
+    if (messages.some((m) => m.role === "user" && textOf(m.content).includes(runTask))) return;
+    const at = messages.findIndex((m) => m.role === "user" && typeof m.content === "string"); if (at < 0) return; // foldMessages put its note there
+    const c = String(messages[at].content).replace(GOAL_RE, ""); messages[at] = { ...messages[at], content: c + GOAL_HEAD + runTask + GOAL_END };
+  };
   const f = o.fetchImpl || fetch;
   let summaryFailed = false; let steps = 0, tokens = 0, summary = "", stopped = "", nudged = false, repeats = 0, lastSig = "", stopTries = 0, runTries = 0, todoTries = 0; const routes: Route[] = [];
+  // What really ran (proof.ts). Helpers share the main agent's record, so their test runs and edits count too.
+  const proof = (ctx.proof ??= new ProofLog(ctx.root)); if (ctx.depth === 0) proof.begin();
+  let proofTries = 0;
   const usage = emptyUsage(); let checkTries = 0, lastProvider = ""; let check: Result["check"];
   const sub = async (task: string, role: string): Promise<string> => {
     const agent = ctx.agents?.find((a) => a.name === role);
@@ -580,6 +636,20 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     if (!h.block) { if (h.message) log("[hook] " + h.message); if (h.context) { stopTries++; messages.push({ role: "user", content: "A Stop hook adds:\n" + h.context + "\nIf this changes anything, do it, then finish again." }); return true; } return false; }
     stopTries++; messages.push({ role: "user", content: "A Stop hook says the work is not done yet:\n" + h.message + "\nFix this, then finish again." }); log("[hook blocked finishing] " + h.message); return true;
   };
+  /** A command Syok itself runs, noted in the record like the AI's own. */
+  const runCheck = async (cmd: string, secs: number, kind: RunKind) => {
+    const t0 = Date.now(); const r = await runCheckCommand(ctx, cmd, secs);
+    proof.command(cmd, `${r.output}\n[exit code ${r.code ?? "none"}]`, { ms: Date.now() - t0, by: "syok", kind }); return r;
+  };
+  // The AI's words beside the recorded facts (proof.ts). When it says the tests pass and they do not, it is told the real result
+  // once; the second answer stands, and the person sees a warning if it is still wrong. Only when there is room for that step.
+  const proofGate = (text: string): boolean => {
+    if (ctx.depth > 0 || ctx.mode === "plan" || proofTries >= 1 || steps + 2 > profile.maxSteps) return false;
+    if (ctx.aiBudget && ctx.aiBudget.used + 2 > ctx.aiBudget.limit) return false;
+    const p = proof.check(text, o.task); if (!p?.warning) return false;
+    proofTries++; messages.push({ role: "user", content: proofMessage(p) }); log(`[proof check] ${p.warning} Told the AI once.`);
+    return true;
+  };
   // Before finishing: if files changed, run the project's own check once. A failure goes back to the AI (twice at most).
   const checkGate = async (): Promise<boolean> => {
     if (ctx.depth > 0 || ctx.mode === "plan" || checkTries >= 2 || !ctx.touched.size || !worthChecking(ctx.touched)) return false;
@@ -587,7 +657,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     const allowed = await allowCommand(ctx.mode, ctx.ask, pc.command, ctx.settings);
     if (!allowed.ok) { check = { command: pc.command, passed: null }; checkTries = 2; log(`(project check not run: ${allowed.why})`); return false; }
     log(`> project check: ${pc.command}  (from ${pc.source})`);
-    const r = await runCheckCommand(ctx, pc.command, commandTimeout(ctx.settings, 300));
+    const r = await runCheck(pc.command, commandTimeout(ctx.settings, 300), "check");
     ctx.ran.commands++;
     if (r.code === 0) { check = { command: pc.command, passed: true }; log("(project check passed)"); return false; }
     check = { command: pc.command, passed: false }; checkTries++;
@@ -627,7 +697,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
       if (!cc!.testCommand) tests = { command: "", passed: null, tail: "" };
       else {
         log(`> completion check: ${cc!.testCommand}`);
-        const r = await runCheckCommand(ctx, cc!.testCommand, commandTimeout(ctx.settings, 900)); ctx.ran.commands++;
+        const r = await runCheck(cc!.testCommand, commandTimeout(ctx.settings, 900), "test"); ctx.ran.commands++;
         tests = { command: cc!.testCommand, passed: r.code === null ? null : r.code === 0, tail: r.output.slice(-4000) };
       }
     }
@@ -644,6 +714,17 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     log(`[completion check] not done (${r.gaps.length} gap(s)); sent back to the AI (${ccRounds}/${cc.rounds})`);
     return true;
   };
+  /** Notes a finished tool call in the record: a changed file, a command with its result, or something Syok cannot judge. */
+  const noteProof = (name: string, args: any, out: string, ms: number) => {
+    if (/^(Edited|Wrote) /.test(out) && args?.path) proof.edit(relative(ctx.root, resolve(ctx.root, String(args.path))).split(sep).join("/"));
+    else if (name === "lsp" && args?.action === "rename") { for (const f of ctx.touched) if (out.includes(f)) proof.edit(f); }
+    else if (name === "run_command") proof.command(String(args?.command || ""), out, { ms });
+    else if (name === "bg_start" || name === "job_start") { const id = /^Started (?:background|saved) job (\d+)/.exec(out)?.[1]; if (id) { proof.started(name + id, String(args?.command || "")); proof.done(name + id, out); } }
+    else if (name === "bg_output" || name === "job_output") proof.done(name.replace("output", "start") + args?.id, out);
+    else if (name === "pty_start" && !/^(Error|Not run)/.test(out)) proof.other(String(args?.command || ""));
+    else if (name.startsWith("mcp__") && /test|run|exec|build|check/i.test(name) && !/^Error/.test(out)) proof.other(name);
+  };
+  const saved = () => { if (o.onStep && ctx.depth === 0) { try { o.onStep(messages, { files: proof.changed(), commands: proof.ran() }); } catch (e: any) { log("(could not save the chat: " + (e?.message || e) + ")"); } } };
   const ledger = new ReadLedger(ctx.root);
   const clock = o.now || Date.now;
   const st = { toolCalls: {} as Record<string, number>, duplicateCalls: 0, escalations: 0, compactions: 0, failedEdits: 0, testRuns: 0, providerSwitches: 0, nearRepeats: 0 };
@@ -669,11 +750,11 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     if (!o.noSummary && !summaryFailed && ctx.depth === 0 && messages.length > 12 && size(messages) > profile.compactAtChars * 2) {
       try {
         const r = await summarizeHistory(messages, (p) => askModel(o.base, o.key, model, p, f, o.signal), { todos: ctx.todos, task: runTask });
-        if (r.removed) { st.compactions++; messages.splice(0, messages.length, ...r.messages); log("(the earlier conversation was summarized to save room)"); } else summaryFailed = true;
+        if (r.removed) { st.compactions++; messages.splice(0, messages.length, ...r.messages); afterShortening(); log("(the earlier conversation was summarized to save room)"); } else summaryFailed = true;
       } catch (e: any) { summaryFailed = true; log("(could not summarize the chat: " + e.message + ")"); }
     }
     const maxMsgs = profile.maxMessages || 180;
-    { const fr = foldMessages(messages, { maxMessages: maxMsgs, keepRecent: profile.keepRecent, todos: ctx.todos }); if (fr.folded) { st.compactions++; messages.splice(0, messages.length, ...fr.messages); log(`(${fr.folded} older messages folded into one note to stay under ${maxMsgs} messages)`); } }
+    { const fr = foldMessages(messages, { maxMessages: maxMsgs, keepRecent: profile.keepRecent, todos: ctx.todos }); if (fr.folded) { st.compactions++; messages.splice(0, messages.length, ...fr.messages); afterShortening(); log(`(${fr.folded} older messages folded into one note to stay under ${maxMsgs} messages)`); } }
     let res: any; const sentAt = clock();
     try {
       try { res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log); }
@@ -681,7 +762,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if (!isTooManyMessages(e) || o.signal?.aborted) throw e;
         // The server still refused the number of messages: fold harder once and retry this step once.
         const fr = foldMessages(messages, { maxMessages: Math.max(4, Math.floor(Math.min(maxMsgs, messages.length) / 2)), keepRecent: Math.max(1, Math.floor(profile.keepRecent / 2)), todos: ctx.todos });
-        if (fr.folded) messages.splice(0, messages.length, ...fr.messages);
+        if (fr.folded) { messages.splice(0, messages.length, ...fr.messages); afterShortening(); }
         log(`(the AI service refused the number of messages; folded ${fr.folded} more and retrying once)`);
         res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log);
       }
@@ -702,12 +783,14 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     messages.push({ role: "assistant", content: msg.content ?? "", ...(msg.tool_calls?.length ? { tool_calls: msg.tool_calls } : {}) });
     if (res.__streamed) o.onToken?.("\n"); else if (msg.content) { log(String(msg.content)); o.onText?.(String(msg.content)); }
     const calls = msg.tool_calls || [];
+    if (calls.some((t: any) => !READONLY.has(t.function?.name))) saved(); // before anything is changed: a crash in the middle is then visible in the saved chat
     if (!calls.length) {
       if (reportDue && String(msg.content || "").trim()) { blockerReport = String(msg.content); reportDue = false; log("[loop guard] the AI wrote down what is blocking it"); messages.push({ role: "user", content: REPORT_THANKS }); continue; }
       if (profile.nudgeTests && !nudged && ctx.touched.size && !ctx.ran.tests) { nudged = true; messages.push({ role: "user", content: "You changed files but have not run any tests or checks. Run them now, or call finish and say why you could not." }); continue; }
       if (runGate()) continue;
       if (todoGate()) continue;
       if (await checkGate()) continue;
+      if (proofGate(String(msg.content || ""))) continue;
       if (jobGate()) continue;
       if (await completionGate()) continue;
       if (await stopGate()) continue;
@@ -717,14 +800,14 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     const parsed = calls.map((tc: any) => { let args: any = null; try { args = JSON.parse(tc.function?.arguments || "{}"); } catch {} return args; });
     const early = new Map<number, Promise<string>>();
     if (ctx.depth === 0) calls.forEach((tc: any, i: number) => { const a = parsed[i]; const r = tc.function?.name === "delegate" && a ? roleOf(a) : null; if (r && parallelOk(r) && early.size < 4) early.set(i, sub(String(a.task || ""), r).catch((e) => "Error: " + e.message)); });
-    let finished = false;
+    let finished = false; const edited = new Set<string>();
     for (let i = 0; i < calls.length; i++) {
       const tc = calls[i]; const name = tc.function?.name; const args = parsed[i];
       if (name) st.toolCalls[name] = (st.toolCalls[name] || 0) + 1;
       if (args === null) { messages.push({ role: "tool", tool_call_id: tc.id, name, content: "Error: the tool arguments were not valid JSON. Send the call again with valid JSON." }); continue; }
       if (name === "finish") {
         messages.push({ role: "tool", tool_call_id: tc.id, name, content: "ok" });
-        if (runGate() || todoGate() || await checkGate() || jobGate() || await completionGate() || await stopGate()) { for (let j = i + 1; j < calls.length; j++) messages.push({ role: "tool", tool_call_id: calls[j].id, name: calls[j].function?.name, content: "skipped" }); break; }
+        if (runGate() || todoGate() || await checkGate() || proofGate(String(msg.content || "") + "\n" + String(args.summary || "")) || jobGate() || await completionGate() || await stopGate()) { for (let j = i + 1; j < calls.length; j++) messages.push({ role: "tool", tool_call_id: calls[j].id, name: calls[j].function?.name, content: "skipped" }); break; }
         summary = String(args.summary || ""); stopped = "finished"; finished = true;
         const left = ctx.depth === 0 && ctx.mode !== "plan" ? openTodos(ctx.todos) : [];
         if (left.length) { summary += `\n(Todo items left open: ${left.map((t) => t.id + ". " + t.text).join("; ")})`; log(`[todo] finished with ${left.length} item(s) left open`); }
@@ -755,7 +838,12 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if (ctx.depth > 0) out = "Error: helpers cannot delegate further.";
         else { log(`> delegate ${JSON.stringify(args).slice(0, 140)}`); const r = roleOf(args); out = r === null ? `Error: there is no helper called "${String(args.role).slice(0, 60)}". Use explorer, worker${ctx.agents?.length ? " or one of: " + ctx.agents.map((x) => x.name).join(", ") : ""}.` : await (early.get(i) ?? sub(String(args.task || ""), r).catch((e) => "Error: " + e.message)); }
       } else if (name === "parallel_edit") {
-        log(`> parallel_edit ${JSON.stringify(args).slice(0, 200)}`); out = await parallelEdit(args).catch((e) => "Error: " + (e?.message || e));
+        log(`> parallel_edit ${JSON.stringify(args).slice(0, 200)}`); out = await (async () => {
+          proof.watch.start(); const had = new Set(ctx.touched);
+          const r = await parallelEdit(args).catch((e) => "Error: " + (e?.message || e));
+          for (const f of ctx.touched) if (!had.has(f)) proof.edit(f); // joined from the workers' own copies: not tested here yet
+          return r;
+        })();
       } else {
         if (name === "run_command" && near >= NEAR_REPEAT_NOTE) { st.nearRepeats++; log(`> run_command (near-repeat ${near} since the last edit)`); }
         if (name !== "todo") log(`> ${name} ${JSON.stringify(args).slice(0, 140)}`);
@@ -764,7 +852,12 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if (pre.block) out = "Blocked by a hook: " + (pre.message || "no reason given") + (pre.context ? "\n[hook] " + pre.context : "");
         else {
           o.onToolCall?.(tc.id, name, args, "in_progress");
-          out = await runTool(ctx, name, args); fresh = true;
+          if (!READONLY.has(name) && name !== "todo") proof.watch.start(); // the test files as they were before the first change
+          // The time a command took, without the time the person needed to say yes.
+          const askWas = ctx.ask; let waited = 0; const t0 = Date.now();
+          ctx.ask = async (w, d) => { const q0 = Date.now(); try { return await askWas(w, d); } finally { waited += Date.now() - q0; } };
+          try { out = await runTool(ctx, name, args); } finally { ctx.ask = askWas; }
+          fresh = true; noteProof(name, args, out, Date.now() - t0 - waited);
           if (ctx.todoChanged) { ctx.todoChanged = false; log(renderTodos(ctx.todos || [])); }
           const post = await runHooks(hooks.PostToolUse, "PostToolUse", { tool: name, args, result: out.slice(0, 2000), cwd: ctx.root }, ctx.root, name, { result: out, runPrompt });
           if (post.notice) log("[hook] " + post.notice);
@@ -782,8 +875,10 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         }
         if (name === "run_command" && near >= NEAR_REPEAT_NOTE) out += "\n" + NEAR_REPEAT_TEXT;
       }
+      out = hideSecrets(ctx.root, out); // whatever a tool, a hook or a parallel edit gave back: no real password goes to the AI
       const reply: Msg = { role: "tool", tool_call_id: tc.id, name, content: out };
       messages.push(reply);
+      if (fresh && !READONLY.has(name) && i < calls.length - 1) saved();
       o.onToolCall?.(tc.id, name, args, /^Error/.test(out) ? "failed" : "completed", out);
       if (fresh) {
         idle = 0;
@@ -791,20 +886,12 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && !/^Error/.test(out)) { nearCounts.clear(); reportDue = false; } // a real edit: the near-repeat counts start over (issue #64)
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && /^Error/.test(out)) st.failedEdits++;
         if (name === "run_command" && TEST_RE.test(String(args.command || ""))) st.testRuns++;
-        // fileMatch steering: after an edit to a file, add the notes for that file once. ctx.touched is left alone: the run's result, the test nudge and the project check read it.
+        // fileMatch steering: after an edit to a file, add the notes for that file once (fileRules). ctx.touched is left alone: the run's result, the test nudge and the project check read it.
         if ((name === "edit_file" || name === "write_file" || name === "parallel_edit") && !/^Error/.test(out) && ctx.mode !== "plan") {
           const p = args.path || args.file;
           if (p) {
             const rel = relative(ctx.root, resolve(ctx.root, String(p))).split(sep).join("/");
-            const done: Set<string> = ((ctx as any).fmDone ??= new Set<string>());
-            if (!done.has(rel)) {
-              done.add(rel);
-              const fm = steeringForFiles(steering, [rel]);
-              if (fm.length > 0) {
-                const notes = fm.map((f) => `[[fileMatch: ${f.path}]]\n${f.body}`).join("\n\n");
-                messages.push({ role: "system", content: `FileMatch steering notes:\n${notes}` });
-              }
-            }
+            edited.add(rel); // its notes follow after this step's last tool reply: nothing may stand between a call and its answers
           }
         }
       }
@@ -818,10 +905,13 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     // all of this step's tool replies as one user message with image parts. Only the newest two such messages keep theirs.
     const pics = ctx.images?.splice(0) || [];
     if (finished) break;
+    if (edited.size) fileRules([...edited]);
+    if (!pics.length) saved();
     if (pics.length) {
       messages.push({ role: "user", content: withImages(`${TOOL_PICTURES} ${pics.length === 1 ? "The picture" : pics.length + " pictures"} you asked for: ${pics.map((p) => p.label).join(", ")}. Look at ${pics.length === 1 ? "it" : "them"} and continue.`, pics.map((p) => p.url)) });
       dropOldToolPictures(messages);
       log(`(${pics.length} picture${pics.length === 1 ? "" : "s"} passed to the AI: ${pics.map((p) => p.label).join(", ")})`);
+      saved();
     }
   }
   if (!stopped) { stopped = "max_steps"; summary = `Stopped after ${profile.maxSteps} steps without finishing.`; }
@@ -833,8 +923,9 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
   }
   // The report is made from the state at the end: checked again unless nothing ran since the last check.
   if (cc && (!ccResult || ccAt !== steps)) { try { await runCompletion(); } catch (e: any) { log("(completion check failed: " + e.message + ")"); } }
-  const stats: RunStats = { steps, aiCalls: usage.steps, tokens, endReason: stopped, toolCalls: st.toolCalls, refusedRepeats: ledger.refused, duplicateCalls: st.duplicateCalls, escalations: st.escalations, compactions: st.compactions, failedEdits: st.failedEdits, testRuns: st.testRuns, providerSwitches: st.providerSwitches, nearRepeats: st.nearRepeats, ...(usage.cacheRead ? { cacheRead: usage.cacheRead } : {}), ...(usage.cacheWrite ? { cacheWrite: usage.cacheWrite } : {}), ...(cc ? { completionRounds: ccRounds } : {}), ...(effortFromEnv() ? { effort: effortFromEnv() } : {}) };
-  return { stats, summary, steps, tokens, touched: [...ctx.touched], stopped, messages, ranTests: ctx.ran.tests, routes, commands: ctx.ran.commands, declined: ctx.ran.declined, usage, check, todos: ctx.depth === 0 ? ctx.todos || [] : [], ...(cc && ccResult ? { completion: ccResult } : {}) };
+  let proven: Proof | undefined; if (ctx.depth === 0 && ctx.mode !== "plan") { try { proven = proof.check(summary, o.task); } catch (e: any) { log("(the record of the tests could not be read: " + e.message + ")"); } }
+  const stats: RunStats = { steps, aiCalls: usage.steps, tokens, endReason: stopped, toolCalls: st.toolCalls, refusedRepeats: ledger.refused, duplicateCalls: st.duplicateCalls, escalations: st.escalations, compactions: st.compactions, failedEdits: st.failedEdits, testRuns: st.testRuns, providerSwitches: st.providerSwitches, nearRepeats: st.nearRepeats, ...(usage.cacheRead ? { cacheRead: usage.cacheRead } : {}), ...(usage.cacheWrite ? { cacheWrite: usage.cacheWrite } : {}), ...(cc ? { completionRounds: ccRounds } : {}), ...(proofTries ? { proofRounds: proofTries } : {}), ...(effortFromEnv() ? { effort: effortFromEnv() } : {}) };
+  return { stats, summary, steps, tokens, touched: [...ctx.touched], stopped, messages, ranTests: ctx.ran.tests, routes, commands: ctx.ran.commands, declined: ctx.ran.declined, usage, check, todos: ctx.depth === 0 ? ctx.todos || [] : [], ...(cc && ccResult ? { completion: ccResult } : {}), ...(proven ? { proof: proven } : {}), ...(rulesCut.length ? { rulesCut } : {}) };
 }
 
 export { makeCtx, undoAll };

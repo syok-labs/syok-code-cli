@@ -16,13 +16,15 @@ import { pickProfile } from "./profiles.ts";
 import { MODES, type Mode, SECRET_LIKE } from "./perm.ts";
 import { loadSkills, addSkill, preview, buildSkillTask, uniqueSkills, skillLabel, type Skill } from "./skills.ts";
 import { currentShell } from "./shell.ts";
-import { newSessionId, saveSession, loadSession, describeSessions } from "./session.ts";
+import { newSessionId, saveSession, loadSession, describeSessions, healMessages, describeOpen, CARRY_ON, type OpenRun } from "./session.ts";
 import { markRunning, clearRunning, chatSessionsCommand, describeAll } from "./sessions-view.ts";
 import { takeCheckpoint, rewindTo, describeCheckpoints, type Checkpoint } from "./checkpoint.ts";
+import { undoNote } from "./snapshot.ts";
 import { loadCommands, renderCommand, describeCommands } from "./commands.ts";
 import { addPlugin, removePlugin, listPlugins, describePlugins, pluginSettings } from "./plugins.ts";
 import { extractImages } from "./image.ts";
 import { summarizeHistory } from "./compactor.ts";
+import { proofLines, proofMarkdown, ProofLog, type Proof } from "./proof.ts";
 import { idleCompactor, idleCompactOn, idleMinChars } from "./idle-compact.ts";
 import { reviewTask, openPr, realRun } from "./pr.ts";
 import { sandboxCall, sandboxExec, sandboxPut } from "./sandbox.ts";
@@ -40,7 +42,8 @@ const SPEC_DIR = ".syok/specs";
 // A failure that reaches the top (a refused AI call, a dropped connection) ends in one plain line and exit code 1: never a page of
 // minified source, a stack trace or Bun's crash notes (seen live on a Syok Bot computer, 4 Dec 2026). SYOK_DEBUG=1 keeps the stack.
 const plainFail = (e: any) => { if (streamOpen && !streamDone) { try { emit({ type: "result", text: "", stats: null, exit: 1 }); } catch {} streamDone = true; } _plainFail(e); };
-const _plainFail = (e: any) => { if (process.env.SYOK_DEBUG === "1") console.error(e); else console.error("error: " + String(e?.message ?? e).split("\n")[0]); process.exit(1); };
+const _plainFail = (e: any) => { if (process.env.SYOK_DEBUG === "1") console.error(e); else console.error("error: " + String(e?.message ?? e).split("\n")[0] + noteOnExit()); process.exit(1); };
+let noteOnExit = (): string => ""; // set once a task runs: what it had changed, and how to carry on
 process.on("uncaughtException", plainFail);
 process.on("unhandledRejection", plainFail);
 
@@ -207,7 +210,7 @@ Options:
   --no-stream           wait for the full answer instead of showing it as it is written
   --json                print the result as JSON (for tests and scripts)
   --output-format <text|json|stream-json>   text is the default; json = --json; stream-json (or --stream-json) prints one JSON event per line
-                        while the run happens (start, text, tool_call, tool_result, result); all human text goes to stderr
+                        while the run happens (start, text, tool_call, tool_result, proof, result); all human text goes to stderr
 Setup: run "syok setup". (Or set SYOK_BASE_URL, the Base URL from Syok, Home, API Keys, and SYOK_API_KEY, a syk_ key made on that page;
 or put {"base":"...","key":"..."} in ~/.syok/config.json.)
 In chat: /skills  /skill <name> <task>  (or /<name> <task>)  /gen /translate /debug /explain /test (same as above)  /diff (show every change so far)  /undo  /mode <m>  /model <m>  /effort [level]  /jobs  /usage (tokens and providers this session)  /help  /exit
@@ -475,7 +478,9 @@ if (process.argv[2] === "action") {
       c.bg.stopAll(); c.pty?.stopAll();
       const open = (res.todos || []).filter((x: any) => x.status !== "done").map((x: any) => x.id + ". " + x.text).join("; ");
       if (res.stats) console.log("Run log: " + JSON.stringify(res.stats));
-      return { summary: res.summary, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion, costUsd: costCap ? estimateCost(res.usage, st.prices) : undefined };
+      // The recorded facts go with the AI's words into the comment and the pull request: a warning first, the plain record after.
+      const record = proofMarkdown(res.proof); if (record) console.log(proofLines(res.proof).join("\n"));
+      return { summary: !record ? res.summary : res.proof?.warning ? record + "\n\n" + res.summary : res.summary + "\n\n" + record, stopped: res.stopped, steps: res.steps, touched: res.touched, usageLine: describeUsage(res.usage, st.prices), check: res.check, stats: res.stats, todos: open, completion: res.completion, costUsd: costCap ? estimateCost(res.usage, st.prices) : undefined };
   };
   const taskFile = arg("--task-file", "");
   if (taskFile) {
@@ -680,6 +685,7 @@ const ask = async (what: string, detail: string) => {
 };
 const log = (s: string) => { if (!JSON_OUT) console.log(s); };
 const ctx = makeCtx(root, mode, ask, settings, profile);
+ctx.notify = (s) => { if (!JSON_OUT) console.error("(" + s + ")"); }; // e.g. what undo cannot cover here: for the person, not the AI
 // Workflow-file edits: only from your own config or this run's flag (never the project's settings, never in GitHub Actions).
 ctx.workflowEdits = (await import("./setup.ts")).workflowEdits(mine, { flag: has("--allow-workflow-edits"), env: process.env });
 if (ctx.workflowEdits.flag && ctx.workflowEdits.cloud) console.error("(--allow-workflow-edits is ignored inside GitHub Actions: workflow files stay protected there.)");
@@ -778,7 +784,9 @@ if (process.argv[2] === "workflow") {
 }
 if (settings.mcpServers) ctx.mcp = await startMcp(settings.mcpServers, root, (s) => console.error(s));
 const cleanup = () => { ctx.bg.stopAll(); ctx.pty?.stopAll(); ctx.mcp.forEach((x) => x.stop()); ctx.lsp?.stopAll(); cleanupParallel(); };
-process.on("exit", cleanup); process.on("SIGINT", () => { cleanup(); process.exit(130); });
+process.on("exit", cleanup); const stopNow = (code: number) => { const n = noteOnExit(); if (n) console.error("\nStopped." + n); cleanup(); process.exit(code); };
+process.on("SIGINT", () => stopNow(130)); process.on("SIGTERM", () => stopNow(143));
+rl?.on("SIGINT", () => stopNow(130)); // in a terminal the input line gets Ctrl-C, not this program
 const onToken = STREAM ? (s: string) => { if (s.trim()) emit({ type: "text", text: s }); } : !JSON_OUT && !has("--no-stream") ? (s: string) => process.stdout.write(s) : undefined;
 const onText = STREAM ? (s: string) => { if (s.trim()) emit({ type: "text", text: s }); } : undefined;
 const calledIds = new Set<string>();
@@ -794,10 +802,12 @@ if (has("--no-checks")) settings.checks = false;
 // What this whole session used (every task, skill and helper added up); shown by /usage and after each task.
 const sessionUsage = emptyUsage();
 let lastSummary = ""; // what the last task ended with: sent along by /cloud as notes
+/** What Syok itself recorded about the tests and builds, under the AI's answer (proof.ts). A warning stands out in a terminal. */
+function proofText(p?: Proof): string { return proofLines(p).map((l) => (process.stdout.isTTY && !STREAM && /^(WARNING|LOOK AT)/.test(l) ? "\x1b[1;33m" + l + "\x1b[0m" : l) + "\n").join(""); }
 function report(r: Result, extra = ""): string {
   mergeUsage(sessionUsage, r.usage);
   const chk = r.check ? (r.check.passed === true ? `; project check passed (${r.check.command})` : r.check.passed === false ? `; PROJECT CHECK STILL FAILING (${r.check.command})` : `; project check not run (${r.check.command})`) : "";
-  return `(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"}${extra}${chk})\n(${describeUsage(r.usage, settings.prices)})`;
+  return `${proofText(r.proof)}(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"}${extra}${chk})\n(${describeUsage(r.usage, settings.prices)})`;
 }
 {
   // Hold the AI's commands inside the project folder.
@@ -826,20 +836,38 @@ let sessionId = resumed?.id || newSessionId();
 // The usage history ("syok usage"): one line per AI call with token counts only. Off with "usage_log": false or SYOK_USAGE_LOG=0.
 { const U = await import("./usage.ts"); U.setUsageContext({ session: sessionId, project: root, on: settings.usage_log !== false && cfg.usage_log !== false && (cfg.defaults || {}).usage_log !== false }); }
 if (resumed && !has("--model") && resumed.model) model = resumed.model;
-let history: Msg[] | undefined = resumed?.messages;
+let history: Msg[] | undefined = resumed ? healMessages(resumed.messages) : undefined;
 ctx.todos = resumed?.todos; // the AI's todo list comes back with the chat
 const cps: Checkpoint[] = [];
-const persist = () => { if (history?.length) { try { saveSession(root, { id: sessionId, model, mode, messages: history, todos: ctx.todos }); markRunning(root, sessionId); } catch {} } };
+let openRun: OpenRun | undefined; // the task that is running now, once it has done a step
+let saveFailed = false;
+let cutOff: OpenRun | undefined = resumed?.open, carried: OpenRun | undefined; // a task that was cut off and can be carried on; the one being carried on now
+const persist = () => { if (history?.length) { try { saveSession(root, { id: sessionId, model, mode, messages: history, todos: ctx.todos, open: openRun || cutOff }); markRunning(root, sessionId); saveFailed = false; } catch (e: any) { if (!saveFailed) console.error("(Could not save this chat: " + (e?.message || e) + ")"); saveFailed = true; } } };
+/** Every step of a task is saved as it happens (session.ts), so nothing is lost when the AI service or this program stops in the middle. */
+const onStep = (m: Msg[], done: OpenRun) => { history = [...m]; openRun = done; persist(); };
+const finished = (r: Result) => { history = r.messages; lastSummary = r.summary || lastSummary; openRun = cutOff = carried = undefined; persist(); };
+/** A task that stopped in the middle: what it had changed, and how to go on. "" when it had not done anything yet. */
+function stoppedNote(chat: boolean): string {
+  if (!openRun) return ""; const o = openRun, m = history || [];
+  return "\nThe task is not finished. What it had done before it stopped:\n" + describeOpen(o, m) + (saveFailed ? "\nThis chat could NOT be saved on the disk." : `\nThe chat is saved. To carry on from here: ${chat ? "type continue (or later: syok --continue). /undo puts the edited files back" : "syok --continue"}.`);
+}
+noteOnExit = () => stoppedNote(false);
+/** The chat goes on after such a stop: "continue" picks the task up again. */
+const failed = (e: any) => { console.log("Error: " + (e?.message || e) + stoppedNote(true)); if (history) history = healMessages(history); cutOff = openRun || carried || cutOff; openRun = carried = undefined; };
+/** The files of the cut-off task count as changed by the run that carries it on (checks and the proof line look at them). */
+const openNote = (s?: { open?: OpenRun; messages: Msg[] } | null) => s?.open ? "\nIts last task was cut off before it finished. It had done this:\n" + describeOpen(s.open, s.messages) + "\nType continue to carry on with it." : "";
+const carryOn = () => { if (!cutOff) return CARRY_ON; for (const f of cutOff.files) ctx.touched.add(f); (ctx.proof ??= new ProofLog(ctx.root)).carry.push(...cutOff.files); carried = cutOff; cutOff = undefined; return CARRY_ON; };
 process.on("exit", () => clearRunning(root, sessionId));
 const INIT_TASK = "Explore this project and create SYOK.md in the project root for future sessions: what the project is, how to build and test it (exact commands), the folder layout, code style rules you can see, and anything easy to get wrong. Keep it under 60 lines and do not invent facts. If SYOK.md already exists, improve it instead.";
 async function turn(text: string) {
+  if (cutOff && /^(please )?(continue|carry on|go on|resume)[.!]?$/i.test(text.trim())) text = carryOn();
   const im = extractImages(root, text); im.notes.forEach((n) => console.log("(" + n + ")"));
   takeCheckpoint(ctx, cps, text, history?.length || 0);
   try {
-    const r = await runAgent({ root, task: im.text, images: im.images, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, message: text });
-    history = r.messages; lastSummary = r.summary || lastSummary; persist();
+    const r = await runAgent({ root, task: im.text, images: im.images, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, onStep, message: text });
+    finished(r);
     console.log("\n" + r.summary + "\n" + report(r));
-  } catch (e: any) { console.log("Error: " + e.message); }
+  } catch (e: any) { failed(e); }
 }
 async function readStdin(): Promise<string> { const ch: Buffer[] = []; for await (const c of process.stdin) ch.push(c as Buffer); return Buffer.concat(ch).toString("utf8").trim(); }
 const VALUE_FLAGS = new Set(["--lang", "--to", "--out", "--cwd", "--model", "--mode", "--profile", "--max-steps", "-p", "--task-file", "--stop-by", "--stats-file", "--output-format", "--effort"]);
@@ -862,13 +890,13 @@ async function runSkill(sk: Skill, request: string, hist?: Msg[]) {
   if (!JSON_OUT) console.log(preview(sk) + `\n(commands run in ${currentShell().label})\n`);
   const saved = ctx.settings;
   if (sk.allowed.length && mode !== "auto" && await ask("this skill to run these commands without asking each time (this run only): " + sk.allowed.join(", "), preview(sk))) ctx.settings = { ...saved, allow: [...(saved.allow || []), ...sk.allowed] };
-  try { return await runAgent({ root, task: buildSkillTask(sk, request, root), base, key, model, mode, ask, settings: ctx.settings, profile, ctx, log, history: hist, onToken, mustRun: sk.needsRun, message: request }); }
+  try { return await runAgent({ root, task: buildSkillTask(sk, request, root), base, key, model, mode, ask, settings: ctx.settings, profile, ctx, log, history: hist, onToken, onStep, mustRun: sk.needsRun, message: request }); }
   finally { ctx.settings = saved; }
 }
-function skillReport(sk: Skill, r: { commands: number; declined: number; steps: number; touched: string[] }) {
+function skillReport(sk: Skill, r: { commands: number; declined: number; steps: number; touched: string[]; proof?: Proof }) {
   const parts = [`${r.steps} steps`, `commands run: ${r.commands}`, ...(r.declined ? [`not allowed: ${r.declined}`] : []), `files changed: ${r.touched.join(", ") || "none"}`];
   const warn = sk.needsRun && !r.commands && !r.declined ? "\nWARNING: this skill needs commands, but the AI ran none, so the skill did not do its job. Try again, or pick a stronger model with --model." : "";
-  return `(${parts.join(", ")})${warn}`;
+  return `${proofText(r.proof)}(${parts.join(", ")})${warn}`;
 }
 if (process.argv[2] === "sandbox") {
   const a = process.argv.slice(3).filter((x) => !x.startsWith("--")); const act = a[0] || "status";
@@ -906,7 +934,7 @@ if (process.argv[2] === "skills" || process.argv[2] === "skill") {
   const sk = loadSkills(root).get(pos[0].toLowerCase());
   if (!sk) { console.error(`No skill named "${pos[0]}". Your skills:\n` + listSkills()); process.exit(2); }
   const r = await runSkill(sk, pos.slice(1).join(" "));
-  if (JSON_OUT) console.log(JSON.stringify({ summary: r.summary, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, commands: r.commands, declined: r.declined }));
+  if (JSON_OUT) console.log(JSON.stringify({ summary: r.summary, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, commands: r.commands, declined: r.declined, ...(r.proof ? { proof: r.proof } : {}) }));
   else console.log("\n" + r.summary + "\n" + skillReport(sk, r));
   rl?.close(); process.exit(r.stopped === "finished" || r.stopped === "answered" ? 0 : 1);
 }
@@ -927,23 +955,26 @@ if (KINDS.includes(sub)) {
   prompt = b.task; readOnlyRun = b.readOnly;
 }
 if (prompt === "-" || (!prompt && !rl && !KINDS.includes(sub) && !has("--voice"))) prompt = await readStdin();
+if (!prompt && !rl && cutOff && (process.argv[2] || "").startsWith("-")) prompt = CARRY_ON; // syok --continue without a terminal: the cut-off task goes on
+if (cutOff && !JSON_OUT) console.error("The last task of this chat was cut off before it finished. It had done this:\n" + describeOpen(cutOff, resumed!.messages));
 { // a one-off task may be one of your own commands, exactly as in the chat:  syok -p "/commit"
   const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec((prompt || "").trim()); const own = m ? loadCommands(root).get(m[1].toLowerCase()) : undefined;
   if (m && own) prompt = renderCommand(own, (m[2] || "").trim());
 }
 if (prompt) {
+  if (cutOff) { const t = carryOn(); if (/^(please )?(continue|carry on|go on|resume)[.!]?$/i.test(prompt.trim())) prompt = t; }
   if (readOnlyRun) ctx.allowed = READONLY;
   const im = extractImages(root, prompt); im.notes.forEach((n) => console.error("(" + n + ")"));
   const stopBy = stopByOf(arg("--stop-by", "") || process.env.SYOK_STOP_BY || "");
   if (STREAM) { streamOpen = true; emit({ type: "start", model, cwd: root, version: VERSION }); }
-  const r = await runAgent({ root, task: im.text, images: im.images, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, onText, onToolCall, deadline: stopBy || undefined, message: prompt });
+  const r = await runAgent({ root, task: im.text, images: im.images, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, onText, onToolCall, onStep, deadline: stopBy || undefined, message: prompt });
   if (r.stats) {
     const sf = arg("--stats-file", ""); if (sf) { try { writeFileSync(resolve(sf), JSON.stringify(r.stats, null, 2) + "\n"); } catch (e: any) { console.error("Could not write the run log to " + sf + ": " + e.message); } }
     const { writeJobSummary } = await import("./action.ts"); writeJobSummary(process.env, r.stats);
   }
-  history = r.messages; lastSummary = r.summary || lastSummary; persist();
-  if (STREAM) { const code = r.stopped === "finished" || r.stopped === "answered" ? 0 : 1; emit({ type: "result", text: r.summary, stats: r.stats ?? null, exit: code }); streamDone = true; }
-  else if (JSON_OUT) console.log(JSON.stringify({ summary: r.summary, session: sessionId, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, ranTests: r.ranTests, commands: r.commands, declined: r.declined, usage: r.usage, check: r.check ?? null, todos: ctx.todos || [], stats: r.stats ?? null }));
+  finished(r);
+  if (STREAM) { const code = r.stopped === "finished" || r.stopped === "answered" ? 0 : 1; if (r.proof) emit({ type: "proof", ...r.proof }); emit({ type: "result", text: r.summary, stats: r.stats ?? null, exit: code }); streamDone = true; }
+  else if (JSON_OUT) { for (const n of r.rulesCut || []) console.error("(rules: " + n + ")"); console.log(JSON.stringify({ summary: r.summary, session: sessionId, steps: r.steps, tokens: r.tokens, touched: r.touched, stopped: r.stopped, ranTests: r.ranTests, commands: r.commands, declined: r.declined, usage: r.usage, check: r.check ?? null, todos: ctx.todos || [], stats: r.stats ?? null, ...(r.proof ? { proof: r.proof } : {}) })); }
   else console.log("\n" + r.summary + "\n" + report(r));
   if (!stay) { rl?.close(); process.exit(r.stopped === "finished" || r.stopped === "answered" ? 0 : 1); }
   ctx.allowed = undefined;
@@ -968,7 +999,7 @@ if (process.argv[2] === "steering") {
         console.log("All steering files already exist. Nothing to do.");
       } else {
         const task = `Write ${names.filter((n) => !existing.includes(n)).join(", ")} steering files in .syok/steering from what you see in the project. Never overwrite an existing file; improve it instead.`;
-        const r = await runAgent({ root, task, base, key, model, mode: "ask", ask, settings, profile, ctx, log, history, onToken, message: line });
+        const r = await runAgent({ root, task, base, key, model, mode: "ask", ask, settings, profile, ctx, log, history, onToken, message: task });
         history = r.messages;
         console.log(r.summary);
       }
@@ -996,6 +1027,7 @@ if (has("--voice") && !rl) { const V = await import("./voice.ts"); const st = V.
 if (!rl) { console.error("No task given. Use -p \"task\" or run in a terminal."); process.exit(2); }
 console.log(`Syok Code in ${root}  (mode: ${mode}, model: ${model}). Type /help.`);
 if (resumed) { console.log("Continuing chat: " + resumed.title); markRunning(root, sessionId); }
+if (cutOff && !["n", "no"].includes((await rl.question("Carry on with that task now? [Y/n] ")).trim().toLowerCase())) await turn("continue");
 if (has("--voice")) { const V = await import("./voice.ts"); const vs = settings as any; const t = await V.voiceMessage(V.ttyIO(rl), { seconds: vs.voiceSeconds, model: vs.voiceModel, lang: vs.voiceLanguage }); if (t) await turn(t); }
 // Idle compaction (idle-compact.ts): only here, in the chat that waits for a person. One-off runs have left by now.
 const idle = !JSON_OUT && !STREAM && idleCompactOn(settings, cfg) ? idleCompactor({
@@ -1021,8 +1053,8 @@ for (;;) {
     const b = modeTask(slash[1] as Kind, words(slash[2]));
     if (b.error) { console.log(b.error); continue; }
     ctx.allowed = b.readOnly ? READONLY : undefined;
-    try { const r = await runAgent({ root, task: b.task, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, message: line }); history = r.messages; lastSummary = r.summary || lastSummary; persist(); console.log("\n" + r.summary + `\n(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"})`); }
-    catch (e: any) { console.log("Error: " + e.message); } finally { ctx.allowed = undefined; }
+    try { const r = await runAgent({ root, task: b.task, base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, onStep, message: line }); finished(r); console.log("\n" + r.summary + `\n${proofText(r.proof)}(${r.steps} steps, files changed: ${r.touched.join(", ") || "none"})`); }
+    catch (e: any) { failed(e); } finally { ctx.allowed = undefined; }
     continue;
   }
   if (line === "/cloud" || line.startsWith("/cloud ")) {
@@ -1037,8 +1069,8 @@ for (;;) {
   if (line === "/todo" || line === "/todos") { console.log(ctx.todos?.length ? renderTodos(ctx.todos) : "No todo list in this chat yet. The AI makes one for long tasks with several steps."); continue; }
   if (line === "/sessions" || line.startsWith("/sessions ")) {
     const r = chatSessionsCommand(root, line.split(/\s+/).slice(1), sessionId);
-    if (r.switchTo || r.fresh) { persist(); clearRunning(root, sessionId); sessionId = r.switchTo?.id || newSessionId(); ctx.chatRequest = undefined; history = r.switchTo?.messages; ctx.todos = r.switchTo?.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (r.switchTo?.model) model = r.switchTo.model; if (r.switchTo) markRunning(root, sessionId); }
-    console.log(r.text); continue;
+    if (r.switchTo || r.fresh) { persist(); clearRunning(root, sessionId); sessionId = r.switchTo?.id || newSessionId(); ctx.chatRequest = undefined; history = r.switchTo && healMessages(r.switchTo.messages); cutOff = r.switchTo?.open; ctx.rulesText = undefined; ctx.rulesNamed = undefined; ctx.todos = r.switchTo?.todos; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (r.switchTo?.model) model = r.switchTo.model; if (r.switchTo) markRunning(root, sessionId); }
+    console.log(r.text + openNote(r.switchTo)); continue;
   }
   if (line === "/voice" || line.startsWith("/voice ")) {
     const V = await import("./voice.ts"); const vs = settings as any;
@@ -1051,7 +1083,7 @@ for (;;) {
     if (!ref) { console.log(describeSessions(root) + "\nType /resume <number> to open one."); continue; }
     const s2 = loadSession(root, ref);
     if (!s2) { console.log("No such chat."); continue; }
-    history = s2.messages; sessionId = s2.id; ctx.todos = s2.todos; ctx.chatRequest = undefined; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (s2.model) model = s2.model; console.log("Continuing: " + s2.title); continue;
+    history = healMessages(s2.messages); cutOff = s2.open; ctx.rulesText = undefined; ctx.rulesNamed = undefined; sessionId = s2.id; ctx.todos = s2.todos; ctx.chatRequest = undefined; (await import("./usage.ts")).setUsageContext({ session: sessionId }); if (s2.model) model = s2.model; console.log("Continuing: " + s2.title + openNote(s2)); continue;
   }
   if (line === "/plugins") { console.log(describePlugins(listPlugins(root), (await import("./plugins.ts")).blockedPlugins(root))); continue; }
   if (line === "/commands") { console.log(describeCommands(loadCommands(root))); continue; }
@@ -1063,7 +1095,7 @@ for (;;) {
     if (!rw) { console.log("No checkpoint " + n + ".\n" + describeCheckpoints(cps)); continue; }
     history = history && rw.msgLen > 0 ? history.slice(0, rw.msgLen) : undefined; persist();
     if (rw.restored.length && ctx.sandboxPut) console.log([...new Set(await syncSandbox(ctx, rw.restored))].join("\n"));
-    console.log("Rewound to checkpoint " + n + ". " + (rw.restored.length ? "Restored: " + rw.restored.join(", ") : "No files needed restoring.")); continue;
+    console.log("Rewound to checkpoint " + n + ". " + (rw.restored.length ? "Restored: " + rw.restored.join(", ") : "No files needed restoring.")); { const n2 = undoNote(ctx); if (n2) console.log(n2); } continue;
   }
   if (line === "/compact" || line.startsWith("/compact ")) {
     if (!history || history.length < 8) { console.log("The chat is still short; nothing to compact."); continue; }
@@ -1075,15 +1107,15 @@ for (;;) {
     const before = ctx.mode; ctx.mode = "plan";
     try {
       takeCheckpoint(ctx, cps, "plan: " + t, history?.length || 0);
-      const r1 = await runAgent({ root, task: t, base, key, model, mode: "plan", ask, settings, profile, ctx, log, history, onToken, message: line }); history = r1.messages; persist();
+      const r1 = await runAgent({ root, task: t, base, key, model, mode: "plan", ask, settings, profile, ctx, log, history, onToken, onStep, message: line }); finished(r1);
       console.log("\n" + r1.summary);
       ctx.mode = before === "plan" ? "accept-edits" : before;
       if (await ask("carry out this plan (changes allowed in mode " + ctx.mode + ")", "")) {
         mode = ctx.mode;
-        const r2 = await runAgent({ root, task: "The user approved your plan. Carry it out now, then run the checks.", base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, message: line }); history = r2.messages; persist();
-        console.log("\n" + r2.summary + "\n(" + r2.steps + " steps, files changed: " + (r2.touched.join(", ") || "none") + ")");
+        const r2 = await runAgent({ root, task: "The user approved your plan. Carry it out now, then run the checks.", base, key, model, mode, ask, settings, profile, ctx, log, history, onToken, onStep, message: line }); finished(r2);
+        console.log("\n" + r2.summary + "\n" + proofText(r2.proof) + "(" + r2.steps + " steps, files changed: " + (r2.touched.join(", ") || "none") + ")");
       } else ctx.mode = before;
-    } catch (e: any) { ctx.mode = before; console.log("Error: " + e.message); }
+    } catch (e: any) { ctx.mode = before; failed(e); }
     continue;
   }
   const cm = /^\/([\w:-]+)(?=\s|$)\s*(.*)$/.exec(line);
@@ -1172,7 +1204,7 @@ for (;;) {
     }
     continue;
   }
-  if (line === "/undo") { const d = undoAll(ctx); console.log(d.length ? "Restored: " + d.join(", ") : "Nothing to undo."); if (d.length && ctx.sandboxPut) console.log([...new Set(await syncSandbox(ctx, d))].join("\n")); continue; }
+  if (line === "/undo") { const d = undoAll(ctx); console.log(d.length ? "Restored: " + d.join(", ") : "Nothing to undo."); { const n = undoNote(ctx); if (n) console.log(n); } if (d.length && ctx.sandboxPut) console.log([...new Set(await syncSandbox(ctx, d))].join("\n")); continue; }
   if (line === "/mode" || line.startsWith("/mode ")) { const w = line.slice(5).trim() as Mode; const nm = w || MODES[(MODES.indexOf(mode) + 1) % MODES.length]; if (!MODES.includes(nm)) { console.log("Modes: " + MODES.join(", ")); continue; } const em = (await import("./policy.ts")).enforceMode(nm); if (em.note) console.log(em.note); mode = em.mode as Mode; ctx.mode = mode; console.log("Mode: " + mode); continue; }
   if (line.startsWith("/model ")) { const nm = line.slice(7).trim(), mp = (await import("./policy.ts")).modelProblem(nm); if (mp) { console.log("Not changed: " + mp); continue; } model = nm; console.log("Model: " + model); continue; } // managed settings: a model the policy does not allow is refused here, not at the next step
   const sm = /^\/skills?(?=\s|$)\s*(.*)$/.exec(line), sx = /^\/([\w:-]+)(?=\s|$)\s*(.*)$/.exec(line);
@@ -1215,7 +1247,7 @@ for (;;) {
   const found = skName ? loadSkills(root).get(skName.toLowerCase()) : undefined;
   if (sm && !found) { console.log(`No skill named "${skName}". Your skills:\n` + listSkills()); continue; }
   if (found) {
-    try { const r = await runSkill(found, skRest, history); history = r.messages; lastSummary = r.summary || lastSummary; persist(); console.log("\n" + r.summary + "\n" + skillReport(found, r)); } catch (e: any) { console.log("Error: " + e.message); }
+    try { const r = await runSkill(found, skRest, history); finished(r); console.log("\n" + r.summary + "\n" + skillReport(found, r)); } catch (e: any) { failed(e); }
     continue;
   }
   const sc = /^\/schedule(?=\s|$)\s*(.*)$/.exec(line);

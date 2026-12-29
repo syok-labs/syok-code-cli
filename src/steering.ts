@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync, mkdirSync, writeFileSy
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, relative } from "node:path";
 import { splitFront } from "./skills.ts";
+import { hideFile, kindOnDisk } from "./secrets.ts";
 
 export { splitFront };
 
@@ -106,8 +107,8 @@ export function resolveFileRef(root: string, ref: string, maxChars = 20_000): st
   if (!existsSync(path) || !statSync(path).isFile()) {
     return `[unresolved reference: ${ref} (not a file)]`;
   }
-  const text = readFileSync(path, "utf8");
-  return text.slice(0, maxChars);
+  if (kindOnDisk(path)) return `[unresolved reference: ${ref} (refused: it holds passwords or keys)]`; // also through a link with a harmless name
+  return hideFile(root, path, readFileSync(path, "utf8")).slice(0, maxChars);
 }
 
 /** Resolve a folder reference #[[folder:...]] to a one-level listing of names, or [unresolved reference: ...] if it cannot be read. */
