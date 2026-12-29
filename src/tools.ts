@@ -7,7 +7,8 @@ import { spawnSync } from "node:child_process";
 import { spawnCommand, killTree, cleanEnv } from "./shell.ts";
 import { toolDisabled } from "./policy.ts";
 import { evaluate, describeRule } from "./rules.ts";
-import { editBlocked, clampMode, SECRET_LIKE, allowEdit, allowCommand, checkCommand, WORKFLOW_WARNING, type Mode, type Asker, type Settings, type WorkflowEdits } from "./perm.ts";
+import { editBlocked, clampMode, SECRET_LIKE, allowEdit, allowCommand, checkCommand, undoStops, undoQuestion, UNDO_WARNING, WORKFLOW_WARNING, type Mode, type Asker, type Settings, type WorkflowEdits } from "./perm.ts";
+import { irreversibleText } from "./danger.ts";
 import type { Profile } from "./profiles.ts";
 import { unifiedDiff } from "./diff.ts";
 import { Bg } from "./bg.ts";
@@ -44,6 +45,8 @@ export function commandTimeout(s: Settings, asked?: number): number {
   const def = Math.min(cap, Math.max(5, s.timeout_sec || 120));
   return Math.min(cap, Math.max(5, asked || def));
 }
+import { hideSecrets, hideFile, hideOutput, commandProblem, restoreSecrets, firstNote, hasStandIn, kindOnDisk, HIDDEN_NOTE } from "./secrets.ts";
+import { tracked, snapshotNotice, commandOriginals, forgetCommands, putBack } from "./snapshot.ts";
 import type { ToolServer as McpClient } from "./mcp.ts";
 
 const SKIP = new Set([".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".next", "target"]);
@@ -81,6 +84,7 @@ export const TOOLS = [
   fn("skill", "Open one of the user's skills (listed in your instructions under \"Skills you can use\") and get its full instructions. Call it before doing a task the skill is for, then follow it. Optional args = the details of what the user wants, as the skill expects them.", { name: { type: "string" }, args: { type: "string" } }, ["name"]),
 ];
 
+const CMD_TOOLS = new Set(["run_command", "bg_start", "job_start", "pty_start"]);
 export const WEB_TOOLS = new Set(["web_search", "web_fetch"]);
 export const PTY_TOOLS = new Set(["pty_start", "pty_send", "pty_read", "pty_stop"]);
 /** A command that runs tests or checks. */
@@ -110,7 +114,7 @@ export function sessionDiff(c: Ctx): string {
   }
   return out.join("\n\n");
 }
-export interface Ctx { /** The main chat's last answered model request: when it was sent, and the request of that run (idle-compact.ts). */ chatRequest?: { at: number; model: string; task: string }; /** Idle summaries made since the last run, counted in the next run's statistics. */ idleCompactions?: number; /** Where memory notes are kept, when not the usual place (tests). */ memoryDir?: string; /** Language helpers started for this project, if any. */ lsp?: LspSet; agents?: Agent[]; root: string; mode: Mode; ask: Asker; settings: Settings; profile: Profile; snapshots: Map<string, string | null>; touched: Set<string>; ran: { tests: boolean; commands: number; declined: number }; bg: Bg; /** Interactive terminals (made on first use). */ pty?: Pty; mcp: McpClient[]; depth: number; allowed?: Set<string>; web?: WebDeps; webOk?: { hosts: Set<string>; search: boolean }; sandbox?: (cmd: string, secs: number) => Promise<string>; sandboxPut?: (rel: string, content: string | null) => Promise<string>; /** The user has skills the AI may open by itself (the skill tool). */ skillsOn?: boolean; /** The main agent's todo list (saved with the chat). */ todos?: TodoItem[]; /** Set when the todo tool changed the list, so the loop can show it. */ todoChanged?: boolean; /** Workflow-file edits the user allowed (never from a project's settings); unset = blocked. */ workflowEdits?: WorkflowEdits; /** Pictures from view_image and tool servers, waiting to be shown to the AI after this step's tool results. */ images?: { label: string; url: string }[]; /** This job's budget of AI calls (action.maxAiCalls): one shared counter for the whole job, helpers included. */ aiBudget?: { limit: number; used: number }; /** This job's spend cap (action.maxCostUsd): one shared estimate in US dollars for the whole job, helpers included; `warned` stops the no-price warning after one line. */ costCap?: { limit: number; prices: Record<string, { in?: number; out?: number }>; warned: boolean } }
+export interface Ctx { /** Shows the person a one-line notice. Without it the notice is added to the tool's answer. */ notify?: (s: string) => void; /** The command the user has just approved although it cannot be undone. */ approved?: string; /** The main chat's last answered model request: when it was sent, and the request of that run (idle-compact.ts). */ chatRequest?: { at: number; model: string; task: string }; /** Idle summaries made since the last run, counted in the next run's statistics. */ idleCompactions?: number; /** Where memory notes are kept, when not the usual place (tests). */ memoryDir?: string; /** Language helpers started for this project, if any. */ lsp?: LspSet; agents?: Agent[]; root: string; mode: Mode; ask: Asker; settings: Settings; profile: Profile; snapshots: Map<string, string | null>; touched: Set<string>; ran: { tests: boolean; commands: number; declined: number }; bg: Bg; /** Interactive terminals (made on first use). */ pty?: Pty; mcp: McpClient[]; depth: number; allowed?: Set<string>; web?: WebDeps; webOk?: { hosts: Set<string>; search: boolean }; sandbox?: (cmd: string, secs: number) => Promise<string>; sandboxPut?: (rel: string, content: string | null) => Promise<string>; /** The user has skills the AI may open by itself (the skill tool). */ skillsOn?: boolean; /** The main agent's todo list (saved with the chat). */ todos?: TodoItem[]; /** Set when the todo tool changed the list, so the loop can show it. */ todoChanged?: boolean; /** Workflow-file edits the user allowed (never from a project's settings); unset = blocked. */ workflowEdits?: WorkflowEdits; /** Pictures from view_image and tool servers, waiting to be shown to the AI after this step's tool results. */ images?: { label: string; url: string }[]; /** This job's budget of AI calls (action.maxAiCalls): one shared counter for the whole job, helpers included. */ aiBudget?: { limit: number; used: number }; /** This job's spend cap (action.maxCostUsd): one shared estimate in US dollars for the whole job, helpers included; `warned` stops the no-price warning after one line. */ costCap?: { limit: number; prices: Record<string, { in?: number; out?: number }>; warned: boolean } }
 export function makeCtx(root: string, mode: Mode, ask: Asker, settings: Settings, profile: Profile): Ctx {
   return { root: resolve(root), mode: clampMode(mode), ask, settings, profile, snapshots: new Map(), touched: new Set(), ran: { tests: false, commands: 0, declined: 0 }, bg: new Bg(), mcp: [], depth: 0, webOk: { hosts: new Set(), search: false }, agents: settings.agents === false ? [] : loadAgents(resolve(root)) };
 }
@@ -213,8 +217,18 @@ export function reindentToFile(fileLines: string[], oldLines: string[], newText:
   return out.join("\n");
 }
 
-/** The permission rules (.syok/permissions.json) in front of every tool: deny stops it, ask asks even in auto mode, allow skips the usual question. */
+/** Every tool call goes through here: known secret values are hidden in whatever comes back (see secrets.ts). */
 export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
+  const out = await runRuled(c, name, a);
+  try {
+    const said = snapshotNotice(c), end = /\n\[exit code (-?\d+|none)\]$/.exec(out), add = said && !c.notify ? `\n(${said})` : ""; if (said) c.notify?.(said);
+    const text = !add ? out : end ? out.slice(0, end.index) + add + end[0] : out + add;
+    return firstNote(c.root, CMD_TOOLS.has(name) ? hideOutput(c.root, String(a?.command || ""), text) : hideSecrets(c.root, text));
+  }
+  catch (e: any) { return "Error: the result could not be checked for secret values, so it is not shown (" + String(e?.message || e).slice(0, 200) + ")."; }
+}
+/** The permission rules (.syok/permissions.json) in front of every tool: deny stops it, ask asks even in auto mode, allow skips the usual question. */
+async function runRuled(c: Ctx, name: string, a: any): Promise<string> {
   const v = c.settings.rules ? evaluate(c.settings.rules, name, a, c.root) : null;
   if (!v || v.decision === "none") return runToolInner(c, name, a);
   const why = describeRule(v.rule!);
@@ -222,13 +236,15 @@ export async function runTool(c: Ctx, name: string, a: any): Promise<string> {
   let ok = v.decision === "allow";
   if (v.decision === "ask") {
     if (c.mode === "plan") return `Error: plan mode: ${name} needs the user's approval (permission rule ${why}).`;
-    ok = await c.ask(`${name} (asked by the permission rule ${v.rule!.raw})`, JSON.stringify(a ?? {}).slice(0, 800));
+    const gone = CMD_TOOLS.has(name) ? undoStops(String(a?.command || ""), c.settings) : [];
+    ok = await c.ask(`${name} (asked by the permission rule ${v.rule!.raw})`, (gone.length ? undoQuestion(gone) + "\n" : "") + JSON.stringify(a ?? {}).slice(0, 800));
     if (!ok) return `The user did not allow this (permission rule ${why}).`;
+    if (gone.length) c.approved = String(a.command); // the question just answered carried the warning
   }
   if (!ok || c.mode === "plan") return runToolInner(c, name, a);
-  const orig = c.ask; // allowed (or just approved): the usual question is skipped, except the workflow-file warning, which is always asked
-  c.ask = async (w, d) => (d.includes(WORKFLOW_WARNING) ? orig(w, d) : true);
-  try { return await runToolInner(c, name, a); } finally { c.ask = orig; }
+  const orig = c.ask; // allowed (or just approved): the usual question is skipped, except the workflow-file warning and the cannot-be-undone warning, which are always asked
+  c.ask = async (w, d) => (d.includes(WORKFLOW_WARNING) || d.includes(UNDO_WARNING) ? orig(w, d) : true);
+  try { return await runToolInner(c, name, a); } finally { c.ask = orig; c.approved = undefined; }
 }
 async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
   try {
@@ -238,9 +254,10 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
       const [, srv, ...rest] = name.split("__");
       const m = c.mcp.find((x) => x.name === srv);
       if (!m) return `Error: no tool server named ${srv}.`;
+      if (hasStandIn(JSON.stringify(a ?? {})) && commandProblem(c.root, "[hidden:]")) return "Error: the call holds a [hidden:...] stand-in. Syok Code hid the real value from you, and a tool server would get or write the stand-in instead. Use edit_file for files, or refer to the value by its name.";
       if (c.mode !== "auto" && !(c.settings.allow || []).includes("mcp__" + srv) && !(await c.ask("use tool " + name, JSON.stringify(a).slice(0, 500)))) return "The user did not allow this tool.";
       const pics: string[] = [];
-      const text = cut(await m.call(rest.join("__"), a, pics), c.profile.maxToolChars);
+      const text = cut(hideSecrets(c.root, await tracked(c, null, () => m.call(rest.join("__"), a, pics))), c.profile.maxToolChars);
       if (pics.length) (c.images ||= []).push(...pics.map((url) => ({ label: name, url })));
       return text;
     }
@@ -265,10 +282,11 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use list_files or find_files.`;
         if (statSync(abs).isDirectory()) return `Error: ${rel} is a folder. Use list_files.`;
         if (statSync(abs).size > 2_000_000) return "Error: file is larger than 2 MB. Use peek_file (summary, patterns, sample, around, columns) or search.";
-        const lines = readFileSync(abs, "utf8").split("\n");
+        const secret = kindOnDisk(abs), whole = readFileSync(abs, "utf8"), shown = hideFile(c.root, abs, whole);
+        const lines = shown.split("\n");
         const s = Math.max(1, a.start_line || 1), e = Math.min(lines.length, a.end_line || lines.length);
         const body = lines.slice(s - 1, e).map((l, i) => `${String(s + i).padStart(5)}  ${l}`).join("\n");
-        return cut(body, c.profile.maxToolChars) + (e < lines.length && !a.end_line ? "" : "");
+        return cut(body, c.profile.maxToolChars) + (secret && shown !== whole ? "\n" + HIDDEN_NOTE : "");
       }
       case "search": {
         const { abs } = safePath(c, a.path || ".");
@@ -282,7 +300,8 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
           if (gre && !gre.test(f)) continue;
           let t: string; try { const p = resolve(c.root, f); if (statSync(p).size > 1_000_000) continue; t = readFileSync(p, "utf8"); } catch { continue; }
           if (t.includes("\0")) continue;
-          t.split("\n").forEach((l, i) => { if (out.length < 200 && re.test(l)) out.push(`${f}:${i + 1}:${l.slice(0, 200)}`); });
+          const p = resolve(c.root, f), secret = kindOnDisk(p); if (secret) t = hideFile(c.root, p, t);
+          t.split("\n").forEach((l, i) => { if (out.length < 200 && re.test(l)) out.push(`${f}:${i + 1}:${(secret ? l : hideSecrets(c.root, l)).slice(0, 200)}`); });
           if (out.length >= 200) break;
         }
         return out.length ? out.join("\n") : "No matches.";
@@ -322,6 +341,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         { const off = offLimits(c, abs); if (off) return off; }
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use list_files or find_files.`;
         const real = relative(realpathSync(c.root), realpathSync(abs)); if (real.startsWith("..") || isAbsolute(real)) return "Error: that file is a link to a place outside the project folder.";
+        if (kindOnDisk(abs) && statSync(abs).size < 1_000_000) { const t = readFileSync(abs, "utf8"), h = hideFile(c.root, abs, t); if (h !== t) return cut(h, c.profile.maxToolChars || 12000) + "\n" + HIDDEN_NOTE; }
         return cut(await peekFile(abs, rel, a), c.profile.maxToolChars || 12000);
       }
       case "outline": {
@@ -329,7 +349,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         { const off = offLimits(c, abs); if (off) return off; }
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use list_files or find_files.`;
         if (statSync(abs).isDirectory()) return `Error: ${rel} is a folder. Use list_files.`;
-        const text = readSmall(c.root)(rel); if (text === null) return "Error: that file is too large or is not text.";
+        const raw = readSmall(c.root)(rel), text = raw === null ? null : hideFile(c.root, abs, raw); if (text === null) return "Error: that file is too large or is not text.";
         return cut(describeOutline(rel, symbolOutline(text, rel), text.split("\n").length), c.profile.maxToolChars);
       }
       case "find_files": {
@@ -342,8 +362,9 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         { const off = ignoreFileEdit(c, abs) || offLimits(c, abs); if (off) return off; }
         const blocked = editBlocked(c.mode, c.workflowEdits, rel); if (blocked) return blocked;
         if (SECRET_LIKE.test(a.content || "")) return "Error: the content looks like a secret key or token. Not written.";
-        if (!(await allowEdit(c.mode, c.ask, rel, existsSync(abs) ? unifiedDiff(readFileSync(abs, "utf8"), a.content ?? "", rel) : "new file " + rel + "\n" + (a.content || "").slice(0, 1200), c.workflowEdits))) return "The user did not allow this change.";
-        snapshot(c, abs, rel); mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, a.content ?? ""); c.touched.add(rel);
+        const was = existsSync(abs) ? readFileSync(abs, "utf8") : null, back = restoreSecrets(c.root, a.content ?? "", was); if ("problem" in back) return "Error: " + back.problem;
+        if (!(await allowEdit(c.mode, c.ask, rel, was !== null ? hideSecrets(c.root, unifiedDiff(was, back.text, rel)) : "new file " + rel + "\n" + (a.content || "").slice(0, 1200), c.workflowEdits))) return "The user did not allow this change.";
+        snapshot(c, abs, rel); mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, back.text); c.touched.add(rel);
         return `Wrote ${rel} (${(a.content || "").split("\n").length} lines).` + (await afterEdit(c, abs, rel));
       }
       case "edit_file": {
@@ -352,8 +373,11 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         const blocked = editBlocked(c.mode, c.workflowEdits, rel); if (blocked) return blocked;
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use write_file to create it.`;
         if (SECRET_LIKE.test(a.new_text || "")) return "Error: the new text looks like a secret key or token. Not written.";
-        const text = readFileSync(abs, "utf8"); const old = a.old_text ?? "";
-        if (!old) return "Error: old_text is empty.";
+        const text = readFileSync(abs, "utf8");
+        if (!a.old_text) return "Error: old_text is empty.";
+        const oldBack = restoreSecrets(c.root, a.old_text, text); if ("problem" in oldBack) return "Error: " + oldBack.problem;
+        const newBack = restoreSecrets(c.root, a.new_text ?? "", text); if ("problem" in newBack) return "Error: " + newBack.problem;
+        const old = oldBack.text; if (a.new_text !== undefined) a = { ...a, new_text: newBack.text };
         let next: string;
         const count = text.split(old).length - 1;
         if (count === 1 || (count > 1 && a.replace_all)) next = a.replace_all ? text.split(old).join(a.new_text) : text.replace(old, () => a.new_text);
@@ -363,39 +387,48 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
           if (!f) { const first = old.split("\n").find((l) => l.trim()) || ""; const at = first.trim() ? text.split("\n").findIndex((l) => l.includes(first.trim())) : -1; return `Error: old_text was not found in ${rel}.` + (at >= 0 ? ` A similar line exists at line ${at + 1}; read the file again and copy the text exactly.` : " Read the file again and copy the text exactly."); }
           next = text.slice(0, f.start) + reindentToFile(f.fileLines, f.oldLines, a.new_text) + text.slice(f.end);
         }
-        if (!(await allowEdit(c.mode, c.ask, rel, unifiedDiff(text, next, rel), c.workflowEdits))) return "The user did not allow this change.";
+        if (!(await allowEdit(c.mode, c.ask, rel, hideSecrets(c.root, unifiedDiff(text, next, rel)), c.workflowEdits))) return "The user did not allow this change.";
         snapshot(c, abs, rel); writeFileSync(abs, next); c.touched.add(rel);
         return `Edited ${rel}.` + (await afterEdit(c, abs, rel));
       }
       case "run_command": {
         const cmd = String(a.command || "");
+        { const no = commandProblem(c.root, cmd); if (no) { c.ran.declined++; return "Not run. " + no; } }
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
-        const p = await allowCommand(c.mode, c.ask, cmd, c.settings);
+        const p = await allowCommand(c.mode, c.ask, cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
         if (TEST_RE.test(cmd)) c.ran.tests = true;
         const secs = commandTimeout(c.settings, a.timeout_sec);
-        return c.sandbox ? await c.sandbox(cmd, secs) : await sh(c, cmd, secs);
+        return c.sandbox ? await c.sandbox(cmd, secs) : await tracked(c, cmd, () => sh(c, cmd, secs));
       }
       case "bg_start": {
         const cmd = String(a.command || "");
+        { const no = commandProblem(c.root, cmd); if (no) { c.ran.declined++; return "Not run. " + no; } }
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
-        const p = await allowCommand(c.mode, c.ask, cmd, c.settings);
+        const p = await allowCommand(c.mode, c.ask, cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
-        const id = c.bg.start(cmd, c.root);
-        await waitForFirstOutput(() => { const j = c.bg.jobs.get(id); return !!j && j.out.length > 0; }, () => { const j = c.bg.jobs.get(id); return !!j && j.code === null; });
+        const id = await tracked(c, cmd, async () => {
+          const id = c.bg.start(cmd, c.root);
+          await waitForFirstOutput(() => { const j = c.bg.jobs.get(id); return !!j && j.out.length > 0; }, () => { const j = c.bg.jobs.get(id); return !!j && j.code === null; });
+          return id;
+        });
         return `Started background job ${id}. Output so far:\n` + c.bg.output(id, 1500);
       }
       case "job_start": {
         const cmd = String(a.command || "");
+        { const no = commandProblem(c.root, cmd); if (no) { c.ran.declined++; return "Not run. " + no; } }
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
-        const p = await allowCommand(c.mode, c.ask, cmd, c.settings);
+        const p = await allowCommand(c.mode, c.ask, cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         c.ran.commands++;
         const mins = Math.max(0, Number(a.max_minutes) || 0);
-        const id = startJob(c.root, cmd, Math.round(mins * 60));
-        await waitForFirstOutput(() => { try { return statSync(join(c.root, ".syok", "jobs", String(id), "out.log")).size > 0; } catch { return false; } }, () => jobInfo(c.root, id)?.state === "running");
+        const id = await tracked(c, cmd, async () => {
+          const id = startJob(c.root, cmd, Math.round(mins * 60));
+          await waitForFirstOutput(() => { try { return statSync(join(c.root, ".syok", "jobs", String(id), "out.log")).size > 0; } catch { return false; } }, () => jobInfo(c.root, id)?.state === "running");
+          return id;
+        });
         return `Started saved job ${id}. It keeps running even if Syok Code exits. Log: .syok/jobs/${id}/out.log. Output so far:\n` + jobLog(c.root, id, 1500);
       }
       case "job_output": return a.id == null ? describeJobs(c.root) : jobLog(c.root, +a.id, a.tail || 4000);
@@ -406,26 +439,33 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         if (c.mode === "plan") return "Not run. Plan mode: interactive terminals are not available. Finish with your plan; the user approves it before anything changes.";
         const cmd = String(a.command || "").trim();
         if (!cmd) return "Error: give the command to start.";
+        { const no = commandProblem(c.root, cmd); if (no) { c.ran.declined++; return "Not run. " + no; } }
         { const hit = commandTouchesIgnored(loadIgnore(c.root), cmd, c.root); if (hit) { c.ran.declined++; return `Not run. ${hit} is listed in .syokignore, so it is off limits. (Syok Code only catches simple commands such as cat or grep with the file's path in them.)`; } }
         if (checkCommand(cmd, c.settings) === "deny") { c.ran.declined++; return "Not run. That command is blocked by Syok Code's safety rules."; }
         const bare = bareShell(cmd);
         if (bare) { c.ran.declined++; return `Not run. ${cmd.slice(0, 80)} would start ${bare}. A shell inside a terminal would let typed commands skip Syok Code's checks (and in ask mode, your approval of each command), so plain shells are refused. Run shell commands with run_command, and use pty_start for the program itself (for example: python3 -m pdb app.py).`; }
-        const p = await allowCommand(c.mode, (_w, d) => c.ask("start an interactive terminal", d + "\n(Once started, the AI types into it without asking again. What it types is checked: blocked commands, keys and shells are refused.)"), cmd, c.settings);
+        const p = await allowCommand(c.mode, (_w, d) => c.ask("start an interactive terminal", d + "\n(Once started, the AI types into it without asking again. What it types is checked: blocked commands, keys and shells are refused.)"), cmd, c.settings, c.approved === cmd);
         if (!p.ok) { c.ran.declined++; return "Not run. " + p.why; }
         const pty = (c.pty ||= new Pty());
-        const id = pty.start(cmd, c.root, a.cols, a.rows);
-        if (typeof id === "string") return id;
-        c.ran.commands++;
-        return `Started terminal ${id}. Type with pty_send id=${id}, read with pty_read id=${id}, stop with pty_stop id=${id}. Output so far:\n` + (await pty.read(id, { wait_ms: 1500 }));
+        return tracked(c, cmd, async () => {
+          const id = pty.start(cmd, c.root, a.cols, a.rows);
+          if (typeof id === "string") return id;
+          c.ran.commands++;
+          return `Started terminal ${id}. Type with pty_send id=${id}, read with pty_read id=${id}, stop with pty_stop id=${id}. Output so far:\n` + (await pty.read(id, { wait_ms: 1500 }));
+        });
       }
       case "pty_send": {
         const pty = c.pty; if (!pty || !pty.sessions.has(+a.id)) return `Error: no terminal ${a.id}. Start one with pty_start.`;
         const text = String(a.text ?? "");
+        if (hasStandIn(text) && commandProblem(c.root, text)) { c.ran.declined++; return "Not typed: [hidden:...] is only a stand-in for a value Syok Code hid from you. Ask the user to type it."; }
         const bad = typedProblem(pty.line(+a.id) + text, c.settings); // the whole line it makes, not only the new letters
         if (bad) { c.ran.declined++; return "Not typed: " + bad; }
-        return pty.send(+a.id, text, { enter: !!a.enter });
+        const line = pty.line(+a.id) + text, gone = undoStops(line, c.settings), what = gone[0]?.what || irreversibleText(line);
+        if (what && c.mode === "auto") { c.ran.declined++; return `Not typed: this cannot be undone (it would remove ${what}), so Syok Code does not type it by itself in auto mode. Do not look for another way: tell the user, who can do it in their own terminal.`; }
+        if (what && !(await c.ask("type this into the terminal", `${UNDO_WARNING} It would remove ${what}.\n${line.slice(0, 800)}`))) { c.ran.declined++; return "The user did not allow typing this."; }
+        return tracked(c, null, async () => pty.send(+a.id, text, { enter: !!a.enter }));
       }
-      case "pty_read": return a.id == null ? (c.pty?.list() || "No terminals.") : c.pty ? cut(await c.pty.read(+a.id, { wait_ms: a.wait_ms, max_chars: a.max_chars }), Math.max(c.profile.maxToolChars, 2000)) : `Error: no terminal ${a.id}.`;
+      case "pty_read": return a.id == null ? (c.pty?.list() || "No terminals.") : c.pty?.sessions.has(+a.id) ? cut(await tracked(c, null, () => c.pty!.read(+a.id, { wait_ms: a.wait_ms, max_chars: a.max_chars })), Math.max(c.profile.maxToolChars, 2000)) : `Error: no terminal ${a.id}.`;
       case "pty_stop": return c.pty ? c.pty.stop(+a.id) : `Error: no terminal ${a.id}.`;
       case "bg_output": return a.id == null ? c.bg.list() : c.bg.output(+a.id, 4000);
       case "bg_stop": return c.bg.stop(+a.id);
@@ -523,7 +563,7 @@ export async function runCheckCommand(c: Ctx, cmd: string, secs: number): Promis
   // With --sandbox the check runs where the commands run: in the sandbox.
   const raw = c.sandbox ? await c.sandbox(cmd, secs) : await sh(c, cmd, secs);
   const m = /\n?\[exit code (-?\d+|none)\]$/.exec(raw);
-  return { code: m && m[1] !== "none" ? +m[1] : null, output: m ? raw.slice(0, m.index) : raw };
+  return { code: m && m[1] !== "none" ? +m[1] : null, output: hideOutput(c.root, cmd, m ? raw.slice(0, m.index) : raw) };
 }
 function sh(c: Ctx, cmd: string, secs: number): Promise<string> {
   return new Promise((res) => {
@@ -534,17 +574,16 @@ function sh(c: Ctx, cmd: string, secs: number): Promise<string> {
     ch.stdout!.on("data", add); ch.stderr!.on("data", add);
     const kill = () => killTree(ch);
     const t = setTimeout(() => { if (!done) { kill(); out += `\n[stopped after ${secs} seconds]`; } }, secs * 1000);
-    ch.on("close", (code) => { done = true; clearTimeout(t); res(cut(out.trim(), c.profile.maxToolChars) + `\n[exit code ${code ?? "none"}]`); });
+    ch.on("close", (code) => { done = true; clearTimeout(t); res(cut(hideOutput(c.root, cmd, out.trim()), c.profile.maxToolChars) + `\n[exit code ${code ?? "none"}]`); });
     ch.on("error", (e) => { done = true; clearTimeout(t); res("Error: " + e.message); });
   });
 }
+/** Put every file back the way it was before this chat changed it: the AI's edits, and what its commands changed (see snapshot.ts; undoNote(c) says what that does not cover). */
 export function undoAll(c: Ctx): string[] {
-  const done: string[] = [];
-  for (const [rel, orig] of c.snapshots) {
-    const abs = resolve(c.root, rel);
-    if (orig === null) { try { unlinkSync(abs); } catch {} } else writeFileSync(abs, orig);
-    done.push(rel);
-  }
-  c.snapshots.clear(); c.touched.clear(); return done;
+  const want = new Map<string, any>(); for (const [rel, orig] of c.snapshots) want.set(rel, { text: orig });
+  const edits = putBack(c, want, true), later = new Map<string, any>();
+  for (const x of commandOriginals(c)) if (!x.edited) later.set(x.rel, { was: x.before });
+  const done = [...new Set([...edits, ...putBack(c, later)])];
+  forgetCommands(c); c.snapshots.clear(); c.touched.clear(); return done;
 }
 export { spawnSync };
