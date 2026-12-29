@@ -173,6 +173,8 @@ export function snapshotNotice(c: Ctx): string {
   return `/undo covers the AI's own edits here, but not what commands change: ${st.off}.`;
 }
 export const commandCount = (c: Ctx): number => states.get(c.snapshots)?.log.length || 0;
+/** Can Syok see which files a command changes here? Not in a sandbox, without git, or in a project that is too large. */
+export const seesChanges = (c: Ctx): boolean => { const s = states.get(c.snapshots); return !c.sandbox && !s?.off; };
 
 function current(root: string, rel: string): Was | null {
   const p = join(root, rel); let s; try { s = lstatSync(p); } catch { return null; }

@@ -38,7 +38,7 @@ function replay(root: string, messages: any[]): { record: TestRecord; dirty: boo
     const cmd = String(a.command || "");
     const test = (name === "run_command" || name === "bg_start" || name === "job_start") && readCommand(cmd)?.kind;
     if (test === "test") {
-      seen = true; dirty = false; lost = false;
+      seen = true; lost = false; dirty = !!readCommand(cmd)?.more && checkCommand(cmd, {}) !== "safe"; // "npm test && sed -i ..." changes files after the tests
       if (name === "run_command") { log.command(cmd, out); lost = !/\[(?:finished, )?exit code (-?\d+|none)\]/.test(out); } // the result was shortened away
       else { const id = /^Started (?:background|saved) job (\d+)/.exec(out)?.[1]; if (id) { log.started(name + id, cmd); log.done(name + id, out); } else lost = true; }
     } else if ((!test && !(name === "run_command" && checkCommand(cmd, {}) === "safe")) || /\s--(fix|write)\b/.test(cmd)) { dirty = true; seen = true; } // a build or check is fine unless it rewrites files

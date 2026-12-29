@@ -173,7 +173,8 @@ const NEVER = [
 ];
 test("yes for this chat is never offered where it would cover too much", () => {
   for (const c of NEVER) expect([c, chatKey(c, "linux")]).toEqual([c, null]);
-  expect(chatKey("npm run build", "linux")?.label).toBe("npm run …");
+  expect(chatKey("npm run build", "linux")?.label).toBe("npm run build");
+  for (const c of ["npm run --script-shell=/tmp/x build", "npm run build --script-shell=/tmp/x", "yarn run $X", "go run ./x", "docker run img", "git config alias.x '!rm -rf src'", "git reset --hard", "git checkout .", "find . -name x", "sed -n 1p a"]) expect([c, chatKey(c, "linux")]).toEqual([c, null]);
   expect(chatKey('git commit -m "a; b > c"', "linux")?.label).toBe("git commit …");
   expect(chatKey("make", "win32")?.label).toBe("make");
 });
@@ -182,7 +183,7 @@ test("a yes for this chat covers that program and first word only, until the cha
   const asked: Array<[string, boolean]> = [];
   const ask = async (_w: string, d: string, more?: AskMore) => { asked.push([d.split("\n").at(-1)!, !!more?.forChat]); more?.forChat?.allow(); return true; };
   const go = (c: string) => allowCommand("ask", ask, c, {});
-  await go("npm run seed"); await go("npm run migrate"); expect(asked.length).toBe(1);
+  await go("npm run seed"); await go("npm run seed -- --fast"); expect(asked.length).toBe(1); await go("npm run migrate"); expect(asked.length).toBe(2); asked.pop(); // another script is another question
   await go("npm install left-pad"); await go("yarn run seed"); await go("npm run seed && npm run x"); await go("npm run seed > log"); expect(asked.map((a) => a[1])).toEqual([true, true, true, false, false]);
   await go("git push origin main"); await go("git push origin main"); expect(asked.length).toBe(6);
   expect((await go("git push origin +main")).ok).toBe(false); // still blocked
@@ -191,10 +192,10 @@ test("a yes for this chat covers that program and first word only, until the cha
   expect((await allowCommand("plan", ask, "npm run seed", {})).ok).toBe(false); // an earlier yes does not open plan mode
 });
 
-test("two npm run commands in one chat give one question, also for a worker's or helper's", async () => {
+test("the same npm script twice in one chat gives one question, also for a worker's or helper's", async () => {
   let questions = 0;
   const ask = async (_w: string, _d: string, more?: AskMore) => { questions++; more?.forChat?.allow(); return true; };
-  await run(tmpProject({ "package.json": "{}" }), [call("run_command", { command: "npm run one" }), call("run_command", { command: "npm run two" }), { role: "assistant", content: "done" }], { mode: "ask", ask, settings: { checks: false } });
+  await run(tmpProject({ "package.json": "{}" }), [call("run_command", { command: "npm run one" }), call("run_command", { command: "npm run one -- --again" }), { role: "assistant", content: "done" }], { mode: "ask", ask, settings: { checks: false } });
   expect(questions).toBe(1);
 });
 
@@ -207,9 +208,9 @@ test("setup keeps and shows caps written by hand", async () => {
 });
 
 // The real terminal: the prompt's words, /usage and the line after a task. Needs a pseudo-terminal, as on Linux and Mac.
-test.skipIf(process.platform === "win32")("in the terminal: [y/N/a], one question for two npm run commands, the line after the task and /usage", async () => {
+test.skipIf(process.platform === "win32")("in the terminal: [y/N/a], one question for the same npm script twice, the line after the task and /usage", async () => {
   const { Pty } = await import("../src/pty.ts");
-  const script = [call("run_command", { command: "npm run one" }), call("run_command", { command: "npm run two" }), { role: "assistant", content: "Both ran." }];
+  const script = [call("run_command", { command: "npm run one" }), call("run_command", { command: "npm run one -- --again" }), { role: "assistant", content: "Both ran." }];
   let i = 0;
   const ai = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ choices: [{ message: script[Math.min(i++, 2)] }], usage: priced(0.01) }) });
   const root = tmpProject({ "package.json": JSON.stringify({ scripts: { one: "echo 1", two: "echo 2" } }), "go.sh": `HOME='${home}' SYOK_BASE_URL='http://127.0.0.1:${ai.port}' SYOK_API_KEY=syk_test SYOK_USAGE_DIR='${join(home, "usage")}' exec '${process.execPath}' '${main}' --no-confine --no-stream --no-checks\n` });
@@ -219,7 +220,7 @@ test.skipIf(process.platform === "win32")("in the terminal: [y/N/a], one questio
     let seen = "";
     const until = async (re: RegExp) => { for (let n = 0; n < 150 && !re.test(seen); n++) seen += await pty.read(id, { wait_ms: 200 }); expect(seen).toMatch(re); };
     await until(/> /); pty.send(id, "run both", { enter: true });
-    await until(/\[y\/N\/a\] /); expect(seen).toContain('(a = yes for this chat: do not ask again for "npm run …")');
+    await until(/\[y\/N\/a\] /); expect(seen).toContain('(a = yes for this chat: do not ask again for "npm run one")');
     seen = ""; pty.send(id, "a", { enter: true });
     await until(/3 AI calls.*about \$0\.03\)/); expect(seen).not.toContain("[y/N");
     seen = ""; pty.send(id, "/usage", { enter: true });
@@ -249,3 +250,11 @@ test("at the cap a workflow stops: no later command runs; a spec task is not tic
     expect(readFileSync(join(spec, "tasks.md"), "utf8")).toContain("- [ ] 1.");
   } finally { ai.stop(true); }
 }, 60000);
+
+test("an impossible price is unknown, not a day without AI; the message fits where it is said", async () => {
+  config({ max_day_usd: 5 }); const { r } = await run(files(), [costing(call("read_file", { path: "f1.txt" }), 1e300), { role: "assistant", content: "done" }]);
+  expect(r.stopped).toBe("answered"); expect(moneyStop()).toBe("");
+  const { runAgain } = await import("../src/usage.ts");
+  expect(runAgain("Stopped: the cap is $1.00 a task (max_task_usd in x). The work so far is kept. To go on: type continue (or run syok --continue)")).toEndWith("run the same command again, which starts a new count, or raise max_task_usd first.");
+  expect(runAgain("Stopped after 8 steps without finishing.")).toBe("Stopped after 8 steps without finishing.");
+});

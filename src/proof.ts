@@ -312,6 +312,11 @@ export class ProofLog {
   /** A new request starts. */
   begin() { this.turn++; this.watch.reset(); for (const f of this.carry.splice(0)) this.edit(f); }
   edit(rel: string) { this.edits.push({ rel, seq: ++this.seq, turn: this.turn }); }
+  private byCommand: { rel: string; seq: number }[] = []; private blind = 0;
+  /** What a command changed (seen by the undo store). `before`: the line changed them and then ran the tests, or the tests themselves wrote them. */
+  commandChanged(rels: string[], before = false) { const seq = before ? this.seq - 0.5 : ++this.seq; for (const rel of rels) this.byCommand.push({ rel, seq }); }
+  /** A command ran, and what it changed could not be seen. */
+  commandUnseen() { this.blind = ++this.seq; }
   /** Files changed with the edit tools in this run, and commands run. */
   changed(): string[] { return [...new Set(this.edits.filter((e) => e.turn === this.turn).map((e) => e.rel))]; }
   ran(): string[] { return this.commands.filter((c) => c.turn === this.turn).map((c) => c.command); }
@@ -332,7 +337,7 @@ export class ProofLog {
   private lastOf(kind: RunKind): Run | undefined { const r = this.runs.filter((x) => x.kind === kind); return r.filter((x) => x.why !== "not started").at(-1) || r.at(-1); }
   /** Source files changed after this run (by the edit tools, or seen in the file's own time). */
   private after(r: Run): string[] {
-    const hit = new Set<string>(); for (const e of this.edits) if (e.seq > r.seq) hit.add(e.rel);
+    const hit = new Set<string>(); for (const e of [...this.edits, ...this.byCommand]) if (e.seq > r.seq) hit.add(e.rel);
     const now = Date.now(); for (const e of this.edits) if (!hit.has(e.rel)) { try { const t = statSync(join(this.root, e.rel)).mtimeMs; if (t > r.end + 1500 && t <= now) hit.add(e.rel); } catch {} }
     return [...hit].filter((f) => worthChecking([f]));
   }
@@ -341,14 +346,15 @@ export class ProofLog {
     const mine = this.runs.filter((r) => r.turn === this.turn); const edited = this.changed().filter((f) => worthChecking([f]));
     const testChanges = this.watch.changes(); const last = this.lastOf("test"); const others = this.others.filter((o) => o.turn === this.turn);
     const stale = last?.passed === true ? this.after(last) : [];
+    const blind = last?.passed === true && !stale.length && this.blind > last.seq; // not claimed as passed, and not called wrong either
     // A full run failed, and only a smaller one passed after it: the full one still counts.
     const full = this.runs.filter((r) => r.kind === "test" && r.broad && r.why !== "not started").at(-1);
     const open = last && !last.broad && last.passed && full && full.passed === false ? full : undefined;
-    const state: ProofState = !last || last.why === "not started" ? "not run" : last.passed === false ? "failed" : last.why === "unfinished" ? "unfinished" : last.why === "no tests" ? "no tests" : last.passed === null ? "unknown" : stale.length ? "stale" : "passed";
+    const state: ProofState = !last || last.why === "not started" ? "not run" : last.passed === false ? "failed" : last.why === "unfinished" ? "unfinished" : last.why === "no tests" ? "no tests" : last.passed === null ? "unknown" : stale.length || blind ? "stale" : "passed";
     // the line: the newest result of each kind in this run (every kind of command once)
     const parts: string[] = [];
     if (open && open.turn === this.turn) parts.push(said(open) + ", and it was not run again");
-    for (const k of ["test", "build", "check"] as RunKind[]) { const r = mine.filter((x) => x.kind === k && (k !== "check" || x.by === "ai")).at(-1); if (r) { const s = k === "test" && r === last ? stale : []; parts.push(said(r) + (s.length ? `, but ${names(s)} changed after that, so this result is out of date` : "")); } }
+    for (const k of ["test", "build", "check"] as RunKind[]) { const r = mine.filter((x) => x.kind === k && (k !== "check" || x.by === "ai")).at(-1); if (r) { const s = k === "test" && r === last ? stale : []; parts.push(said(r) + (s.length ? `, but ${names(s)} changed after that, so this result is out of date` : k === "test" && r === last && blind ? ", but other commands ran after that and what they changed could not be seen" : "")); } }
     if (!mine.some((r) => r.kind === "test") && edited.length) parts.unshift(others.length ? `no test command was seen (other commands ran: ${names(others.map((o) => o.command))})` : "no tests were run on these changes");
     let warning = "";
     const claim = claimsTestsPass(text), admits = admitsProblem(text);

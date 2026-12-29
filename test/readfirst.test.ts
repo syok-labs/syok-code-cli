@@ -154,7 +154,7 @@ test("syok pr without any record says not run, and lists no Read first when noth
 
 async function job(outcome: Partial<AgentOutcome> & Record<string, unknown>) {
   const { work } = repo(FILES); const ev = join(tmpDir("ev-"), "e.json");
-  writeFileSync(ev, JSON.stringify({ action: "opened", issue: { number: 3, title: "T", body: "@syok change it", user: { login: "lau" }, author_association: "OWNER" } }));
+  writeFileSync(ev, JSON.stringify({ action: "opened", issue: { number: 3, title: "T", body: "@syok change it", user: { login: "sam" }, author_association: "OWNER" } }));
   const bodies: string[] = [];
   const run: Run = (cmd, args, cwd) => {
     if (cmd !== "gh") return realRun(cmd, args, cwd);

@@ -2,7 +2,7 @@
 
 Syok Code for your own computer: an AI coding agent that reads your project, edits files, runs your tests and fixes what it broke. It talks to **your own Syok AI key**, so automatic key switching (when one provider hits a limit) keeps working in the middle of a long task.
 
-Status: early (v0.29). Built for computers that are fast and stable.
+Status: early (v0.30). Built for computers that are fast and stable.
 
 ## Quick start
 1. Install (one line; you do not need to install anything else first):
@@ -260,7 +260,7 @@ Syncing the skills you installed on the Syok website into the CLI, and a web bri
 ## New in 0.6
 
 - **Plan mode**: `syok --mode plan` or `/plan <task>` explores read-only, writes a plan and asks before anything changes. `/mode` cycles ask, accept-edits, plan, auto.
-- **Yes for this chat**: a question about a command shows `[y/N/a]`; `a` allows that program and the word after it (for example `npm run`) until you open another chat. It is kept in memory only. It is never offered for commands that cannot be undone, forced pushes, workflow or secrets files, shells, removing files, or commands joined or redirected.
+- **Yes for this chat**: a question about a command shows `[y/N/a]`; `a` allows that program and the word after it (for example `npx prettier`; for `npm run`, that one script) until you open another chat. It is kept in memory only. It is never offered for commands that cannot be undone, forced pushes, workflow or secrets files, shells, removing files, or commands joined or redirected.
 - **Checked by Syok**: the real result of every test and build is printed under the AI's answer, with a warning when the AI says something else, or when a test was deleted, skipped or weakened.
 - **Passwords stay with you**: Syok Code hides the values in `.env` and key files before anything goes to the AI; it sees the names and `[hidden:NAME]`. A value that was changed first (split, reversed, encrypted) or a picture of it cannot be recognised. Turn it off only in your own `~/.syok/config.json`: `"hide_secrets": false`.
 - **No going back? Then not by itself**: auto mode refuses commands that cannot be undone. Allow one by name in your own `~/.syok/permissions.json`, for example `{"allow":["run_command:terraform destroy*"]}`. Forced pushes are blocked in every mode.

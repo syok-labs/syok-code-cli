@@ -12,9 +12,10 @@ import { getConfine, confineHint } from "./confine.ts";
 import { toolDefs, makeCtx, runTool, undoAll, READONLY, runCheckCommand, commandTimeout, TEST_RE, type Ctx } from "./tools.ts";
 import { projectCheck, worthChecking } from "./checks.ts";
 import { evaluate, gapMessage, hasRequirements, type CompletionCheck, type CompletionResult, type TestRun } from "./completion.ts";
-import { allowCommand } from "./perm.ts";
+import { allowCommand, checkCommand } from "./perm.ts";
+import { commandCount, commandOriginals, seesChanges } from "./snapshot.ts";
 import { hideInMessages, hideSecrets } from "./secrets.ts";
-import { ProofLog, proofMessage, type Proof, type RunKind } from "./proof.ts";
+import { ProofLog, proofMessage, readCommand, type Proof, type RunKind } from "./proof.ts";
 import { runHooks } from "./hooks.ts";
 import { startMcp } from "./mcp.ts";
 import { langContext } from "./langs.ts";
@@ -749,6 +750,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     log(`[completion check] not done (${r.gaps.length} gap(s)); sent back to the AI (${ccRounds}/${cc.rounds})`);
     return true;
   };
+  let cmdSeen = commandCount(ctx);
   /** Notes a finished tool call in the record: a changed file, a command with its result, or something Syok cannot judge. */
   const noteProof = (name: string, args: any, out: string, ms: number) => {
     if (/^(Edited|Wrote) /.test(out) && args?.path) proof.edit(relative(ctx.root, resolve(ctx.root, String(args.path))).split(sep).join("/"));
@@ -758,6 +760,11 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     else if (name === "bg_output" || name === "job_output") proof.done(name.replace("output", "start") + args?.id, out);
     else if (name === "pty_start" && !/^(Error|Not run)/.test(out)) proof.other(String(args?.command || ""));
     else if (name.startsWith("mcp__") && /test|run|exec|build|check/i.test(name) && !/^Error/.test(out)) proof.other(name);
+    // what commands changed (the undo store knows): a test that passed before that is out of date
+    const cmd = name === "run_command" ? String(args?.command || "") : "", info = cmd ? readCommand(cmd) : null, safe = !!cmd && checkCommand(cmd, {}) === "safe";
+    const rels = commandOriginals(ctx, Math.min(cmdSeen, commandCount(ctx))).map((x) => x.rel); cmdSeen = commandCount(ctx);
+    if (rels.length) proof.commandChanged(rels, info?.kind === "test" && !(info.more && !safe));
+    else if (cmd && !safe && !seesChanges(ctx) && (!info || info.more) && !/^Not run/.test(out)) proof.commandUnseen();
   };
   const saved = () => { if (o.onStep && ctx.depth === 0) { try { o.onStep(messages, { files: proof.changed(), commands: proof.ran() }); } catch (e: any) { log("(could not save the chat: " + (e?.message || e) + ")"); } } };
   const ledger = new ReadLedger(ctx.root);

@@ -531,7 +531,7 @@ if (process.argv[2] === "usage") {
   const days = has("--all") ? 0 : Math.max(1, Math.floor(+arg("--days", "30")) || 30);
   const by = arg("--by", "") as any; if (by && !["day", "model", "project"].includes(by)) { console.error('--by takes day, model or project'); process.exit(2); }
   const lines = U.readUsage({ days }); const prices = readJson(join(uroot, ".syok", "settings.json")).prices || cfg.prices;
-  if (has("--json")) console.log(JSON.stringify({ days, dir: U.usageDir(), calls: lines.length, by_day: U.groupBy(lines, "day"), by_model: U.groupBy(lines, "model"), by_project: U.groupBy(lines, "project"), cost: U.costOf(lines, prices) }, null, 2));
+  if (has("--json")) console.log(JSON.stringify({ days, dir: U.usageDir(), calls: lines.length, by_day: U.groupBy(lines, "day"), by_model: U.groupBy(lines, "model"), by_project: U.groupBy(lines, "project"), cost: U.costOf(lines, prices), estimate: ((m) => m && { usd: m.usd ?? null, unknown_calls: m.unknown })(U.historyMoney(lines, prices)) }, null, 2));
   else console.log(U.describeHistory(lines, { days, by: by || undefined, prices, dir: U.usageDir() }));
   process.exit(0);
 }
@@ -766,7 +766,7 @@ if (process.argv[2] === "workflow") {
         ask,
         log,
         fetchImpl: fetch,
-      }).then((r) => { const why = moneyStop(); if (why) { console.log(why); process.exit(1); } return r; }));
+      }));
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exit(1);
@@ -1199,7 +1199,7 @@ for (;;) {
           profile,
           ask,
           log,
-        }).then((r) => { const why = moneyStop(); if (why) console.log(why); return r; }));
+        }));
         if (result.status === "completed") {
           console.log("Workflow completed successfully.");
         } else if (result.status === "not approved") {

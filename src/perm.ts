@@ -124,7 +124,11 @@ export async function allowEdit(mode: Mode, ask: Asker, rel: string, preview: st
 const chatYes = new Set<string>();
 export function forgetChatYes(): void { chatYes.clear(); }
 /** Programs that only start something else, run text as code, or remove files: a yes for one of their lines would cover far more than it shows. */
-const NEVER_CHAT = /^(sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh|eval|source|\.|exec|sudo|doas|su|env|xargs|parallel|nohup|timeout|time|nice|setsid|stdbuf|watch|ssh|command|builtin|start|iex|invoke-expression|rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri)(\.exe|\.cmd|\.bat)?$/i;
+const NEVER_CHAT = /^(sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh|eval|source|\.|exec|sudo|doas|su|env|xargs|parallel|nohup|timeout|time|nice|setsid|stdbuf|watch|ssh|command|builtin|start|iex|invoke-expression|rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri|busybox|toybox|docker|podman|nerdctl|kubectl|oc|chroot|flock|strace|ltrace|gdb|script|expect|at|batch|wsl|runas|unshare|nsenter|firejail|bwrap|systemd-run|tmux|screen|osascript|find|awk|gawk|mawk|sed)(\.exe|\.cmd|\.bat)?$/i;
+/** Second words that start another program or run text ("npm exec", "poetry run", "deno eval"), or change what later commands do ("git config"). */
+const NEVER_SECOND = /^(exec|exec:.*|run|run-script|rum|urn|dlx|x|eval|e|shell|sh|tool|tools|with|do|start|config|set|c|bisect|submodule|filter-branch|filter-repo|rebase|difftool|mergetool|reset|checkout|restore|switch|clean|alias)$/i;
+/** The one exception: a script the project names itself ("npm run lint"). The script's name is then part of the yes. */
+const SCRIPTS = /^(npm|pnpm|yarn)(\.cmd|\.exe)?$/i;
 /** The program and the word after it, when "yes for this chat" may be offered for this command; null for every case where it may not:
  *  cannot be undone, a forced push, workflow or secrets files, a compound or redirected command, and options that hide what runs. */
 export function chatKey(cmd: string, platform: string = process.platform): { key: string; label: string } | null {
@@ -137,6 +141,13 @@ export function chatKey(cmd: string, platform: string = process.platform): { key
   if (!prog || prog.live || first?.live || /=/.test(prog.text) || NEVER_CHAT.test(prog.text.split(/[\\/]/).pop()!) || first?.text.startsWith("-") || writesByOption(words)) return null;
   const all = c.replace(/["'\\]/g, "").replace(/\*|\?|\[|\]/g, "");
   if (/\.github([\/]+workflows|\b)/i.test(c.replace(/\\/g, "/")) || /\.git\/|\.syok[\\/]/i.test(c) || [c, all].some((t) => t.split(/[\s=:<>,]+/).some((x) => x && secretPath(x.replace(/^["']|["']$/g, ""))))) return null;
+  const name = prog.text.split(/[\\/]/).pop()!, script = SCRIPTS.test(name) && /^run(-script)?$/.test(first?.text ?? "") ? words[2] : undefined;
+  if (script) { // options of npm itself ("--script-shell") may start something else; what follows " -- " goes to the script
+    const end = words.findIndex((w) => w.text === "--"), own = words.slice(2, end < 0 ? undefined : end);
+    if (script.live || !/^[\w:.@/-]+$/.test(script.text) || own.some((w) => w.live || w.text.startsWith("-"))) return null;
+    return { key: JSON.stringify([prog.text, first!.text, script.text]), label: `${prog.text} ${first!.text} ${script.text}` };
+  }
+  if (first && NEVER_SECOND.test(first.text)) return null;
   const key = JSON.stringify([prog.text, first?.text ?? ""]);
   return { key, label: first ? `${prog.text} ${first.text} …` : prog.text };
 }

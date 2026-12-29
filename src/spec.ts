@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { runAgain } from "./usage.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
@@ -707,7 +708,7 @@ Please implement this task. You may write files anywhere in the project, but mak
 
 /** A task is done only when the AI finished it: not when a money cap, the step limit or a time limit stopped it. */
 const reallyDone = (stopped: string) => stopped === "finished" || stopped === "answered";
-const notDone = (title: string, r: { stopped: string; summary: string }) => r.stopped === "error" ? `Task "${title}" failed.` : `Task "${title}" is not finished, so it is not ticked. ${r.summary}`;
+const notDone = (title: string, r: { stopped: string; summary: string }) => r.stopped === "error" ? `Task "${title}" failed.` : `Task "${title}" is not finished, so it is not ticked. ${runAgain(r.summary)}`;
 
 export async function runOneTask(task: Task, slug: string, root: string, base: string, key: string, mode: "ask" | "accept-edits" | "plan" | "auto" = "ask"): Promise<void> {
     const specDir = join(root, SPEC_DIR, slug);

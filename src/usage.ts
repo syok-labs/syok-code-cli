@@ -58,7 +58,7 @@ export function makeLine(usage: any, route: { provider?: string; model?: string 
 // ---- money ----
 export type Prices = Record<string, { in?: number; out?: number }>;
 /** The server's estimate for one reply in US dollars, or null when there is none (absent = not known, never 0). */
-export const estimateOf = (usage: any): number | null => (typeof usage?.est_usd === "number" && Number.isFinite(usage.est_usd) && usage.est_usd >= 0 ? usage.est_usd : null);
+export const estimateOf = (usage: any): number | null => (typeof usage?.est_usd === "number" && Number.isFinite(usage.est_usd) && usage.est_usd >= 0 && usage.est_usd <= 1000 ? usage.est_usd : null); // no single AI call costs more than $1,000: such a number is a fault, and counts as unknown
 /** The server says in words why this reply has no price. */
 export const saidUnknown = (usage: any): boolean => estimateOf(usage) === null && typeof usage?.est_why === "string";
 /** The price of these tokens from the person's own list ("prices"), matched by a piece of the name; null when none matches. */
@@ -132,6 +132,8 @@ export function chargeCall(usage: any, route: { provider?: string; model?: strin
 }
 /** Things to tell the person about the caps, each given out once. */
 export const moneyNotices = (): string[] => notices.splice(0);
+/** The same message where no chat can be carried on (a spec task, a workflow): run it again. */
+export const runAgain = (stop: string): string => stop.replace(/ To go on: [\s\S]*$/, /max_day_usd in/.test(stop) ? " To go on: raise max_day_usd there, or wait until tomorrow. Then run the same command again." : " To go on: run the same command again, which starts a new count, or raise max_task_usd first.");
 /** Why no further AI call may be made, with how to go on; "" while both caps have room. */
 export function moneyStop(): string {
   const caps = capsNow(); const t = store.getStore(); const full = (spent: number, cap: Cap) => spent >= cap.usd - 1e-9;
