@@ -48,7 +48,18 @@
 <div id="chips" class="chips"></div>
 <div class="topbtns"><a id="gh-open" class="btn ghost sm" href="https://github.com" target="_blank" rel="noopener">Open on GitHub</a></div>
 </div>
-<p id="tokline" class="tokline" hidden></p>
+<p id="tokline" class="tokline"><span id="tok-text"></span> <button id="tok-btn" class="btn ghost sm" type="button" aria-expanded="false" aria-controls="tok-form">Add a GitHub token</button></p>
+<form id="tok-form" class="cform tok-form" aria-label="GitHub token" hidden>
+<label for="tok-in">GitHub token</label>
+<input id="tok-in" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="tok-help tok-out" />
+<p id="tok-help" class="note">Make a fine-grained token at <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">github.com/settings/personal-access-tokens</a>. For the repositories you edit, give it Contents: read and write and Pull requests: read (Metadata: read is added for you), plus Workflows: read and write only if you edit files in .github/workflows. It is kept only in this browser and sent only to api.github.com.</p>
+<div class="row">
+<button class="btn primary sm" type="submit">Save token</button>
+<button id="tok-forget" class="btn ghost sm" type="button" hidden>Forget token</button>
+<button id="tok-cancel" class="btn ghost sm" type="button">Cancel</button>
+</div>
+<p id="tok-out" class="err cm-out" role="alert"></p>
+</form>
 <p id="status" class="status" role="status" aria-live="polite"></p>
 <div class="cols">
 <aside class="side" aria-label="Files">

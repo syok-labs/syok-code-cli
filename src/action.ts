@@ -7,6 +7,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { slug, type Run } from "./pr.ts";
+import type { Proof } from "./proof.ts";
+import { gitChanges, prSection, readFirst, recordOf } from "./readfirst.ts";
 import { slackMarkerOf, slackText, postToSlack, chatMarkerOf, chatText, postToDiscord, postToTelegram, postToTeams } from "./notify.ts";
 import type { RunStats } from "./agent.ts";
 import { parseRequirements, hasRequirements, testCommandFor, completionReport, COMPLETION_ROUNDS, type CompletionCheck, type CompletionResult } from "./completion.ts";
@@ -134,7 +136,7 @@ export function takeSpent(note: string): { spent: number | undefined; rest: stri
   if (!m) return { spent: undefined, rest: note };
   return { spent: +m[1]!, rest: note.slice(m[0].length) };
 }
-export interface AgentOutcome { /** What this job's AI calls cost in US dollars at the listed prices (unknown when no price is listed). */ costUsd?: number | null; /** The completion check at the end (completion.ts): facts from git and a real test run. */ completion?: CompletionResult; /** The run's weakness log (decision 24). */ stats?: RunStats; /** Todo items still open, as text (for the follow-up job). */ todos?: string; summary: string; stopped: string; touched: string[]; /** Steps used (the limit, when stopped is "max_steps"). */ steps?: number; usageLine?: string; check?: { command: string; passed: boolean | null } }
+export interface AgentOutcome { /** What the tests really did (proof.ts), for the pull request. undefined: nothing was run. Left out entirely: not handed over, and the pull request then states no result. */ proof?: Proof; /** What this job's AI calls cost in US dollars at the listed prices (unknown when no price is listed). */ costUsd?: number | null; /** The completion check at the end (completion.ts): facts from git and a real test run. */ completion?: CompletionResult; /** The run's weakness log (decision 24). */ stats?: RunStats; /** Todo items still open, as text (for the follow-up job). */ todos?: string; summary: string; stopped: string; touched: string[]; /** Steps used (the limit, when stopped is "max_steps"). */ steps?: number; usageLine?: string; check?: { command: string; passed: boolean | null } }
 export interface ActionDeps { options?: { testWorkflow?: string; /** How many follow-up jobs an unfinished job may start in a chain (0 = none). */ autoContinue?: number; /** Approve the normal test run GitHub keeps waiting on pull requests this job opens or pushes to (action.approveTests). */ approveTests?: boolean; /** The most AI calls one job may make (action.maxAiCalls); unset = no budget. */ maxAiCalls?: number; /** The most the job's AI calls may cost, in US dollars at the listed prices (action.maxCostUsd); unset = no cap. */ maxCostUsd?: number }; /** Replaces the wait between tries of the waiting-run lookup, so tests do not really sleep. */ wait?: () => void; /** Replaces fetch for the Slack reply (tests). */ fetchImpl?: typeof fetch; run: Run; agent: (task: string, o: { readOnly: boolean; followUp?: boolean; completion?: CompletionCheck; /** The money this job may still spend: action.maxCostUsd minus what earlier jobs in the chain spent. */ costLimit?: number }) => Promise<AgentOutcome>; log: (s: string) => void; env: Record<string, string | undefined>; root: string }
 export interface ActionResult { code: number; did: string; pr?: string; comment?: string; /** Set when the AI stopped at the step limit: how many steps it had. */ limit?: number }
 /** The words for a run that used all its steps (the job log and the issue or pull request comment say the same). */
@@ -335,6 +337,7 @@ async function runJob(d: ActionDeps): Promise<ActionResult> {
     task = continueTask({ pr: t.number, chain: t.chain, note: t.note || "", title, body, issue, diff });
     reqText = issue;
   }
+  const startRev = run("git", ["rev-parse", "HEAD"], root); // what the pull request's "Read first" list is measured from
   const completion = fromFork ? undefined : completionCheckFor(reqText, t, run, gh, root);
   let out: AgentOutcome;
   let lim: { limit?: number } = {};
@@ -391,8 +394,11 @@ async function runJob(d: ActionDeps): Promise<ActionResult> {
   if (t.isPr) { const c = say(`${lead}${out.summary}\n\nI committed the changes to this pull request's branch.` + testNote + approveNote() + followUp(t.number) + budgetNote() + (foot ? "\n\n" + foot : "")); return { code: 0, did: "pushed to pull request", comment: c, ...lim }; }
   const bodyDir = mkdtempSync(join(tmpdir(), "syok-pr-")); const bodyFile = join(bodyDir, "body.md");
   let prUrl = "";
+  // Syok's own facts come before the AI's words: nothing the AI writes can hide or reshape them.
+  const changedFiles = startRev.code || !startRev.out.trim() ? null : gitChanges((a) => run("git", ["-c", "core.quotepath=off", ...a], root), startRev.out.trim());
+  const facts = prSection("proof" in out ? recordOf(out.proof) : null, readFirst(changedFiles || []).first);
   try {
-    writeFileSync(bodyFile, `${lead}${out.summary}\n\nCloses #${t.number}.\n\nMade by Syok Code at the request of @${t.author}. Please review before merging.` + (foot ? "\n\n" + foot : ""));
+    writeFileSync(bodyFile, `${lead}${facts ? facts + "\n\n" : ""}${out.summary}\n\nCloses #${t.number}.\n\nMade by Syok Code at the request of @${t.author}. Please review before merging.` + (foot ? "\n\n" + foot : ""));
     const pr = gh(["pr", "create", "--title", title, "--body-file", bodyFile, "--head", branch, ...(warn ? ["--draft"] : [])]);
     if (pr.code) {
       const repo = env.GITHUB_REPOSITORY || "";

@@ -15,7 +15,9 @@ import type { McpCfg } from "./mcp.ts";
 
 export interface Defaults { mode?: Mode; model?: string; web?: boolean; confine?: boolean | "no-network"; checks?: boolean; parallel_workers?: number; memory?: boolean; effort?: string;
   /** Let the AI edit .github/workflows/*.yml (asked every time). Read only from here, never from a project's settings. */
-  allow_workflow_edits?: boolean }
+  allow_workflow_edits?: boolean;
+  /** Money caps in US dollars. Written by hand (setup does not ask); also read from the top level of the file. */
+  max_task_usd?: number; max_day_usd?: number }
 export interface Config { base?: string; key?: string; defaults?: Defaults; /** Your own tool servers, used in every project (a project's server with the same name wins). */
   mcpServers?: Record<string, McpCfg>; [other: string]: unknown }
 export interface SetupIO { ask(question: string, o?: { secret?: boolean }): Promise<string>; say(text: string): void; ended?: () => boolean }
@@ -34,6 +36,7 @@ export function cleanDefaults(d: unknown): Defaults {
   if (typeof x.memory === "boolean") out.memory = x.memory;
   if (typeof x.effort === "string" && /^(low|medium|high|max)$/i.test(x.effort.trim())) out.effort = x.effort.trim().toLowerCase();
   if (typeof x.allow_workflow_edits === "boolean") out.allow_workflow_edits = x.allow_workflow_edits;
+  for (const k of ["max_task_usd", "max_day_usd"] as const) { const v = x[k]; if (typeof v === "number" && Number.isFinite(v) && v > 0) out[k] = v; }
   if (typeof x.parallel_workers === "number" && Number.isInteger(x.parallel_workers) && x.parallel_workers >= 0 && x.parallel_workers <= MAX_WORKERS) out.parallel_workers = x.parallel_workers;
   return out;
 }
@@ -107,6 +110,8 @@ export function describeDefaults(cfg: Config, env: Record<string, string | undef
   L.push(`  Parallel workers      ${(d.parallel_workers ?? DEFAULT_WORKERS) === 0 ? "off" : "up to " + (d.parallel_workers ?? DEFAULT_WORKERS) + " at once, each in its own copy of the project"}`);
   L.push(`  Memory across chats   ${yesNo(d.memory !== false)}`);
   L.push(`  Workflow file edits   ${d.allow_workflow_edits === true ? "on: asked before every edit of .github/workflows (in auto only with --allow-workflow-edits)" : "off"}`);
+  const task = cleanDefaults(cfg).max_task_usd ?? d.max_task_usd, day = cleanDefaults(cfg).max_day_usd ?? d.max_day_usd; // the top level of the file wins
+  L.push(`  Money caps            ${task || day ? [task ? `$${task} a task` : "", day ? `$${day} a day` : ""].filter(Boolean).join(", ") + " (by estimate)" : 'none (add "max_task_usd" or "max_day_usd" to this file)'}`);
   L.push("A flag on the command line wins over these; so does a project's .syok/settings.json (it cannot loosen confinement, switch web or memory back on, raise the number of workers, or switch workflow edits on).");
   L.push("Change them: syok setup     Forget the choices (address and key stay): syok setup --reset");
   return L.join("\n");
@@ -267,7 +272,8 @@ export async function runSetup(o: SetupOpts): Promise<SetupResult> {
   io.say("   with the change shown; in auto mode only when you also add --allow-workflow-edits for that run. Never in GitHub's cloud (@syok).");
   const allowWorkflows = await yn(io, "   Allow it?", d.allow_workflow_edits === true);
 
-  let next: Config = { ...cfg, defaults: { mode, model, web, confine, checks, parallel_workers: workers, memory, allow_workflow_edits: allowWorkflows } };
+  const caps = { ...(d.max_task_usd ? { max_task_usd: d.max_task_usd } : {}), ...(d.max_day_usd ? { max_day_usd: d.max_day_usd } : {}) }; // written by hand: kept
+  let next: Config = { ...cfg, defaults: { mode, model, web, confine, checks, parallel_workers: workers, memory, allow_workflow_edits: allowWorkflows, ...caps } };
   if (base) next.base = base; if (key) next.key = key;
   if (o.codegraph) { io.say(""); next = (await (await import("./codegraph.ts")).offerCodeGraph(io, next, o.codegraph)).cfg; }
   writeConfig(home, next);

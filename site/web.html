@@ -49,25 +49,25 @@
 <main id="main">
 <section id="top" class="ph web-ph"><div class="k">
   <h1>Give Syok Code a task <br />from your browser</h1>
-  <p class="lede">Pick one of your GitHub repositories, type what you want, and watch Syok Code's GitHub job do it. The work runs on GitHub, not on your computer.</p>
+  <p class="lede">Pick one of your GitHub repositories, type what you want, and check the change. Your own AI connections write it, and nothing is committed until you approve.</p>
   <div class="btns"><a class="pb" href="/syok-code/app">Open the web app <svg class="i" aria-hidden="true"><use href="#i-go"/></svg></a></div>
-  <p class="fine">You need a GitHub repository and a fine-grained GitHub token. You can read public repositories without a token.</p>
-  <div class="card web-shot" role="img" aria-label="Drawing of the Syok Code web app: a list of tasks for the acme/shop repository on the left, one open task with the job's comments in the middle, and a box for typing a new task.">
+  <p class="fine">You need a Syok account, at least one AI connection and a GitHub repository connected in Repos.</p>
+  <div class="card web-shot" role="img" aria-label="Drawing of the Syok Code web app: a list of sessions for the acme/shop repository on the left, one open task with its result in the middle, and a box for typing a new task.">
     <div class="tb"><i></i><i></i><i></i><span class="url">syok-ai.com/syok-code/app</span></div>
     <div class="web">
       <aside>
         <b>Repository</b><p class="web-field">acme/shop</p>
         <b>Sessions</b>
-        <p class="web-on">Fix the failing cart test<small>#42 9m ago</small><span class="badge">Succeeded</span></p>
-        <p>Add rate limit to the API<small>#41 1h ago</small><span class="badge">Running</span></p>
-        <p>Update the install docs<small>#39 1d ago</small><span class="badge web-grey">Done</span></p>
+        <p class="web-on">Fix the failing cart test<small>shop 9m ago</small><span class="badge">Pull request #43</span></p>
+        <p>Add rate limit to the API<small>shop 1h ago</small><span class="badge">Working</span></p>
+        <p>Update the install docs<small>shop 1d ago</small><span class="badge web-grey">Undone</span></p>
       </aside>
       <div class="chat">
         <strong>Fix the failing cart test</strong>
-        <div class="bub me">@syok fix the failing cart test</div>
-        <div class="bub">The total went wrong for negative quantities. I fixed <code>cart.js</code> and the project check passed.</div>
-        <div class="bub">Pull request opened: acme/shop #43<br /><span class="web-b">Open pull request</span> <span class="web-b web-p">Open in editor</span></div>
-        <div class="web-type"><span>Ask a question or describe a task...</span><span class="web-b web-p">Send</span></div>
+        <div class="bub me">Fix the failing cart test</div>
+        <div class="bub">Three AI members each wrote a fix in <code>cart.js</code>. The lead picked one. Tests passed.</div>
+        <div class="bub">Nothing is committed yet.<br /><span class="web-b web-p">Approve and open PR</span> <span class="web-b">Undo</span></div>
+        <div class="web-type"><span>What should change?</span><span class="web-b web-p">Send</span></div>
       </div>
     </div>
   </div>
@@ -75,57 +75,57 @@
 <section><div class="k">
   <article class="row">
     <div class="rt">
-      <h2>Type a task and press Send</h2>
-      <p>The page creates a GitHub issue that starts with <code>@syok</code>. That starts the job in your repository.</p>
-      <ul><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>It shows Started, with a link to the new issue</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>A change goes to a new branch and a pull request</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Your default branch is never changed directly</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>A question gets a comment as the answer, and no files change</span></li></ul>
-      <a class="more" href="/syok-code/docs/surfaces/github-job">How the GitHub job works &gt;</a>
+      <h2>Type a task in New session</h2>
+      <p>For a small change, three AI members each write it and a lead picks one. A bigger change is done in small steps.</p>
+      <ul><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Changed lines are checked for security problems</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Your project's tests can run first, on a test computer or on GitHub</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Nothing is committed until you press Approve and open PR</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Undo throws the change away</span></li></ul>
+      <a class="more" href="/syok-code/app">Try it in the web app &gt;</a>
     </div>
-    <div class="card" role="img" aria-label="Drawing of the steps: you press Send, an issue is created, the GitHub job starts, it works on a new branch, and a pull request is opened.">
+    <div class="card" role="img" aria-label="Drawing of the steps: you describe the change, three AI members write it, a lead picks one, the changed lines are checked, and you approve the pull request.">
       <div class="tb"><i></i><i></i><i></i><span class="url">acme/shop</span></div>
       <ul class="steps">
-        <li><span class="c">&#10003;</span>You press Send</li>
-        <li><span class="c">&#10003;</span>An @syok issue is created</li>
-        <li><span class="c">&#10003;</span>The GitHub job starts<em>GitHub Actions</em></li>
-        <li><span class="c">&#10003;</span>It works on a new branch</li>
-        <li><span class="c">&#10003;</span>A pull request is opened<em>you review it</em></li>
+        <li><span class="c">&#10003;</span>You describe the change</li>
+        <li><span class="c">&#10003;</span>Three AI members write it<em>your AI connections</em></li>
+        <li><span class="c">&#10003;</span>A lead picks one</li>
+        <li><span class="c">&#10003;</span>Security check on changed lines</li>
+        <li><span class="c">&#10003;</span>A pull request is opened<em>after you approve</em></li>
       </ul>
     </div>
   </article>
   <article class="row flip">
     <div class="rt">
       <h2>See where each task is</h2>
-      <p>Click a task to read the issue and the job's comments. When a pull request is mentioned you get two buttons.</p>
-      <ul><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Open pull request, to see it on GitHub</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Open in editor, to review and fix small things in the <a href="/syok-code/docs/surfaces/ide">browser editor</a></span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>The page refreshes every 30 seconds while the tab is visible and an open task is selected</span></li></ul>
+      <p>Click a session to see the steps and, on the right side, the changed lines.</p>
+      <ul><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Open pull request, to see it on GitHub</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>Jobs shows the tests running on your pull requests</span></li><li><svg class="i" aria-hidden="true"><use href="#i-c"/></svg><span>You choose: ask before merging, merge when tests pass, or never merge</span></li></ul>
       <a class="more" href="/syok-code/docs/surfaces/web-app">Read the web app guide &gt;</a>
     </div>
-    <div class="card" role="img" aria-label="Drawing of the task colours: Queued, Running, Succeeded, Failed, Done and Open.">
+    <div class="card" role="img" aria-label="Drawing of the session colours: Waiting for your OK, Working, Testing, Pull request, Failed and Undone.">
       <div class="tb"><i></i><i></i><i></i><span class="url">what the colours mean</span></div>
       <ul class="steps web-key">
-        <li><span class="web-s web-q">Queued</span>Waiting for GitHub to start the job</li>
-        <li><span class="web-s web-g">Running</span>The job is working</li>
-        <li><span class="web-s web-g">Succeeded</span>The job finished</li>
-        <li><span class="web-s web-r">Failed</span>Failed or cancelled. Open it to read why</li>
-        <li><span class="web-s web-n">Done</span>The issue is closed</li>
-        <li><span class="web-s web-r">Open</span>The issue is open and no job was found</li>
+        <li><span class="web-s web-q">Waiting for your OK</span>The change is ready to check</li>
+        <li><span class="web-s web-g">Working</span>The change is being written</li>
+        <li><span class="web-s web-g">Testing</span>Your project's tests are running</li>
+        <li><span class="web-s web-g">Pull request</span>You approved and it was opened</li>
+        <li><span class="web-s web-r">Failed</span>Open it to read why</li>
+        <li><span class="web-s web-n">Undone</span>Nothing was committed</li>
       </ul>
     </div>
   </article>
 </div></section>
 <section><div class="k">
-  <div class="sec-h"><h2>Set it up once</h2><p>Do the first two steps once for each repository. Then add your token to the page.</p></div>
+  <div class="sec-h"><h2>Set it up once</h2><p>Sign in, add your AI connections and connect GitHub. Then type your first task.</p></div>
   <div class="g3">
-    <div class="card"><h3>1. Add the workflow</h3><p>In a terminal inside your repository, run <code>syok github-action</code>. Commit the file it writes and push it to your default branch.</p><a class="more" href="/syok-code/downloads">Get the command line &gt;</a></div>
-    <div class="card"><h3>2. Set up GitHub</h3><p>Add two secrets, <code>SYOK_BASE_URL</code> and <code>SYOK_API_KEY</code>. Then allow GitHub Actions to create pull requests.</p><a class="more" href="/syok-code/pricing" data-plans>See Syok plans &gt;</a></div>
-    <div class="card"><h3>3. Add your token</h3><p>Make a fine-grained token for only the repositories you pick. On the page, click your account at the bottom left, choose Settings, paste it and save.</p><a class="more" href="/syok-code/docs/surfaces/web-app">Which permissions to set &gt;</a></div>
+    <div class="card"><h3>1. Sign in</h3><p>Use the normal Syok sign-in. It is the same account you use for the main Syok app.</p><a class="more" href="/syok-code/app">Open the web app &gt;</a></div>
+    <div class="card"><h3>2. Add your AI connections</h3><p>The web app answers with the AI connections in your own Syok account. Add at least one.</p><a class="more" href="/syok-code/pricing" data-plans>See Syok plans &gt;</a></div>
+    <div class="card"><h3>3. Connect GitHub</h3><p>In the web app, open Repos on the left side. Make a fine-grained token for only the repositories you pick, and paste it there.</p><a class="more" href="/syok-code/app">Open Repos in the web app &gt;</a></div>
   </div>
 </div></section>
 <section id="faq" class="faq"><div class="k"><div class="col">
   <h2>Web app questions</h2>
-  <details><summary>Where is my GitHub token kept?</summary><p>Only in your browser. The page sends it only to api.github.com. Press Forget token in Settings to remove it.</p></details>
-  <details><summary>What can I do without a token?</summary><p>You can read a public repository. GitHub allows 60 requests an hour without a token and 5000 with one. Send opens GitHub's new issue page instead.</p></details>
-  <details><summary>What does a task cost?</summary><p>Each task uses your Syok key and your GitHub Actions minutes. A job can run for up to 30 minutes unless you set a longer limit.</p></details>
+  <details><summary>Where is my GitHub token kept?</summary><p>In your Syok account, stored encrypted, not in the browser. Press Disconnect in Repos to remove it.</p></details>
+  <details><summary>Are my sessions on my other devices?</summary><p>No. The list of sessions stays in the browser where you made them. A change is kept for 2 days.</p></details>
+  <details><summary>What does a task cost?</summary><p>Each task uses your own AI connections. Tests use your test computer account, or your GitHub Actions minutes.</p></details>
   <details><summary>Can I schedule a task from this page?</summary><p>No. You set up <a href="/syok-code/docs/surfaces/schedule">scheduled tasks</a> from the command line.</p></details>
-  <details><summary>Can I use it on my phone?</summary><p>Yes. You can add it to your home screen. See the <a href="/syok-code/mobile">phone app page</a>.</p></details>
+  <details><summary>Can I use it on my phone?</summary><p>Yes. It works at phone width, and you can add it to your home screen. See the <a href="/syok-code/mobile">phone app page</a>.</p></details>
 </div></div></section>
 <section class="band">
   <h2>Start your first task</h2>

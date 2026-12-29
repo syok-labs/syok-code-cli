@@ -1,15 +1,19 @@
 // Permission rules: what the agent may do without asking.
 import { clampTo, modeFloor } from "./policy.ts";
-import { evaluate, type RuleSet } from "./rules.ts";
+import { evaluate, commandGlob, type RuleSet } from "./rules.ts";
+import { forcedPush, irreversible, type Danger } from "./danger.ts";
+export { irreversible } from "./danger.ts";
 import { plainParts, wordsOf, writesByOption } from "./cmdscan.ts";
+import { secretPath } from "./secrets.ts";
 export type Mode = "ask" | "accept-edits" | "plan" | "auto";
 export const MODES: Mode[] = ["ask", "accept-edits", "plan", "auto"];
 export const PROTECTED = [/(^|\/)\.git\//, /(^|\/)\.github\/workflows\//i,/(^|\/)\.env($|\.)/, /(^|\/)(id_rsa|id_ed25519)/, /\.(pem|key|p12|pfx)$/i, /(^|\/)\.syok\/(permissions|trusted)\.json$/];
 export const SECRET_LIKE = /(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|syk_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 // Commands that are never run, in any mode.
-export const DENY = [
+export const DENY: Array<{ test(cmd: string): boolean }> = [
+  { test: (c) => forcedPush(c) }, // every way to write a forced push: --force, -uf, +main, --mirror (see danger.ts)
   /\bsudo\b/, /\brm\s+(-[a-z]*[rf][a-z]*\s+)+(\/|~|\$HOME|\*)(\s|$)/i, /\bmkfs\b/, /\bdd\s+if=/, /:\(\)\s*\{/,
-  /\b(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(ba|z)?sh\b/, /\bgit\s+push\b[^;&|]*(--force|-f\b)/, /\bchmod\s+-R\s+777\s+\//,
+  /\b(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(ba|z)?sh\b/, /\bgit\s+push\b[^;&|]*(--force(?!-if-includes)|\s-f\b)/, /\bchmod\s+-R\s+777\s+\//,
   />\s*\/dev\/(sd|nvme)/, /\b(shutdown|reboot|halt)\b/, /\bgit\s+remote\s+(add|set-url)\b/,
   // Windows (PowerShell and Command Prompt)
   /\bRemove-Item\b[^;&|\n]*-Recurse[^;&|\n]*([A-Za-z]:\\?(\s|$|['"])|\\\*|~|\$env:(USERPROFILE|HOMEPATH|SystemRoot|windir)|\$HOME)/i,
@@ -56,13 +60,17 @@ export interface Settings { allow?: string[]; deny?: string[];
   web?: boolean; allow_hosts?: string[];
   /** Checks after edits: false switches off the syntax check after each edit and the project check before finishing. check_command: your own project check (for example "npm run typecheck"). */
   checks?: boolean; check_command?: string;
+  /** Money caps in US dollars (estimates): for one request, and for one day on this computer. A project's can only lower your own. */
+  max_task_usd?: number; max_day_usd?: number;
   /** Optional prices in US dollars per million tokens, by a piece of the model or provider name, to show an estimated cost: { "gpt-5": { "in": 1.25, "out": 10 } } */
   prices?: Record<string, { in?: number; out?: number }>;
   /** General terminal mode: not only programming. */
   general?: boolean; hooks?: Record<string, Array<{ match?: string; command: string; timeout_sec?: number }>>; mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> }> }
 /** The mode after the organization's floor (managed settings, see policy.ts): never looser than the floor. Every check below goes through it, so a mode set anywhere else cannot get round the policy. */
 export function clampMode(mode: Mode): Mode { return clampTo(mode, modeFloor()) as Mode; }
-export type Asker = (what: string, detail: string) => Promise<boolean>;
+/** `forChat`: the question may also be answered "yes for this chat". Who asks passes it on; an asker that does not know it ignores it. */
+export interface AskMore { forChat?: { label: string; allow(): void } }
+export type Asker = (what: string, detail: string, more?: AskMore) => Promise<boolean>;
 export function isProtected(rel: string): boolean { return PROTECTED.some((r) => r.test(rel.replace(/\\/g, "/"))); }
 // Workflow files (.github/workflows/*.yml|yaml) are protected unless YOU allow them: allow_workflow_edits in your own
 // ~/.syok/config.json (syok setup), or --allow-workflow-edits for one run. A project's .syok/settings.json cannot do it.
@@ -89,12 +97,22 @@ export function editBlocked(mode: Mode, w: WorkflowEdits | undefined, rel: strin
  *  $( ), backticks, grouping, a redirect into a file, or an option that writes or runs something (find -delete, git branch -D) makes it "other". */
 export function checkCommand(cmd: string, s: Settings = {}, platform: string = process.platform): "deny" | "safe" | "other" {
   const c = cmd.trim();
-  if (DENY.some((r) => r.test(c)) || (s.deny || []).some((p) => c.includes(p))) return "deny";
+  if (DENY.some((r) => r.test(c)) || (platform !== process.platform && forcedPush(c, platform === "win32")) || (s.deny || []).some((p) => c.includes(p))) return "deny";
   const parts = plainParts(c, platform === "win32");
   const mine = (p: string) => (s.allow || []).some((a) => p.startsWith(a));
   const ok = (p: string) => mine(p) || ((SAFE.some((r) => r.test(p)) || SAFE_WIN.some((r) => r.test(p))) && !writesByOption(wordsOf(p)));
-  return parts?.length && parts.every(ok) ? "safe" : "other";
+  return parts?.length && parts.every(ok) && !irreversible(c, platform).length ? "safe" : "other";
 }
+/** Starts the question about a command that cannot be undone. A question with this text is asked even when a rule would skip it. */
+export const UNDO_WARNING = "WARNING: this cannot be undone, not even with /undo.";
+/** The commands in this line that cannot be undone and that YOUR OWN rules (~/.syok/permissions.json, "allow") do not name. A project's rule,
+ *  a blanket rule ("run_command", "run_command:git *") and the "allow" list of a settings.json do not count. */
+export function undoStops(cmd: string, s: Settings = {}, platform: string = process.platform): Danger[] {
+  const mine = (s.rules?.allow || []).filter((r) => r.source === "user" && r.pattern && r.tool.split("|").some((t) => /^(Bash|run_command|bg_start|job_start|pty_start)$/.test(t)));
+  return irreversible(cmd, platform).filter((d) => !mine.some((r) => (r.pattern!.split(/[*?]/)[0].trim() + " ").startsWith(d.name + " ") && commandGlob(r.pattern!).test(d.command)));
+}
+export const undoQuestion = (d: Danger[]) => `${UNDO_WARNING} It would remove ${[...new Set(d.map((x) => x.what))].join(", and ")}.`;
+export const undoRefusal = (d: Danger[]) => `${d.map((x) => "`" + x.command.slice(0, 120) + "`").join(" and ")} cannot be undone (it would remove ${[...new Set(d.map((x) => x.what))].join(", and ")}), so Syok Code does not run it by itself in auto mode. Do not look for another way to do the same thing: tell the user. They can run it in their own terminal, or allow it by adding ${d.map((x) => `"run_command:${x.name}*"`).join(", ")} to "allow" in their own ~/.syok/permissions.json.`;
 export async function allowEdit(mode: Mode, ask: Asker, rel: string, preview: string, w?: WorkflowEdits) {
   mode = clampMode(mode);
   if (mode === "plan") return false;
@@ -102,12 +120,50 @@ export async function allowEdit(mode: Mode, ask: Asker, rel: string, preview: st
   if (r) return r.ok && (!r.ask || ask("edit " + rel, WORKFLOW_WARNING + "\n" + preview));
   return mode === "ask" ? ask("edit " + rel, preview) : true;
 }
-export async function allowCommand(mode: Mode, ask: Asker, cmd: string, s: Settings) {
+// "Yes for this chat": kept in memory only, never written to disk, forgotten when another chat is opened.
+const chatYes = new Set<string>();
+export function forgetChatYes(): void { chatYes.clear(); }
+/** Programs that only start something else, run text as code, or remove files: a yes for one of their lines would cover far more than it shows. */
+const NEVER_CHAT = /^(sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh|eval|source|\.|exec|sudo|doas|su|env|xargs|parallel|nohup|timeout|time|nice|setsid|stdbuf|watch|ssh|command|builtin|start|iex|invoke-expression|rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri|busybox|toybox|docker|podman|nerdctl|kubectl|oc|chroot|flock|strace|ltrace|gdb|script|expect|at|batch|wsl|runas|unshare|nsenter|firejail|bwrap|systemd-run|tmux|screen|osascript|find|awk|gawk|mawk|sed)(\.exe|\.cmd|\.bat)?$/i;
+/** Second words that start another program or run text ("npm exec", "poetry run", "deno eval"), or change what later commands do ("git config"). */
+const NEVER_SECOND = /^(exec|exec:.*|run|run-script|rum|urn|dlx|x|eval|e|shell|sh|tool|tools|with|do|start|config|set|c|bisect|submodule|filter-branch|filter-repo|rebase|difftool|mergetool|reset|checkout|restore|switch|clean|alias)$/i;
+/** The one exception: a script the project names itself ("npm run lint"). The script's name is then part of the yes. */
+const SCRIPTS = /^(npm|pnpm|yarn)(\.cmd|\.exe)?$/i;
+/** The program and the word after it, when "yes for this chat" may be offered for this command; null for every case where it may not:
+ *  cannot be undone, a forced push, workflow or secrets files, a compound or redirected command, and options that hide what runs. */
+export function chatKey(cmd: string, platform: string = process.platform): { key: string; label: string } | null {
+  const c = cmd.trim(), win = platform === "win32";
+  if (!c || /[\n\r]/.test(c) || forcedPush(c, win) || irreversible(c, platform).length) return null;
+  const bare = c.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "q"); // what is outside quotes
+  if (/[;&|<>`(){}]|\$\(/.test(bare)) return null;
+  const parts = plainParts(c, win); if (parts?.length !== 1) return null;
+  const words = wordsOf(parts[0]), [prog, first] = words;
+  if (!prog || prog.live || first?.live || /=/.test(prog.text) || NEVER_CHAT.test(prog.text.split(/[\\/]/).pop()!) || first?.text.startsWith("-") || writesByOption(words)) return null;
+  const all = c.replace(/["'\\]/g, "").replace(/\*|\?|\[|\]/g, "");
+  if (/\.github([\/]+workflows|\b)/i.test(c.replace(/\\/g, "/")) || /\.git\/|\.syok[\\/]/i.test(c) || [c, all].some((t) => t.split(/[\s=:<>,]+/).some((x) => x && secretPath(x.replace(/^["']|["']$/g, ""))))) return null;
+  const name = prog.text.split(/[\\/]/).pop()!, script = SCRIPTS.test(name) && /^run(-script)?$/.test(first?.text ?? "") ? words[2] : undefined;
+  if (script) { // options of npm itself ("--script-shell") may start something else; what follows " -- " goes to the script
+    const end = words.findIndex((w) => w.text === "--"), own = words.slice(2, end < 0 ? undefined : end);
+    if (script.live || !/^[\w:.@/-]+$/.test(script.text) || own.some((w) => w.live || w.text.startsWith("-"))) return null;
+    return { key: JSON.stringify([prog.text, first!.text, script.text]), label: `${prog.text} ${first!.text} ${script.text}` };
+  }
+  if (first && NEVER_SECOND.test(first.text)) return null;
+  const key = JSON.stringify([prog.text, first?.text ?? ""]);
+  return { key, label: first ? `${prog.text} ${first.text} …` : prog.text };
+}
+/** `approved`: the user has just said yes to this very command, with the warning in front of them. */
+export async function allowCommand(mode: Mode, ask: Asker, cmd: string, s: Settings, approved = false) {
   mode = clampMode(mode);
   const k = checkCommand(cmd, s);
   if (evaluate(s.rules, "run_command", { command: cmd }, ".").decision === "deny") return { ok: false, why: "That command is blocked by a permission rule in .syok/permissions.json." };
   if (k === "deny") return { ok: false, why: "That command is blocked by Syok Code's safety rules." };
   if (mode === "plan") return k === "safe" ? { ok: true, why: "" } : { ok: false, why: "Plan mode: only read-only commands run. Finish with your plan; the user approves it before anything changes." };
+  const gone = approved ? [] : undoStops(cmd, s);
+  if (gone.length && mode === "auto") return { ok: false, why: undoRefusal(gone) };
+  if (gone.length) return (await ask("run command", undoQuestion(gone) + "\n" + cmd)) ? { ok: true, why: "" } : { ok: false, why: "The user did not allow this command." };
   if (mode === "auto" || k === "safe") return { ok: true, why: "" };
-  return (await ask("run command", cmd)) ? { ok: true, why: "" } : { ok: false, why: "The user did not allow this command." };
+  // an organization that wants every command asked, or a rule that says "ask" for this one, is not answered once for all
+  const chat = modeFloor() === "ask" || evaluate(s.rules, "run_command", { command: cmd }, ".").decision === "ask" ? null : chatKey(cmd);
+  if (chat && chatYes.has(chat.key)) return { ok: true, why: "" };
+  return (await ask("run command", cmd, chat ? { forChat: { label: chat.label, allow: () => { chatYes.add(chat.key); } } } : undefined)) ? { ok: true, why: "" } : { ok: false, why: "The user did not allow this command." };
 }

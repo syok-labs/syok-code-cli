@@ -1,3 +1,4 @@
+import { runAgain } from "./usage.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -283,6 +284,7 @@ export async function runWorkflowStep(
     record.output = outputs[step.id];
     writeFileSync(join(stepDir, "output.txt"), outputs[step.id]);
     history = r.messages;
+    if (r.stopped === "budget") throw new Error(runAgain(r.summary)); // a cap was reached: no later step runs, commands included
     return { output: outputs[step.id], status: "success" };
   }
 
@@ -311,6 +313,7 @@ export async function runWorkflowStep(
     record.output = outputs[step.id];
     writeFileSync(join(stepDir, "output.txt"), outputs[step.id]);
     history = r.messages;
+    if (r.stopped === "budget") throw new Error(runAgain(r.summary)); // a cap was reached: no later step runs, commands included
 
     const reviewers = step.loop.body.reviewers.map((r) => ({
       name: r.agent.name,
