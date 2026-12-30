@@ -18,10 +18,10 @@ const fromB64u = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replac
 async function sha256Hex(text: string): Promise<string> { return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(text)))); }
 
 /** The AES key both sides derive: SHA-256 of the ECDH secret and a fixed label (the same in app/clilogin.js). */
-export async function boxKey(myPrivate: CryptoKey, theirPublicJwk: { x: string; y: string }): Promise<CryptoKey> {
+export async function boxKey(myPrivate: CryptoKey, theirPublicJwk: { x: string; y: string }, label = SIGN_IN.label): Promise<CryptoKey> {
   const pub = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: theirPublicJwk.x, y: theirPublicJwk.y, ext: true }, { name: "ECDH", namedCurve: "P-256" }, false, []);
   const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: pub } as any, myPrivate, 256));
-  const raw = await crypto.subtle.digest("SHA-256", new Uint8Array([...bits, ...enc.encode("syok-cli-login")]));
+  const raw = await crypto.subtle.digest("SHA-256", new Uint8Array([...bits, ...enc.encode(label)]));
   return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
@@ -53,7 +53,13 @@ export function openBrowser(url: string, env: Record<string, string | undefined>
   return false;
 }
 
-export async function login(o: LoginOpts): Promise<LoginResult> {
+/** The words that differ between signing in and linking this computer to your Syok Bot. */
+interface AllowText { kind?: "computer"; label: string; ask: string; run: string; byHand: string; refused: string }
+const SIGN_IN: AllowText = { label: "syok-cli-login", ask: "To sign in", run: "syok login", byHand: "run syok setup to type the address and key yourself", refused: "Sign-in was refused" };
+export const LINK_COMPUTER: AllowText = { kind: "computer", label: "syok-computer-link", ask: "To link this computer to your Syok Bot", run: "syok computer connect", byHand: "link it with a key: syok computer connect <address>", refused: "Linking was refused" };
+
+/** Shows a link and a code, waits for Allow in the browser, and returns what the browser locked for this program. */
+export async function allowInBrowser(o: LoginOpts, t: AllowText): Promise<{ ok: true; got: any } | { ok: false; message: string }> {
   const env = o.env ?? process.env, f = o.fetchImpl ?? fetch, say = o.say;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const service = (env.SYOK_LOGIN_URL || LOGIN_SERVICE).replace(/\/+$/, "");
@@ -63,14 +69,15 @@ export async function login(o: LoginOpts): Promise<LoginResult> {
   const name = (o.name || env.CODESPACE_NAME && `Codespace ${env.CODESPACE_NAME}` || hostname() || "this computer").slice(0, 60);
   let start: any;
   try {
-    const r = await f(service + "/v1/cli-login/start", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pub: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, name, device: await sha256Hex(secret) }) });
+    const r = await f(service + "/v1/cli-login/start", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...(t.kind ? { kind: t.kind } : {}), pub: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, name, device: await sha256Hex(secret) }) });
     start = await r.json().catch(() => ({}));
-    if (!r.ok || !start.code) return { ok: false, message: `Syok's sign-in service said no (${r.status}${start?.error ? ": " + start.error : ""}). Try again in a minute, or run syok setup to type the address and key yourself.` };
+    if (!r.ok || !start.code) return { ok: false, message: `Syok's sign-in service said no (${r.status}${start?.error ? ": " + start.error : ""}). Try again in a minute, or ${t.byHand}.` };
   } catch (e: any) {
-    return { ok: false, message: `Could not reach Syok's sign-in service (${String(e?.message || e)}). Check the internet connection, or run syok setup to type the address and key yourself.` };
+    return { ok: false, message: `Could not reach Syok's sign-in service (${String(e?.message || e)}). Check the internet connection, or ${t.byHand}.` };
   }
+  if (t.kind && start.kind !== t.kind) return { ok: false, message: `Syok does not offer this yet. Instead, ${t.byHand}.` };
   const url = String(start.url || `https://syok-ai.com/app/?cli_login=${start.code}`);
-  say(`To sign in, open this link where you are signed in to Syok (this or any other device):\n\n  ${url}\n\nIt shows the code ${start.code} and the name "${name}". Check that both match, then press Allow.`);
+  say(`${t.ask}, open this link where you are signed in to Syok (this or any other device):\n\n  ${url}\n\nIt shows the code ${start.code} and the name "${name}". Check that both match, then press Allow.`);
   const opened = (o.open ?? ((u: string) => openBrowser(u, env)))(url);
   say(opened ? "(Your browser should open it now. If it does not, open the link yourself.)" : "(Copy the link into a browser, or type it on your phone.)");
   say(`Waiting for you to press Allow… The code expires in ${Math.round((start.expiresIn || 600) / 60)} minutes. Ctrl+C stops.`);
@@ -81,20 +88,25 @@ export async function login(o: LoginOpts): Promise<LoginResult> {
     await sleep(interval);
     let p: any;
     try { const r = await f(service + "/v1/cli-login/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret }) }); p = await r.json(); fails = 0; }
-    catch { if (++fails >= 10) return { ok: false, message: "Lost the connection to Syok's sign-in service. Run syok login again." }; continue; }
+    catch { if (++fails >= 10) return { ok: false, message: `Lost the connection to Syok's sign-in service. Run ${t.run} again.` }; continue; }
     if (p.status === "pending") continue;
-    if (p.status === "denied") return { ok: false, message: "Sign-in was refused in the browser (Deny was pressed). Nothing was saved." };
-    if (p.status !== "approved") return { ok: false, message: "The sign-in code expired. Run syok login again." };
-    let got: { base?: string; key?: string; keyName?: string };
+    if (p.status === "denied") return { ok: false, message: `${t.refused} in the browser (Deny was pressed). Nothing was saved.` };
+    if (p.status !== "approved") return { ok: false, message: `The ${t.kind ? "" : "sign-in "}code expired. Run ${t.run} again.` };
     try {
-      const aes = await boxKey(kp.privateKey, p.box.epk);
-      got = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64u(p.box.iv) }, aes, fromB64u(p.box.ct))));
-    } catch { return { ok: false, message: "The answer from the browser could not be unlocked here. Nothing was saved. Run syok login again." }; }
-    const base = String(got.base || "").trim(), key = String(got.key || "").trim();
-    const ap = addressProblem(base), ks = keyShape(key);
-    if (ap || !ks.ok) return { ok: false, message: `The browser sent something unusable (${ap || ks.text}). Nothing was saved.` };
-    if (o.save !== false) writeConfig(o.home, { ...readConfig(o.home), base: base.replace(/\/+$/, ""), key });
-    return { ok: true, base, key, keyName: got.keyName, message: `Signed in. Syok Code will use ${got.keyName ? `the key "${got.keyName}"` : "a key made for this computer"}${o.save !== false ? ", saved in .syok/config.json in your home folder (only you can read it)" : ""}. You can see or revoke it in Syok, Home, API Keys.` };
+      const aes = await boxKey(kp.privateKey, p.box.epk, t.label);
+      return { ok: true, got: JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64u(p.box.iv) }, aes, fromB64u(p.box.ct)))) };
+    } catch { return { ok: false, message: `The answer from the browser could not be unlocked here. Nothing was saved. Run ${t.run} again.` }; }
   }
-  return { ok: false, message: "Stopped waiting: the code has expired. Run syok login again." };
+  return { ok: false, message: `Stopped waiting: the code has expired. Run ${t.run} again.` };
+}
+
+export async function login(o: LoginOpts): Promise<LoginResult> {
+  const r = await allowInBrowser(o, SIGN_IN);
+  if (!r.ok) return r;
+  const got: { base?: string; key?: string; keyName?: string } = r.got ?? {};
+  const base = String(got.base || "").trim(), key = String(got.key || "").trim();
+  const ap = addressProblem(base), ks = keyShape(key);
+  if (ap || !ks.ok) return { ok: false, message: `The browser sent something unusable (${ap || ks.text}). Nothing was saved.` };
+  if (o.save !== false) writeConfig(o.home, { ...readConfig(o.home), base: base.replace(/\/+$/, ""), key });
+  return { ok: true, base, key, keyName: got.keyName, message: `Signed in. Syok Code will use ${got.keyName ? `the key "${got.keyName}"` : "a key made for this computer"}${o.save !== false ? ", saved in .syok/config.json in your home folder (only you can read it)" : ""}. You can see or revoke it in Syok, Home, API Keys.` };
 }
