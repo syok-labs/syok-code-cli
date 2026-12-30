@@ -163,8 +163,8 @@ The AI's changes are checked automatically, so mistakes are caught while it is s
 
 ## No internet, and programs that write a lot
 
-- **The internet drops while Syok Code works:** it says so, keeps your work and tries again for up to an hour, first after 2 seconds and later every 30 seconds. Press Ctrl+C (or Esc) to stop it. An address that never answered since the start, for example a mistyped one, is reported after about 40 seconds as before.
-- **Shorter output:** commands run with `AGENT=1`, which some programs read to print short, plain text. If one of your own scripts uses a variable with that name, set `SYOK_AGENT_ENV=0`; a value of `AGENT` you set yourself is never changed.
+- **The internet drops while Syok Code works:** it says so, keeps your work and tries again for up to an hour (5 minutes in automatic runs, where `CI` is set), first after 2 seconds and later every 30 seconds. Press Ctrl+C (or Esc) to stop it. An address that never answered since the start, for example a mistyped one, is reported after about 40 seconds as before.
+- **Shorter output:** commands and your own hooks run with `AGENT=1`, which some programs read to print short, plain text. If one of your own scripts uses a variable with that name, set `SYOK_AGENT_ENV=0`; a value of `AGENT` you set yourself is never changed.
 - **Edits:** when the AI writes straight quotes, a plain dash or a normal space where the file has a curly, long or special one, the edit is still placed, and the parts that were not changed keep the marks of the file.
 
 ## Usage and cost

@@ -434,18 +434,18 @@ export function routeOf(base: string, h: Headers, bodyModel?: unknown): Route {
 /** Your Syok address, with or without a trailing slash or /v1 (the Developer API page shows it with /v1). */
 export const chatUrl = (base: string) => base.trim().replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1/chat/completions";
 /** How long to wait when the Syok worker itself is throttled by Cloudflare (Workers Free plan: 10 ms of CPU per request). Such a throttle lasts a few minutes, so wait patiently instead of giving up. Tests shorten these. */
-export const retryTiming = { throttleWaitMs: 45_000, throttleAttempts: 10, /** no internet: the first wait, the longest wait, and how long in all */ offlineFirstMs: 2000, offlineMostMs: 30_000, offlineAllMs: 3_600_000 };
+export const retryTiming = { throttleWaitMs: 45_000, throttleAttempts: 10, /** no internet: the first wait, the longest wait, and how long in all */ offlineFirstMs: 2000, offlineMostMs: 30_000, offlineAllMs: 3_600_000, /** in automatic runs, which cost minutes */ offlineCiMs: 300_000 };
 /** This computer has no way to the address at the moment (the name cannot be looked up, no route, no network). A refused connection is not one: something answered. */
 export const isOffline = (e: any): boolean => ["ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN"].includes(String(e?.code ?? e?.cause?.code ?? "")) || /\bgetaddrinfo (?:ENOTFOUND|EAI_AGAIN)\b/.test(String(e?.message ?? ""));
 /** Addresses that have answered since Syok Code started. Only for these a lost connection is waited out: a mistyped address is said at once. */
 const answered = new Set<string>();
 /** Waits for the internet to come back; false when it has been away too long. One of these belongs to one question to the AI. */
 function offlineWait(host: string, signal?: AbortSignal, note?: (s: string) => void): (e: any) => Promise<boolean> {
-  let since = 0, gap = 0;
+  let since = 0, gap = 0; const most = process.env.CI ? retryTiming.offlineCiMs : retryTiming.offlineAllMs;
   return async (e) => {
     if (!isOffline(e) || !answered.has(host)) return false;
-    if (!since) { since = Date.now(); note?.("No internet connection. Your work is kept; Syok Code goes on by itself when it is back (it waits up to an hour)."); }
-    if (Date.now() - since >= retryTiming.offlineAllMs) return false;
+    if (!since) { since = Date.now(); note?.("No internet connection. Your work is kept; Syok Code goes on by itself when it is back (it waits up to " + (process.env.CI ? "5 minutes" : "an hour") + ")."); }
+    if (Date.now() - since >= Math.min(most, retryTiming.offlineAllMs)) return false;
     gap = Math.min(gap ? gap * 2 : retryTiming.offlineFirstMs, retryTiming.offlineMostMs);
     await new Promise<void>((ok) => { const done = () => { clearTimeout(t); signal?.removeEventListener("abort", done); ok(); }, t = setTimeout(done, gap); signal?.addEventListener("abort", done, { once: true }); if (signal?.aborted) done(); }); // stopped: the next try ends at once with the usual message
     return true;
