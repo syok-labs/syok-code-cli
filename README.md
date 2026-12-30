@@ -2,7 +2,7 @@
 
 Syok Code for your own computer: an AI coding agent that reads your project, edits files, runs your tests and fixes what it broke. It talks to **your own Syok AI key**, so automatic key switching (when one provider hits a limit) keeps working in the middle of a long task.
 
-Status: early (v0.31). Built for computers that are fast and stable.
+Status: early (v0.32). Built for computers that are fast and stable.
 
 ## Quick start
 1. Install (one line; you do not need to install anything else first):
@@ -33,11 +33,12 @@ Run one task and exit: `syok -p "fix the failing test" --mode accept-edits`
 - Treat file contents as untrusted: a file can contain text that tries to give the AI instructions.
 
 ## Commands from your Syok Bot: "syok computer"
-1. In Syok, under **Your computer (Syok Code)**, link a computer. Copy its address and its key (the key is shown once).
-2. Here: `syok computer connect <address>`, then type or paste the key when asked.
-3. In your project folder: `syok computer start`. While it is open, each command your Bot asks for is shown exactly and runs only if you answer `y`. Ctrl+C stops.
+1. In your project folder: `syok computer start`. The first time it shows a link and a code. Open the link where you are signed in to Syok, check the code and press **Allow**. There is no key to copy or paste.
+2. Leave the terminal open. While it is open, each command your Bot asks for is shown exactly and runs only if you answer `y`. Ctrl+C stops.
 
 **What a command prints is sent back to your Syok Bot and its AI model** (up to 20,000 characters), so do not say `y` to a command that would print something private. Syok is also told when you say no, when the command is refused here, and how it ended.
+
+To link without starting: `syok computer connect`. To link with a key instead (Syok Bot, Settings, Channels, Your computer, **Link with a key instead**): `syok computer connect <address>`, then type or paste the key when asked.
 
 `syok computer` shows the state and `syok computer disconnect` forgets the key. A command is refused once it is 10 minutes old, and none runs twice. The usual blocked commands, permission rules and confinement apply; the address must be your own Syok address.
 

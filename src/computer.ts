@@ -17,13 +17,14 @@ import { loadIgnore, commandTouchesIgnored } from "./ignore.ts";
 import { runHooks } from "./hooks.ts";
 import { spawnCommand, killTree, cleanEnv } from "./shell.ts";
 import { commandTimeout } from "./tools.ts";
+import { allowInBrowser, login, LINK_COMPUTER, type LoginOpts } from "./login.ts";
 import { loadSettings, keyOf } from "./trust.ts";
 
 export const EXPIRY_MS = 10 * 60_000;
 const RETRY_MS = 5_000, NEXT_DEFAULT = 10, NEXT_MAX = 600, OUTPUT_MAX = 20_000, COMMAND_MAX = 4000, SEEN_MAX = 500;
 const CLAIM_TRIES = 3, DONE_TRIES = 4;
 const CUT_NOTE = "\n(cut: only the first part of the output is here)";
-const KEY_REFUSED = "Syok did not accept this computer's key, so this stops. Link the computer again in Syok, then run:  syok computer connect <address>";
+const KEY_REFUSED = "Syok did not accept this computer's key, so this stops. Link this computer again:  syok computer connect";
 const ID_OK = /^[a-f0-9]{32}$/;
 const KEY_OK = /^sdk_[a-f0-9]{64}$/;
 const TAKE_PATH = /^\/v1\/bot\/pc\/([a-z0-9]{6,20})\/take$/;
@@ -65,6 +66,19 @@ export async function connect(o: { home: string; address: string; base: string; 
   o.say("Saved on this computer, readable by you alone. The key is checked when you start.\nNothing runs until you start it:  syok computer start");
   return true;
 }
+/** The same without any key to copy: a link and a code are shown, and Allow in Syok links this computer. */
+export async function pair(o: { home: string; base: string; say: Say } & Pick<LoginOpts, "env" | "fetchImpl" | "open" | "sleep" | "maxWaitMs" | "name">): Promise<boolean> {
+  if (!o.base) { o.say("Sign in to Syok first:  syok login"); return false; }
+  const r = await allowInBrowser(o, LINK_COMPUTER);
+  if (!r.ok) { o.say(r.message); return false; }
+  const c = r.got?.computer, address = String(c?.address ?? ""), key = String(c?.key ?? "");
+  const bad = addressProblemForTake(address, o.base);
+  if (bad) { o.say(`${bad} Press Allow in the same Syok account that this computer is signed in to. Nothing was saved.`); return false; }
+  if (!KEY_OK.test(key)) { o.say("The browser sent something unusable. Nothing was saved."); return false; }
+  writeConfig(o.home, { ...readConfig(o.home), computer: { address, key } });
+  o.say(`Linked${c.name ? ` as "${visible(String(c.name)).slice(0, 60)}"` : ""}. The key is saved on this computer, readable by you alone.`);
+  return true;
+}
 const lockFile = (home: string) => join(home, ".syok", "computer.lock");
 function runningPid(home: string): number {
   try { const pid = Number(readFileSync(lockFile(home), "utf8")); if (pid > 0) { process.kill(pid, 0); return pid; } } catch (e: any) { if (e?.code === "EPERM") return 1; }
@@ -72,7 +86,7 @@ function runningPid(home: string): number {
 }
 export function status(o: { home: string; base: string; say: Say }): void {
   const c = saved(o.home);
-  if (!c) { o.say("This computer is not connected. In Syok, link a computer, then run:  syok computer connect <address>"); return; }
+  if (!c) { o.say("This computer is not connected. Connect it and start with:  syok computer start"); return; }
   const bad = addressProblemForTake(c.address, o.base);
   o.say(`Connected with:  ${c.address}\n${bad ? "Not usable: " + bad : runningPid(o.home) ? "Running now in another window." : "Not running. Start it with:  syok computer start"}`);
 }
@@ -137,7 +151,7 @@ export interface ServeOpts {
 }
 export async function serve(o: ServeOpts): Promise<{ ok: boolean }> {
   const c = saved(o.home);
-  if (!c) { o.say("This computer is not connected. Run:  syok computer connect <address>"); return { ok: false }; }
+  if (!c) { o.say("This computer is not connected. Run:  syok computer connect"); return { ok: false }; }
   const bad = addressProblemForTake(c.address, o.base); if (bad) { o.say(bad); return { ok: false }; }
   const root = keyOf(o.root);
   if (root === parse(root).root || root === keyOf(homedir())) { o.say("Choose one project folder, not your whole home folder or disk:  syok computer start --cwd <folder>"); return { ok: false }; }
@@ -277,24 +291,38 @@ async function loop(o: ServeOpts, c: Computer, root: string): Promise<{ ok: bool
   return { ok: true };
 }
 
-/** syok computer [status] | connect <address> | start | disconnect. Returns the exit code. */
+/** syok computer [status] | connect [address] | start | disconnect. Returns the exit code. */
 export async function computerCommand(argv: string[], o: { home: string; base: string; defaults: Defaults }): Promise<number> {
-  const say: Say = (t) => console.log(t), { home, base } = o;
+  const say: Say = (t) => console.log(t), { home } = o;
+  let base = o.base;
   const has = (n: string) => argv.includes(n), val = (n: string) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] || "" : ""; };
   const sub = argv[1] && !argv[1].startsWith("--") ? argv[1] : "status";
-  if (argv.some((a) => /sdk_/.test(a))) { console.error("Do not put the key on the command line: it stays in your shell history. Run connect with the address only; it asks for the key."); return 2; }
+  if (argv.some((a) => /sdk_/.test(a))) { console.error("Do not put the key on the command line: it stays in your shell history. Run syok computer connect; no key is needed."); return 2; }
   if (sub === "status") { status({ home, base, say }); return 0; }
   if (sub === "disconnect") { disconnect({ home, say }); return 0; }
-  if (sub !== "connect" && sub !== "start") { console.error("Use: syok computer status | connect <address> | start [--cwd folder] [--timeout seconds] | disconnect"); return 2; }
+  if (sub !== "connect" && sub !== "start") { console.error("Use: syok computer status | connect [address] | start [--cwd folder] [--timeout seconds] | disconnect"); return 2; }
   const P = await import("./policy.ts");
   const stopped = P.fatalText() || (P.keySourceProblem() && "Your organization's policy does not allow keys saved on this computer.") || (P.toolDisabled("run_command") && "Your organization's policy switches commands off.");
   if (stopped) { console.error(stopped); return 2; }
+  // Signed out: sign in first (its own link and Allow), so that the address can be checked against yours.
+  const signIn = async (): Promise<boolean> => {
+    if (base) return true;
+    say("First, sign in to Syok on this computer. After that, a second link connects the computer.\n");
+    const r = await login({ say, home }); say("\n" + r.message + "\n");
+    if (r.ok) base = String(r.base).replace(/\/+$/, "");
+    return r.ok;
+  };
+  if (sub === "connect" && !(argv[2] && !argv[2].startsWith("--"))) {
+    if (!(await signIn()) || !(await pair({ home, base, say }))) return 2;
+    say("Nothing runs until you start it:  syok computer start"); return 0;
+  }
   if (sub === "connect") {
     const io = terminalIO();
     const ok = await connect({ home, base, address: argv[2] || "", say, askSecret: (q) => io.ask(q, { secret: true }) });
     io.close(); return ok ? 0 : 2;
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) { console.error("syok computer start needs a terminal you are looking at, so that you can answer each command."); return 2; }
+  if (!saved(home) && (!(await signIn()) || !(await pair({ home, base, say })))) return 2; // the first time: link, then go on
   const root = resolve(val("--cwd") || process.cwd());
   const settings = applyDefaults(await loadSettings({ root, headless: true }), o.defaults);
   // Confinement, as for the AI's commands: on by default on Linux and Mac.

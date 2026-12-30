@@ -129,8 +129,8 @@ Checking your setup:
   syok login                                   sign in through your browser (works on remote computers too); syok logout removes the sign-in here
   syok setup                                   a few questions, asked once: address, key, how much it asks, model, web, confinement, checks, parallel workers, memory, workflow edits
   syok setup --show | --reset                  see your saved choices | forget them (address and key stay)
-  syok computer connect <address>              connect this computer to your Syok Bot (asks for the key, hidden); syok computer shows the state, disconnect forgets it
-  syok computer start [--cwd folder]           while open: show each command your Bot sends and ask before running it (--timeout seconds; Ctrl+C stops)
+  syok computer connect                        link this computer to your Syok Bot: open the link shown, press Allow; syok computer shows the state, disconnect forgets it
+  syok computer start [--cwd folder]           links it if needed, then while open: show each command your Bot sends and ask before running it (--timeout seconds; Ctrl+C stops)
   syok guidance [--save]                       the Syok Bot guidance file (names, limits, always-ask rules); --save writes syok-bot-guidance.md here
   syok codegraph add | remove | status         optional local code index (CodeGraph): add it, remove it with its indexes, or see if it is on
   syok mcp                                     list the hosted tool servers of this project and whether you are signed in
