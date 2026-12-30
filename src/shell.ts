@@ -94,6 +94,7 @@ export function shellArgs(sh: Shell, command: string): string[] {
 /** Start a command line in the right shell. Same options everywhere: own process group (so it can be stopped), hidden window on Windows. */
 export function spawnCommand(command: string, cwd: string, env: NodeJS.ProcessEnv, stdio: Array<"ignore" | "pipe" | number>, sh: Shell = currentShell()): ChildProcess {
   const win = process.platform === "win32";
+  if (env.AGENT === undefined && env.SYOK_AGENT_ENV !== "0") env = { ...env, AGENT: "1" }; // programs that look for it print short, plain output; SYOK_AGENT_ENV=0 turns it off
   const c = getConfine();
   if (c && c.kind === "windows-low") { // Windows: the command is started at the low level, through Syok Code's marked copy of the Command Prompt
     const w = winSpawn(c as any, shellUnderWindowsConfinement(sh), command, PS_TAIL);

@@ -1,3 +1,4 @@
+import { isThere, keepMarks, plain } from "./samewords.ts";
 import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync, readdirSync, unlinkSync, realpathSync } from "node:fs";
 import { memoryDir, addNote, forgetNote, noteProblem, tidy } from "./memory.ts";
 import { LspSet, lspTool, lspAvailable, planRename, tellChanged } from "./lsp.ts";
@@ -155,6 +156,14 @@ function walk(dir: string, root: string, out: string[] = [], limit = 5000, ig?: 
   return out;
 }
 function snapshot(c: Ctx, abs: string, rel: string) { if (!c.snapshots.has(rel)) c.snapshots.set(rel, existsSync(abs) ? readFileSync(abs, "utf8") : null); }
+/** The text after an edit whose old_text differs from the file only by curly quotes, long dashes or special spaces; null when it does not, or its place is not clear. */
+function onlyMarks(text: string, old: string, all: boolean, now: string): string | null {
+  const p = plain(text), o = plain(old); if (p === text && o === old) return null;
+  const at: number[] = []; for (let i = p.indexOf(o); i >= 0; i = p.indexOf(o, i + o.length)) at.push(i);
+  if (!at.length || (at.length > 1 && !all)) return null;
+  let out = "", from = 0; for (const i of at) { out += text.slice(from, i) + keepMarks(text.slice(i, i + o.length), now); from = i + o.length; }
+  return out + text.slice(from);
+}
 function norm(s: string) { return s.split("\n").map((l) => l.replace(/\s+$/, "")).join("\n"); }
 function fuzzyFind(text: string, old: string): { start: number; end: number; fileLines: string[]; oldLines: string[] } | null {
   const tl = text.split("\n"), ol = norm(old).split("\n").map((l) => l.trim());
@@ -163,10 +172,15 @@ function fuzzyFind(text: string, old: string): { start: number; end: number; fil
   if (!ol.length) return null;
   const hits: number[] = [];
   for (let i = 0; i + ol.length <= tl.length; i++) if (ol.every((l, k) => tl[i + k].trim() === l)) hits.push(i);
+  if (!hits.length) { const p = plain(text), o = plain(old); return p !== text || o !== old ? fuzzyLines(p, o, text) : null; } // the same apart from curly quotes, long dashes and special spaces
   if (hits.length !== 1) return null;
   const i = hits[0];
   const start = tl.slice(0, i).join("\n").length + (i ? 1 : 0);
   return { start, end: start + tl.slice(i, i + ol.length).join("\n").length, fileLines: tl.slice(i, i + ol.length), oldLines };
+}
+/** fuzzyFind on texts with plain marks; the lines given back are the file's own. */
+function fuzzyLines(p: string, o: string, text: string): ReturnType<typeof fuzzyFind> {
+  const f = fuzzyFind(p, o); return f ? { ...f, fileLines: text.slice(f.start, f.end).split("\n") } : null;
 }
 /**
  * On the fuzzy path the AI's old_text/new_text may carry a different indentation from the file. Shift the indentation
@@ -380,12 +394,14 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         const old = oldBack.text; if (a.new_text !== undefined) a = { ...a, new_text: newBack.text };
         let next: string;
         const count = text.split(old).length - 1;
-        if (count === 1 || (count > 1 && a.replace_all)) next = a.replace_all ? text.split(old).join(a.new_text) : text.replace(old, () => a.new_text);
+        const twin = count || !c.profile.fuzzyEdit ? null : onlyMarks(text, old, !!a.replace_all, String(a.new_text ?? ""));
+        if (twin !== null) next = twin;
+        else if (count === 1 || (count > 1 && a.replace_all)) next = a.replace_all ? text.split(old).join(a.new_text) : text.replace(old, () => a.new_text);
         else if (count > 1) return `Error: old_text matches ${count} places in ${rel}. Add more surrounding lines to make it unique, or set replace_all.`;
         else {
           const f = c.profile.fuzzyEdit ? fuzzyFind(text, old) : null;
-          if (!f) { const first = old.split("\n").find((l) => l.trim()) || ""; const at = first.trim() ? text.split("\n").findIndex((l) => l.includes(first.trim())) : -1; return `Error: old_text was not found in ${rel}.` + (at >= 0 ? ` A similar line exists at line ${at + 1}; read the file again and copy the text exactly.` : " Read the file again and copy the text exactly."); }
-          next = text.slice(0, f.start) + reindentToFile(f.fileLines, f.oldLines, a.new_text) + text.slice(f.end);
+          if (!f) { const first = old.split("\n").find((l) => l.trim()) || ""; const at = first.trim() ? text.split("\n").findIndex((l) => l.includes(first.trim())) : -1; return `Error: old_text was not found in ${rel}.` + (isThere(text, String(a.new_text ?? "")) ? " new_text is in the file already, so this edit may be done: read the file before you change anything." : at >= 0 ? ` A similar line exists at line ${at + 1}; read the file again and copy the text exactly.` : " Read the file again and copy the text exactly."); }
+          next = text.slice(0, f.start) + keepMarks(text.slice(f.start, f.end), reindentToFile(f.fileLines, f.oldLines, a.new_text)) + text.slice(f.end);
         }
         if (!(await allowEdit(c.mode, c.ask, rel, hideSecrets(c.root, unifiedDiff(text, next, rel)), c.workflowEdits))) return "The user did not allow this change.";
         snapshot(c, abs, rel); writeFileSync(abs, next); c.touched.add(rel);
