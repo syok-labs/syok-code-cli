@@ -238,6 +238,11 @@ if (process.argv[2] === "completion") {
   if (shell) { console.error(`Unknown shell "${shell}". Use bash, zsh, fish or powershell.\n${SC.INSTALL_HELP}`); process.exit(2); }
   console.log(SC.INSTALL_HELP); process.exit(0);
 }
+if (process.argv[2] === "skill" && process.argv[3] === "add") {
+  // Adding a skill only copies files: no address, key or sign-in is needed for it.
+  const r = await getSkill(resolve(arg("--cwd", process.cwd())), positional(process.argv.slice(4))[0] || "");
+  console.log(r.message); process.exit(r.ok ? 0 : 2);
+}
 if (["plugin", "plugins", "sessions", "tabs", "commands"].includes(process.argv[2] ?? "")) {
   const here = resolve(arg("--cwd", process.cwd())); const sub0 = process.argv[2]; const a = process.argv.slice(3).filter((x, i, all) => !x.startsWith("--") && !["--cwd", "--model"].includes(all[i - 1] ?? ""));
   if (sub0 === "sessions") console.log(describeAll(here));

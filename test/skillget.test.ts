@@ -99,3 +99,8 @@ test("plugin add: a repository that is one skill is added as that skill, not as 
   const several = await addPlugin(tmpProject({}), tmpProject({ "x/a/SKILL.md": MD("a"), "x/b/SKILL.md": MD("b") })); expect(several.ok).toBe(false); expect(several.message).toContain("2 separate skills");
   const nothing = await addPlugin(tmpProject({}), tmpProject({ "agents/openai.yaml": "x: 1", "skills/readme.txt": "t" })); expect(nothing.ok).toBe(false); expect(nothing.message).toContain("nothing in it that Syok Code can use");
 });
+test("whole program: syok skill add works before any sign-in", () => {
+  const d = tmpProject({ "dl/SKILL.md": MD("films"), "dl/a.md": "a" }), env: any = { ...process.env, HOME: tmpDir(), USERPROFILE: tmpDir() }; delete env.SYOK_API_KEY; delete env.SYOK_BASE_URL;
+  const r = spawnSync(process.execPath, [join(import.meta.dir, "../src/main.ts"), "skill", "add", join(d, "dl"), "--cwd", d], { env, encoding: "utf8" });
+  expect(r.stdout).toContain('Added skill "films" (2 files'); expect(r.status).toBe(0); expect(existsSync(join(d, ".syok/skills/films/a.md"))).toBe(true);
+});
