@@ -9,6 +9,9 @@ on:
       model:
         description: "Model or preset"
         default: "syok-glm"
+      which:
+        description: "hyperframes or odysseus"
+        default: "hyperframes"
   pull_request:
     paths:
       - ".github/workflows/film-live.yml"
@@ -19,6 +22,7 @@ env:
   DO_NOT_TRACK: "1"
 jobs:
   film:
+    if: github.event_name == 'workflow_dispatch' && inputs.which != 'odysseus'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -86,3 +90,60 @@ jobs:
             frames
             run.json
             !work/**/node_modules
+  # The bigger one: one sentence in, a film with a story out. Odysseus (github.com/shihaanhussain/odysseus, MIT), its free light mode.
+  odysseus:
+    if: github.event_name == 'pull_request' || inputs.which == 'odysseus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hide the Syok address in the logs
+        # GitHub hides the exact secret only; the address is also printed as a bare host (by syok doctor, for example).
+        # This hides the host, the address with or without /v1, and the Cloudflare account number inside it, in every later step.
+        env:
+          U: ${{ secrets.SYOK_BASE_URL }}
+        shell: bash
+        run: |
+          h="${U#*://}"; h="${h%%/*}"
+          for v in "$h" "${U%/}" "${U%/v1}" "${U%/v1/}"; do [ -n "$v" ] && echo "::add-mask::$v"; done
+          a="${h#syok-ai-router-personal-}"; a="${a%%.*}"; [ -n "$a" ] && [ "$a" != "$h" ] && echo "::add-mask::$a"
+          exit 0
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: bun install --frozen-lockfile
+      - name: Install FFmpeg and bubblewrap (the confinement)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg bubblewrap > /dev/null
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Add the film skill with Syok Code itself
+        run: |
+          mkdir work
+          bun src/main.ts skill add shihaanhussain/odysseus --cwd work
+          test -s work/.syok/skills/odysseus/SKILL.md
+      - name: Ask the AI for a film in one sentence
+        env:
+          SYOK_BASE_URL: ${{ secrets.SYOK_BASE_URL }}
+          SYOK_API_KEY: ${{ secrets.SYOK_API_KEY }}
+          MODEL: ${{ inputs.model || 'syok-glm' }}
+        run: |
+          mkdir -p ~/.syok; echo '{"max_task_usd": 1}' > ~/.syok/config.json # stop at one dollar
+          bun src/main.ts skill odysseus "Light mode, just make it: a film of 15 to 20 seconds about why an octopus has three hearts, drawn as stick figures, 1920x1080, no voice, no sound. No questions and no stops, no paid service, nothing online. Save the finished film as film.mp4 in this folder." --cwd work --mode auto --model "$MODEL" --max-steps 120 --json | tee run.json
+          echo "--- who answered:"; bun src/main.ts usage --by model | tail -8
+      - name: Check the film (strict)
+        run: |
+          test -s work/film.mp4
+          ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height:format=duration -of default=nw=1 work/film.mp4 | tee probe.txt
+          grep -q "width=1920" probe.txt; grep -q "height=1080" probe.txt
+          awk -F= '/duration/ {d=$2} END {exit !(d>=14.5 && d<=21)}' probe.txt
+          mkdir frames; ffmpeg -v error -i work/film.mp4 -vf fps=1 frames/%02d.png
+          n=$(md5sum frames/*.png | cut -d' ' -f1 | sort -u | wc -l); echo "different pictures: $n of $(ls frames | wc -l)"; test "$n" -ge 10
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: odysseus
+          path: |
+            work/film.mp4
+            frames
+            run.json
