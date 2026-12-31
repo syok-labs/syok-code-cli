@@ -62,6 +62,7 @@ jobs:
           MODEL: ${{ inputs.model || 'syok-coder' }}
         run: |
           bun src/main.ts skill hyperframes "Make an 8 second film, 1920x1080, no sound. Scene 1: the words SYOK CODE large and white on a dark background, sliding in. Scene 2: a bar chart with three bars that grow, labelled Plan, Build and Test. Scene 3: the words MADE FROM CODE. No questions and no stops: check it, look at a few snapshots, fix what is wrong, then render the file to film.mp4 in this folder. Send no usage notes." --cwd work --mode auto --model "$MODEL" --max-steps 80 --json | tee run.json
+          echo "--- who answered:"; bun src/main.ts usage --by model | tail -12
       - name: Check the film (strict)
         run: |
           test -s work/film.mp4

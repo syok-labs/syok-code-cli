@@ -1,10 +1,11 @@
 // --confine: the plan and its words (every system), then the REAL thing on Linux (bubblewrap) and Mac (sandbox-exec).
 // With SYOK_REQUIRE_CONFINE=1 (set in CI) a missing or non-working tool is a failure, not a skip.
+import { tmpProject } from "./helpers.ts";
 import { test, expect, beforeAll, afterAll, afterEach } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { planConfine, confineArgv, macProfile, probeConfine, setConfine, getConfine, confineHint, describeConfine, type Confine } from "../src/confine.ts";
+import { planConfine, confineArgv, macProfile, probeConfine, setConfine, getConfine, confineHint, describeConfine, type Confine, filmBrowser } from "../src/confine.ts";
 import { spawnCommand, killTree, cleanEnv } from "../src/shell.ts";
 import { makeCtx, runTool } from "../src/tools.ts";
 import { startJob, jobLog } from "../src/jobs.ts";
@@ -12,6 +13,15 @@ import { DEFAULT } from "../src/profiles.ts";
 import { scratchBase } from "./scratch.ts";
 
 const all = () => true;
+test("films from code: HyperFrames is told which browser to use; the user's own choice wins; none: nothing is added", () => {
+  const h = tmpProject({ ".cache/hyperframes/chrome/chrome-headless-shell/linux-99.0/a/chrome-headless-shell": "x", ".cache/hyperframes/chrome/chrome-headless-shell/linux-158.0/a/chrome-headless-shell": "x", "bin/google-chrome": "x" });
+  expect(filmBrowser(h, { PATH: "" })).toContain("linux-158.0"); expect(filmBrowser(h, { HYPERFRAMES_BROWSER_PATH: "/mine" })).toBe("");
+  expect(filmBrowser("/none", { PATH: "relative:" + h + "/bin" })).toBe(h + "/bin/google-chrome"); expect(filmBrowser("/none", { PATH: "/none" })).toBe("");
+  const c: Confine = { kind: "bwrap", root: "/p", network: true, home: h, write: [], hide: [], lock: [] }, was = getConfine(); setConfine(c);
+  const w = confineArgv(c, "bash", ["-lc", "x"], "/p", () => false), at = w.args.indexOf("--setenv");
+  expect(w.args[at + 1]).toBe("HYPERFRAMES_BROWSER_PATH"); expect(at).toBeLessThan(w.args.indexOf("--"));
+  setConfine(was);
+});
 test("the plan: the home folder is refused, key folders are hidden, caches stay writable", () => {
   expect((planConfine({ root: "C:\\p", home: "C:\\Users\\me", platform: "win32" }) as any).kind).toBe("windows-low"); // Windows has its own kind now: see confine-win.test.ts
   expect((planConfine({ root: "/home/me", home: "/home/me", platform: "linux", exists: all, real: (p) => p }) as any).problem).toContain("needs a project folder");

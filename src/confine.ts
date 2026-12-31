@@ -4,7 +4,7 @@
 // Linux uses bubblewrap (bwrap); Mac uses sandbox-exec. Windows itself gets write protection only (see confine-win.ts).
 // On Linux and Mac it is ON unless you switch it off. When you asked for it (a flag or a setting) and it cannot be done,
 // Syok Code stops and says so. When it is only on by default and cannot be done, Syok Code says so once and carries on.
-import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { posix } from "node:path";
@@ -63,8 +63,19 @@ export function confineArgv(c: Confine, exe: string, args: string[], cwd: string
   for (const l of c.lock) a.push("--ro-bind", l, l);
   for (const h of c.hide) { if (isDir(h)) a.push("--tmpfs", h); else a.push("--ro-bind", "/dev/null", h); }
   if (!c.network) a.push("--unshare-net");
+  const b = c === active ? filmBrowser(c.home) : ""; if (b) a.push("--setenv", "HYPERFRAMES_BROWSER_PATH", b);
   a.push("--unshare-pid", "--unshare-ipc", "--die-with-parent", "--chdir", cwd, "--", exe, ...args);
   return { exe: "bwrap", args: a };
+}
+/** The browser HyperFrames (films made from code) is to use. Under bubblewrap the system's folders look as if they belong to
+ *  "nobody", so HyperFrames distrusts the browser it installed itself and says "Chrome not found". Named like this, it uses it.
+ *  The confinement stays exactly as it is. Nothing is changed when the user has chosen a browser. */
+export function filmBrowser(home: string, env: Record<string, string | undefined> = process.env): string {
+  if (env.HYPERFRAMES_BROWSER_PATH) return "";
+  const base = join(home, ".cache", "hyperframes", "chrome", "chrome-headless-shell"), ls = (d: string) => { try { return readdirSync(d); } catch { return []; } };
+  for (const v of ls(base).sort((a, b) => b.localeCompare(a, "en", { numeric: true }))) for (const n of ls(join(base, v))) { const p = join(base, v, n, "chrome-headless-shell"); if (existsSync(p)) return p; }
+  for (const d of (env.PATH || "").split(":")) for (const n of ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]) if (d.startsWith("/") && existsSync(join(d, n))) return join(d, n);
+  return "";
 }
 /** Try it once for real. Returns "" when it works, else what is wrong and what to do. */
 export function probeConfine(c: Confine, run: (exe: string, args: string[]) => { status: number | null; stderr: string; error?: any } = (exe, args) => { const r = spawnSync(exe, args, { encoding: "utf8", timeout: 20000 }); return { status: r.status, stderr: r.stderr || "", error: r.error }; }): string {
