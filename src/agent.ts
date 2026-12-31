@@ -24,7 +24,7 @@ import { MUST_RUN_NUDGE, loadSkills, skillCatalog } from "./skills.ts";
 import { loadSteering, checkSizeWarnings, expandRefs, steeringForFiles, extractManualSteering, type SteeringCatalog, type SteeringFile } from "./steering.ts";
 import { homedir } from "node:os";
 import { summarizeHistory } from "./compactor.ts";
-import { withImages, TOOL_PICTURES, dropOldToolPictures } from "./image.ts";
+import { withImages, TOOL_PICTURES, dropOldToolPictures, blindToolPictures, BLIND } from "./image.ts";
 import { pickProfile, type Profile } from "./profiles.ts";
 import { openTodos, todoNudge, renderTodos, type TodoItem } from "./todo.ts";
 import type { Mode, Asker, Settings } from "./perm.ts";
@@ -614,7 +614,7 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     const c = String(messages[at].content).replace(GOAL_RE, ""); messages[at] = { ...messages[at], content: c + GOAL_HEAD + runTask + GOAL_END };
   };
   const f = o.fetchImpl || fetch;
-  let summaryFailed = false; let steps = 0, tokens = 0, summary = "", stopped = "", nudged = false, repeats = 0, lastSig = "", stopTries = 0, runTries = 0, todoTries = 0; const routes: Route[] = [];
+  let summaryFailed = false, noPictures = false; let steps = 0, tokens = 0, summary = "", stopped = "", nudged = false, repeats = 0, lastSig = "", stopTries = 0, runTries = 0, todoTries = 0; const routes: Route[] = [];
   // What really ran (proof.ts). Helpers share the main agent's record, so their test runs and edits count too.
   const proof = (ctx.proof ??= new ProofLog(ctx.root)); if (ctx.depth === 0) proof.begin();
   let proofTries = 0;
@@ -802,12 +802,21 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     try {
       try { res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log); }
       catch (e: any) {
-        if (!isTooManyMessages(e) || o.signal?.aborted) throw e;
+        if (o.signal?.aborted || e instanceof PolicyStopError) throw e;
+        // Every AI refused, and the request holds a picture the AI asked to see: AIs that only read text refuse such a request.
+        // The work goes on without the picture (once; after that no picture is sent any more) instead of ending here.
+        const blind = !isTooManyMessages(e) && /^The AI service failed/.test(e?.message || "") && !/daily limit|throttled/.test(e.message) ? blindToolPictures(messages) : 0;
+        if (blind) {
+          noPictures = true; log(`(the AI service refused a request with ${blind === 1 ? "a picture" : blind + " pictures"} in it; going on without)`);
+          res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log);
+        } else {
+        if (!isTooManyMessages(e)) throw e;
         // The server still refused the number of messages: fold harder once and retry this step once.
         const fr = foldMessages(messages, { maxMessages: Math.max(4, Math.floor(Math.min(maxMsgs, messages.length) / 2)), keepRecent: Math.max(1, Math.floor(profile.keepRecent / 2)), todos: ctx.todos });
         if (fr.folded) { messages.splice(0, messages.length, ...fr.messages); afterShortening(); }
         log(`(the AI service refused the number of messages; folded ${fr.folded} more and retrying once)`);
         res = await chat(o.base, o.key, { model, messages, tools: defs(), tool_choice: "auto", temperature: profile.temperature }, f, o.signal, o.onToken, log);
+        }
       }
     } catch (e: any) { if (e instanceof PolicyStopError) { stopped = BUDGET_END; summary = e.message; capped = e instanceof MoneyStopError; break; } throw e; } // the answering provider is not allowed: stop here, show nothing, run no tool
     if (ctx.depth === 0) ctx.chatRequest = { at: sentAt, model, task: runTask };
@@ -952,9 +961,9 @@ async function loop(o: Opts, ctx: Ctx, model: string, profile: Profile, log: (s:
     if (edited.size) fileRules([...edited]);
     if (!pics.length) saved();
     if (pics.length) {
-      messages.push({ role: "user", content: withImages(`${TOOL_PICTURES} ${pics.length === 1 ? "The picture" : pics.length + " pictures"} you asked for: ${pics.map((p) => p.label).join(", ")}. Look at ${pics.length === 1 ? "it" : "them"} and continue.`, pics.map((p) => p.url)) });
+      messages.push({ role: "user", content: withImages(`${TOOL_PICTURES} ${pics.length === 1 ? "The picture" : pics.length + " pictures"} you asked for: ${pics.map((p) => p.label).join(", ")}. Look at ${pics.length === 1 ? "it" : "them"} and continue.${noPictures ? "\n" + BLIND : ""}`, noPictures ? [] : pics.map((p) => p.url)) });
       dropOldToolPictures(messages);
-      log(`(${pics.length} picture${pics.length === 1 ? "" : "s"} passed to the AI: ${pics.map((p) => p.label).join(", ")})`);
+      if (!noPictures) log(`(${pics.length} picture${pics.length === 1 ? "" : "s"} passed to the AI: ${pics.map((p) => p.label).join(", ")})`);
       saved();
     }
   }

@@ -38,6 +38,14 @@ export function withImages(text: string, images: string[]): any {
 }
 /** The first words of the message that carries pictures from tools (view_image, MCP) to the AI. */
 export const TOOL_PICTURES = "[Pictures from your tool calls]";
+/** What the AI reads in place of a picture that no available AI could look at. */
+export const BLIND = "(None of the AIs available now can look at pictures, so the picture was left out. Do not call view_image again. Check the result in another way: the program's own check command, its text output, or sizes, positions and colours read from the files. Say in your report that you did not see it.)";
+/** Takes every tool picture out. Returns how many there were. */
+export function blindToolPictures(messages: { role: string; content?: any }[]): number {
+  let n = 0;
+  for (const m of messages) if (m.role === "user" && Array.isArray(m.content) && m.content[0]?.text?.startsWith(TOOL_PICTURES)) { n += m.content.filter((p: any) => p.type === "image_url").length; m.content = m.content[0].text + "\n" + BLIND; }
+  return n;
+}
 /** Older tool pictures are replaced by a short note so they are not sent again on every step; the newest `keep` messages keep theirs. */
 export function dropOldToolPictures(messages: { role: string; content?: any }[], keep = 2): number {
   const idx = messages.map((m, i) => (m.role === "user" && Array.isArray(m.content) && m.content[0]?.text?.startsWith(TOOL_PICTURES) ? i : -1)).filter((i) => i >= 0);

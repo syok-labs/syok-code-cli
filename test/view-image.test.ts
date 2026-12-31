@@ -7,7 +7,7 @@ import { tmpProject, fakeAI, call } from "./helpers.ts";
 import { runAgent, makeCtx } from "../src/agent.ts";
 import { runTool, READONLY, toolDefs } from "../src/tools.ts";
 import { resultText } from "../src/mcp.ts";
-import { TOOL_PICTURES, dropOldToolPictures } from "../src/image.ts";
+import { TOOL_PICTURES, dropOldToolPictures, BLIND } from "../src/image.ts";
 import { DEFAULT } from "../src/profiles.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -146,4 +146,20 @@ test("older tool pictures are dropped from the chat (newest two kept) so they ar
   expect(typeof msgs[2].content).toBe("string"); expect(msgs[2].content).toContain("shot1"); expect(msgs[2].content).toContain("removed to save room");
   expect(Array.isArray(msgs[3].content) && Array.isArray(msgs[4].content)).toBe(true);
   expect(msgs[1]).toBe(typed); expect(Array.isArray(typed.content)).toBe(true); // a picture the user attached is never touched
+});
+
+test("no AI can look at pictures: the picture is taken out and the work goes on, and no further picture is sent", async () => {
+  const d = pngProject(); const has = (q: any) => JSON.stringify(q.messages).includes("image_url");
+  const refuse = (q: any) => (has(q) ? { __status: 400, __body: '{"error":{"message":"No provider could handle this tool request"}}' } : null);
+  const steps = [call("view_image", { path: "chart.png" }), call("view_image", { path: "chart.png" }), call("finish", { summary: "checked in text" })]; let i = 0;
+  const ai = fakeAI([(q: any) => refuse(q) ?? steps[i++]]); const said: string[] = [];
+  const r = await runAgent({ root: d, task: "check the chart", base, key: "k", mode: "ask", ask: async () => false, fetchImpl: ai.f, profile, log: (x: string) => said.push(x) });
+  expect(r.summary).toBe("checked in text"); expect(ai.seen.filter(has).length).toBe(1);
+  expect(JSON.stringify(ai.seen[2].messages)).toContain(BLIND.slice(0, 60)); expect(said.join("\n")).toContain("going on without");
+});
+test("a failure without a picture still ends the run, and so does one that goes on without the picture", async () => {
+  const bad = { __status: 400, __body: '{"error":{"message":"No provider could handle this tool request"}}' };
+  const go = (script: any[]) => { const ai = fakeAI(script); return { ai, p: runAgent({ root: pngProject(), task: "x", base, key: "k", mode: "ask", ask: async () => false, fetchImpl: ai.f, profile, log: () => {} }) }; };
+  const a = go([bad]); await expect(a.p).rejects.toThrow("The AI service failed"); expect(a.ai.seen.length).toBe(1);
+  const b = go([call("view_image", { path: "chart.png" }), bad]); await expect(b.p).rejects.toThrow("The AI service failed"); expect(b.ai.seen.length).toBe(3);
 });
