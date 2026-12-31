@@ -240,7 +240,7 @@ if (process.argv[2] === "completion") {
 }
 if (process.argv[2] === "skill" && process.argv[3] === "add") {
   // Adding a skill only copies files: no address, key or sign-in is needed for it.
-  const r = await getSkill(resolve(arg("--cwd", process.cwd())), positional(process.argv.slice(4))[0] || "");
+  const r = await getSkill(resolve(arg("--cwd", process.cwd())), process.argv.slice(4).filter((x, i, all) => !x.startsWith("--") && all[i - 1] !== "--cwd")[0] || "");
   console.log(r.message); process.exit(r.ok ? 0 : 2);
 }
 if (["plugin", "plugins", "sessions", "tabs", "commands"].includes(process.argv[2] ?? "")) {
