@@ -13,7 +13,7 @@ import { DEFAULT } from "../src/profiles.ts";
 import { scratchBase } from "./scratch.ts";
 
 const all = () => true;
-test("films from code: HyperFrames is told which browser to use; the user's own choice wins; none: nothing is added", () => {
+test.skipIf(process.platform === "win32")("films from code (bubblewrap, so Linux paths): HyperFrames is told which browser to use; the user's own choice wins; none: nothing is added", () => {
   const h = tmpProject({ ".cache/hyperframes/chrome/chrome-headless-shell/linux-99.0/a/chrome-headless-shell": "x", ".cache/hyperframes/chrome/chrome-headless-shell/linux-158.0/a/chrome-headless-shell": "x", "bin/google-chrome": "x" });
   expect(filmBrowser(h, { PATH: "" })).toContain("linux-158.0"); expect(filmBrowser(h, { HYPERFRAMES_BROWSER_PATH: "/mine" })).toBe("");
   expect(filmBrowser("/none", { PATH: "relative:" + h + "/bin" })).toBe(h + "/bin/google-chrome"); expect(filmBrowser("/none", { PATH: "/none" })).toBe("");

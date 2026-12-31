@@ -2,7 +2,7 @@ name: film live test
 # Checks, with a real AI through your Syok key, that Syok Code can make a film from code: the open-source HyperFrames skill
 # (github.com/heygen-com/hyperframes, Apache-2.0) is added with "syok skill add", the AI is asked for a short film in plain
 # words, and the finished MP4 is measured. No key is typed here: it uses the repository secrets SYOK_BASE_URL and SYOK_API_KEY
-# that the other live tests already use.
+# that the other live tests already use. Started by hand only: one film costs about half a dollar of AI.
 on:
   workflow_dispatch:
     inputs:
@@ -12,9 +12,6 @@ on:
       which:
         description: "hyperframes or odysseus"
         default: "hyperframes"
-  pull_request:
-    paths:
-      - ".github/workflows/film-live.yml"
 permissions:
   contents: read
 env:
@@ -22,7 +19,7 @@ env:
   DO_NOT_TRACK: "1"
 jobs:
   film:
-    if: github.event_name == 'workflow_dispatch' && inputs.which != 'odysseus'
+    if: inputs.which != 'odysseus'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -92,7 +89,7 @@ jobs:
             !work/**/node_modules
   # The bigger one: one sentence in, a film with a story out. Odysseus (github.com/shihaanhussain/odysseus, MIT), its free light mode.
   odysseus:
-    if: github.event_name == 'pull_request' || inputs.which == 'odysseus'
+    if: inputs.which == 'odysseus'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
