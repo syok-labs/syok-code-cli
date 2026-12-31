@@ -160,9 +160,9 @@ export async function fetchFolder(o: string, r: string, ref: string, path: strin
   const prefix = path ? path.replace(/\/+$/, "") + "/" : "";
   const blobs = (Array.isArray(j.tree) ? j.tree : []).filter((t: any) => t?.type === "blob" && typeof t.path === "string" && t.path.startsWith(prefix) && !/(^|\/)\.git(\/|$)/.test(t.path));
   if (!blobs.length) throw new Error(`There are no files in ${o}/${r}${path ? " under " + path : ""}.`);
-  if (blobs.length > LIMIT_FILES) throw new Error(`That plugin has ${blobs.length} files; Syok Code takes at most ${LIMIT_FILES}.`);
+  if (blobs.length > LIMIT_FILES) throw new Error(`It has ${blobs.length} files; Syok Code takes at most ${LIMIT_FILES}.`);
   const total = blobs.reduce((n: number, b: any) => n + (Number(b.size) || 0), 0);
-  if (total > LIMIT_BYTES) throw new Error(`That plugin is ${Math.round(total / 1e6)} MB; Syok Code takes at most ${LIMIT_BYTES / 1e6} MB.`);
+  if (total > LIMIT_BYTES) throw new Error(`It is ${Math.round(total / 1e6)} MB; Syok Code takes at most ${LIMIT_BYTES / 1e6} MB.`);
   let files = 0, bytes = 0, skipped = 0; const queue = [...blobs];
   const worker = async () => {
     for (let b = queue.shift(); b; b = queue.shift()) {
@@ -200,8 +200,8 @@ export async function getArchive(o: string, r: string, ref: string, deps: Market
     // The archive is named without a drive letter (cwd instead): GNU tar on Windows reads "C:" as another computer.
     const tar = (args: string[]) => { const t = spawnSync("tar", args, { encoding: "utf8", cwd: tmp, maxBuffer: 200_000_000 }); if (t.status !== 0) throw new Error("Could not unpack the download: " + String(t.stderr || t.error?.message || "").slice(0, 200)); return t.stdout; };
     const all = tar(["-tzf", "x.tgz"]).split(/\r?\n/).filter(Boolean), top = (all[0] || "").split("/")[0];
-    if (!top) throw new Error(`There are no files in ${o}/${r}.`);
-    const names = all.filter((n) => n.startsWith(top + "/") && !n.endsWith("/")).map((n) => n.slice(top.length + 1));
+    if (!top || top.startsWith("-") || top === "..") throw new Error(`There are no files in ${o}/${r}.`);
+    const names = all.filter((n) => n.startsWith(top + "/") && !n.endsWith("/")).map((n) => n.slice(top.length + 1)).filter((n) => !n.startsWith("/") && !n.split("/").includes(".."));
     return { names, done, folder(path) {
       const inside = path ? join(src, top, ...path.split("/")) : join(src, top);
       if (path && !names.some((n) => n.startsWith(path + "/"))) throw new Error(`There are no files in ${o}/${r} under ${path}.`);
@@ -247,8 +247,8 @@ export function copyPlain(from: string, dest: string): Fetched {
       if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) { walk(a, b); continue; }
       if (st.size > LIMIT_FILE) { skipped++; continue; }
-      if (++files > LIMIT_FILES) throw new Error(`That plugin has more than ${LIMIT_FILES} files; Syok Code takes at most ${LIMIT_FILES}.`);
-      if ((bytes += st.size) > LIMIT_BYTES) throw new Error(`That plugin is larger than ${LIMIT_BYTES / 1e6} MB; Syok Code takes at most ${LIMIT_BYTES / 1e6} MB.`);
+      if (++files > LIMIT_FILES) throw new Error(`It has more than ${LIMIT_FILES} files; Syok Code takes at most ${LIMIT_FILES}.`);
+      if ((bytes += st.size) > LIMIT_BYTES) throw new Error(`It is larger than ${LIMIT_BYTES / 1e6} MB; Syok Code takes at most ${LIMIT_BYTES / 1e6} MB.`);
       mkdirSync(dirname(b), { recursive: true }); cpSync(a, b);
     }
   };

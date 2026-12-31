@@ -148,16 +148,19 @@ export async function addPlugin(root: string, ref: string, f: typeof fetch = fet
     { const why = pluginNameProblem(name); if (why) return { ok: false, message: "Not added: " + why + "." }; } // managed settings: allowed plugin names
     const dest = join(root, ".syok", "plugins", name);
     rmSync(dest, { recursive: true, force: true }); mkdirSync(dirname(dest), { recursive: true });
+    const { copyPlain } = await import("./marketplace.ts");
     if (only) {
-      const { copyPlain } = await import("./marketplace.ts"); const { parseSkill } = await import("./skills.ts");
+      const { parseSkill } = await import("./skills.ts");
       const sk = parseSkill(readFileSync(join(from, only, "SKILL.md"), "utf8"), only === "." ? fallback : basename(only));
       copyPlain(join(from, only), join(dest, "skills", sk.name));
       writeFileSync(join(dest, "plugin.json"), JSON.stringify({ name, description: sk.description.slice(0, 300) }, null, 2) + "\n");
-    } else cpSync(from, dest, { recursive: true, filter: (p) => !/(^|[\\/])\.git([\\/]|$)/.test(p) && !lstatSync(p).isSymbolicLink() });
+    } else if (arch) copyPlain(from, dest); // from the internet: with the same limits as everything else
+    else cpSync(from, dest, { recursive: true, filter: (p) => !/(^|[\\/])\.git([\\/]|$)/.test(p) && !lstatSync(p).isSymbolicLink() });
     if (needsOrigin()) { const pj = join(dest, "plugin.json"); writeFileSync(pj, JSON.stringify({ ...readJson(pj), from: ref.trim() }, null, 2) + "\n"); } // the policy checks where a plugin came from
     const st = readJson(join(dest, "settings.json"));
     const risky = Object.keys(st.hooks || {}).length || Object.keys(st.mcpServers || {}).length;
     const p = listPlugins(root, join(root, ".nohome")).find((x) => x.name === name);
     return { ok: true, name, claude, message: "Added plugin " + name + " (" + (p?.skills ?? 0) + " skills, " + (p?.commands ?? 0) + " commands)." + (risky ? "\nWARNING: it also adds hooks or tool servers, which run commands on your computer. Keep it only if you trust it. Remove with: syok plugin remove " + name : "") };
-  } finally { arch?.done(); }
+  } catch (e: any) { return { ok: false, message: "Not added: " + String(e?.message || e) }; }
+  finally { arch?.done(); }
 }

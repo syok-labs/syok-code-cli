@@ -1,6 +1,6 @@
 // Skills are folders. These tests hold: everything a skill needs is saved, a repository that is a skill can be added, and nothing says "Added" when nothing usable arrived.
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { tmpProject, tmpDir } from "./helpers.ts";
@@ -70,6 +70,11 @@ test("a very big repository: only the folder that is needed is fetched, with git
     expect(r.message).toContain('Added skill "films" (2 files'); expect(readFileSync(join(d, ".syok/skills/films/references/how.md"), "utf8")).toBe("how");
     const bad = await getSkill(d, "o/none", { env, maxArchive: 10 }); expect(bad.ok).toBe(false);
   } finally { g.stop(); }
+});
+test("links are never copied: they could point at the user's own files", async () => {
+  if (process.platform === "win32") return;
+  const d = tmpProject({ "dl/SKILL.md": MD("films"), "secret.txt": "mine" }); symlinkSync(join(d, "secret.txt"), join(d, "dl", "notes.txt")); symlinkSync(d, join(d, "dl", "all"));
+  expect((await getSkill(d, join(d, "dl"))).ok).toBe(true); expect(existsSync(join(d, ".syok/skills/films/notes.txt"))).toBe(false); expect(existsSync(join(d, ".syok/skills/films/all"))).toBe(false);
 });
 test("a skill folder on this computer; one .md file still works as before", async () => {
   const d = tmpProject({ "dl/SKILL.md": MD("films"), "dl/references/how.md": "how", "note.md": "---\nname: note\n---\nhi" });

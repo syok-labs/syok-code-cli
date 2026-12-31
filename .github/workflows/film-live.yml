@@ -8,7 +8,7 @@ on:
     inputs:
       model:
         description: "Model or preset"
-        default: "syok-coder"
+        default: "syok-glm"
   pull_request:
     paths:
       - ".github/workflows/film-live.yml"
@@ -48,9 +48,6 @@ jobs:
           npx -y hyperframes@0.10.84 init control --non-interactive --skip-skills
           cd control && npx -y hyperframes@0.10.84 render --output c.mp4 --quality draft && test -s c.mp4
       - name: Add the film skill with Syok Code itself
-        env:
-          SYOK_BASE_URL: ${{ secrets.SYOK_BASE_URL }}
-          SYOK_API_KEY: ${{ secrets.SYOK_API_KEY }}
         run: |
           mkdir work
           bun src/main.ts skill add heygen-com/hyperframes/skills/hyperframes --cwd work
@@ -59,8 +56,9 @@ jobs:
         env:
           SYOK_BASE_URL: ${{ secrets.SYOK_BASE_URL }}
           SYOK_API_KEY: ${{ secrets.SYOK_API_KEY }}
-          MODEL: ${{ inputs.model || 'syok-coder' }}
+          MODEL: ${{ inputs.model || 'syok-glm' }}
         run: |
+          mkdir -p ~/.syok; echo '{"max_task_usd": 1}' > ~/.syok/config.json # stop at one dollar
           bun src/main.ts skill hyperframes "Make an 8 second film, 1920x1080, no sound. Scene 1: the words SYOK CODE large and white on a dark background, sliding in. Scene 2: a bar chart with three bars that grow, labelled Plan, Build and Test. Scene 3: the words MADE FROM CODE. No questions and no stops: check it, look at a few snapshots, fix what is wrong, then render the file to film.mp4 in this folder. Send no usage notes." --cwd work --mode auto --model "$MODEL" --max-steps 80 --json | tee run.json
           echo "--- who answered:"; bun src/main.ts usage --by model | tail -12
       - name: Check the film (strict)
