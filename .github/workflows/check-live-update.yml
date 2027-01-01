@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 env:
-  OLD: https://syok-ai.com/syok-code/v/b720eb581501794dd6ae1bcef311bd6d357e4a3c67d7925eb34d7f90651e550a/syok.js
-  WANT: 1dce115d0ea5c80a1af39b5340ddd4cdc8ce67a1d8b41cf159e53055f70eddb7
-  OLD_INSTALL: https://raw.githubusercontent.com/syok-labs/syok-code-cli/9c4a442376bcb3cf73ebc098af463340406d1b1e/install
+  OLD: https://syok-ai.com/syok-code/v/73c002e2fe27a26588bb64ae002379fa9a9ef46643fc659c41bbe7883a5d3ab9/syok.js
+  WANT: 7b485d151f0303d06905ed66c41c15d5af49e2b214ab150707e613a392cada79
+  OLD_INSTALL: https://raw.githubusercontent.com/syok-labs/syok-code-cli/e69445bfa044d54c09a8329b101556221860daf2/install
 jobs:
   unix:
     strategy:
@@ -18,14 +18,14 @@ jobs:
     env:
       SYOK_HOME: ${{ github.workspace }}/syokhome
     steps:
-      - name: An installed 0.28.2 updates itself from the live website
+      - name: An installed 0.32.0 updates itself from the live website
         run: |
           set -e
           curl -fsSL "$OLD_INSTALL/install.sh" | sh
           curl -fsSL "$OLD" -o "$SYOK_HOME/syok.js"
-          "$SYOK_HOME/bin/syok" --version | grep "0.28.2"
+          "$SYOK_HOME/bin/syok" --version | grep "0.32.0"
           "$SYOK_HOME/bin/syok" update
-          "$SYOK_HOME/bin/syok" --version | grep "0.28.3"
+          "$SYOK_HOME/bin/syok" --version | grep "0.32.1"
           (sha256sum "$SYOK_HOME/syok.js" 2>/dev/null || shasum -a 256 "$SYOK_HOME/syok.js") | grep "$WANT"
           grep -- "--no-env-file" "$SYOK_HOME/bin/syok"
           "$SYOK_HOME/bin/syok" update | grep "up to date"
@@ -33,26 +33,26 @@ jobs:
         run: |
           set -e
           curl -fsSL https://syok-ai.com/syok-code/install.sh | sh
-          "$SYOK_HOME/bin/syok" --version | grep "0.28.3"
+          "$SYOK_HOME/bin/syok" --version | grep "0.32.1"
           grep -- "--no-env-file" "$SYOK_HOME/bin/syok"
   windows:
     runs-on: windows-latest
     env:
       SYOK_HOME: ${{ github.workspace }}\syokhome
     steps:
-      - name: An installed 0.28.2 updates itself from the live website, then the live installer runs
+      - name: An installed 0.32.0 updates itself from the live website, then the live installer runs
         shell: powershell
         run: |
           irm "$env:OLD_INSTALL/install.ps1" | iex
           $s = "$env:SYOK_HOME\bin\syok.cmd"
           Invoke-WebRequest -UseBasicParsing -Uri $env:OLD -OutFile "$env:SYOK_HOME\syok.js"
-          $v = & $s --version; "$v"; if ("$v" -notmatch '0\.28\.2') { throw "old version: $v" }
+          $v = & $s --version; "$v"; if ("$v" -notmatch '0\.32\.0') { throw "old version: $v" }
           & $s update
-          $v = & $s --version; "$v"; if ("$v" -notmatch '0\.28\.3') { throw "after update: $v" }
+          $v = & $s --version; "$v"; if ("$v" -notmatch '0\.32\.1') { throw "after update: $v" }
           $h = (Get-FileHash "$env:SYOK_HOME\syok.js").Hash.ToLower(); if ($h -ne $env:WANT) { throw "file: $h" }
           "Launcher after update:"; Get-Content $s
           irm https://syok-ai.com/syok-code/install.ps1 | iex
           "Launcher after the installer:"; Get-Content $s
           if ((Get-Content -Raw $s) -notmatch '--no-env-file') { throw 'launcher not renewed' }
-          $v = & $s --version; "$v"; if ("$v" -notmatch '0\.28\.3') { throw "after installer: $v" }
+          $v = & $s --version; "$v"; if ("$v" -notmatch '0\.32\.1') { throw "after installer: $v" }
           $u = & $s update; if ("$u" -notmatch 'up to date') { throw "update: $u" }
