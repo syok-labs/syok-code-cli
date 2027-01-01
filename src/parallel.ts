@@ -10,6 +10,7 @@
 //    AI is told, gets the patch, and redoes that part on top.
 //  - Every file a patch changes is recorded first, so /undo and /rewind put it back like any other edit.
 import { spawnSync } from "node:child_process";
+import { allowWorkerLinks } from "./links.ts";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Ctx } from "./tools.ts";
@@ -99,7 +100,7 @@ function makeCopy(root: string, dir: string, snap: string): string[] {
   const linked: string[] = [];
   for (const d of DEPS) {
     const src = join(root, d), dst = join(dir, d);
-    try { if (existsSync(src) && lstatSync(src).isDirectory() && !existsSync(dst)) { symlinkSync(src, dst, process.platform === "win32" ? "junction" : "dir"); linked.push(d); } } catch {}
+    try { if (existsSync(src) && lstatSync(src).isDirectory() && !existsSync(dst)) { symlinkSync(src, dst, process.platform === "win32" ? "junction" : "dir"); linked.push(d); allowWorkerLinks(root, src); } } catch {}
   }
   return linked;
 }

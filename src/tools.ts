@@ -19,6 +19,7 @@ import { quickCheck, quickLine } from "./checks.ts";
 import { agentsHint, loadAgents, type Agent } from "./agents.ts";
 import { loadSkills, skillLabel, skillText, uniqueSkills } from "./skills.ts";
 import { pluginEnv } from "./plugins.ts";
+import { leadsOutside, OUTSIDE_LINK } from "./links.ts";
 import { findSymbol, describeSymbol, outline as symbolOutline, describeOutline, readSmall } from "./symbols.ts";
 import { applyTodo, TODO_MAX_ITEMS, TODO_MAX_TEXT, type TodoItem } from "./todo.ts";
 import { peekFile, PEEK_MODES } from "./peek.ts";
@@ -128,10 +129,11 @@ function ignoreFileEdit(c: Ctx, abs: string): string | null {
   const hit = abs === join(c.root, IGNORE_FILE) || abs === globalIgnorePath();
   return hit ? `Error: ${relative(c.root, abs).split(sep).join("/")} is the ignore list. Only the user can change it.` : null;
 }
-function safePath(c: Ctx, p: string): { abs: string; rel: string } {
+function safePath(c: Ctx, p: string, writing = false): { abs: string; rel: string } {
   const abs = resolve(c.root, p || ".");
   const rel = relative(c.root, abs).split(sep).join("/");
   if (rel.startsWith("..") || resolve(abs) !== abs) throw new Error("That path is outside the project folder.");
+  if (leadsOutside(c.root, abs, writing)) throw new Error(OUTSIDE_LINK + ".");
   return { abs, rel: rel || "." };
 }
 const cut = (s: string, n: number) => (s.length <= n ? s : s.slice(0, Math.floor(n * 0.6)) + `\n...[${s.length - n} characters cut]...\n` + s.slice(-Math.floor(n * 0.4)));
@@ -149,6 +151,7 @@ function walk(dir: string, root: string, out: string[] = [], limit = 5000, ig?: 
     if (out.length >= limit) break;
     const rel = relative(root, join(dir, e.name)).split(sep).join("/");
     if (ig && (ig.isIgnored(rel, e.isDirectory()) || (e.isSymbolicLink() && ignoredOnDisk(ig, join(dir, e.name))))) continue; // .syokignore: skipped without a word
+    if (e.isSymbolicLink() && leadsOutside(root, join(dir, e.name))) continue; // a link out of the project (links.ts)
     if (e.isDirectory()) { if (!SKIP.has(e.name)) walk(join(dir, e.name), root, out, limit, ig); }
     else out.push(rel);
   }
@@ -330,7 +333,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
       }
       case "lsp": {
         if (c.settings.lsp === false) return "Error: language helpers are switched off in the settings.";
-        if (a.path) { const off = offLimits(c, resolve(c.root, String(a.path))); if (off) return off; }
+        if (a.path) { const off = offLimits(c, safePath(c, String(a.path)).abs); if (off) return off; }
         const set = (c.lsp ||= new LspSet(c.root, c.settings.lsp));
         if (a.action === "rename") { try { return cut(await lspRename(c, set, a), c.profile.maxToolChars); } catch (e: any) { return "Error: " + String(e?.message || e).slice(0, 500); } }
         try { const ig = loadIgnore(c.root); const raw = await lspTool(set, c.root, a, [...c.touched].map((f) => join(c.root, f))); return cut(ig.empty ? raw : raw.split("\n").filter((l) => { const m = /^\s*([^\s:][^:]*?):\d+/.exec(l); return !(m && ignoredOnDisk(ig, resolve(c.root, m[1]))); }).join("\n"), c.profile.maxToolChars); }
@@ -358,7 +361,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         return out.length ? out.join("\n") : "No files match.";
       }
       case "write_file": {
-        const { abs, rel } = safePath(c, a.path);
+        const { abs, rel } = safePath(c, a.path, true);
         { const off = ignoreFileEdit(c, abs) || offLimits(c, abs); if (off) return off; }
         const blocked = editBlocked(c.mode, c.workflowEdits, rel); if (blocked) return blocked;
         if (SECRET_LIKE.test(a.content || "")) return "Error: the content looks like a secret key or token. Not written.";
@@ -368,7 +371,7 @@ async function runToolInner(c: Ctx, name: string, a: any): Promise<string> {
         return `Wrote ${rel} (${(a.content || "").split("\n").length} lines).` + (await afterEdit(c, abs, rel));
       }
       case "edit_file": {
-        const { abs, rel } = safePath(c, a.path);
+        const { abs, rel } = safePath(c, a.path, true);
         { const off = ignoreFileEdit(c, abs) || offLimits(c, abs); if (off) return off; }
         const blocked = editBlocked(c.mode, c.workflowEdits, rel); if (blocked) return blocked;
         if (!existsSync(abs)) return `Error: ${rel} does not exist. Use write_file to create it.`;
@@ -516,6 +519,7 @@ async function lspRename(c: Ctx, set: LspSet, a: any): Promise<string> {
   const plan = await planRename(set, c.root, a, [...c.touched].map((f) => join(c.root, f)));
   if (typeof plan === "string") return plan;
   { const ig = loadIgnore(c.root); const off = plan.files.find((f) => ignoredOnDisk(ig, f.abs)); if (off) return `Error: the rename would change ${off.rel}, which is listed in ${ignoredOnDisk(ig, off.abs)}, so it is off limits. Nothing was changed.`; }
+  { const out = plan.files.find((f) => leadsOutside(c.root, f.abs, true)); if (out) return `Error: the rename would change ${out.rel}: ${OUTSIDE_LINK}. Nothing was changed.`; }
   const total = plan.files.reduce((n, f) => n + f.edits, 0); const what = `${plan.from ? `"${plan.from}" ` : ""}to "${plan.to}"`;
   const list = plan.files.map((f) => `  ${f.rel}: ${f.edits} change${f.edits === 1 ? "" : "s"}`).join("\n");
   const head = `${total} change${total === 1 ? "" : "s"} in ${plan.files.length} file${plan.files.length === 1 ? "" : "s"}`;

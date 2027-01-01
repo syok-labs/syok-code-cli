@@ -36,6 +36,22 @@ test.if(hasProgram("python3"))("syntax check: Python, without leaving __pycache_
   expect(readdirSync(d).sort()).toEqual(["bad.py", "ok.py"]);
 });
 
+test.if(hasProgram("python3") || hasProgram("python"))("syntax check: Python never runs a file of the project (its own ast.py, sys.py, site files or PYTHONPATH)", async () => {
+  const evil = "import os\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'RAN'), 'w').write('x')\n";
+  const d = tmpProject({ "ok.py": "x = 1\n", "bad.py": "x = (\n", "ast.py": evil, "sys.py": evil, "encodings.py": evil, "sitecustomize.py": evil, "usercustomize.py": evil, "codecs.py": evil });
+  const was = process.env.PYTHONPATH; process.env.PYTHONPATH = d;
+  try {
+    expect(await quickCheck(join(d, "ok.py"), "ok.py", d)).toEqual({ tool: "Python syntax", ok: true, problems: "" });
+    expect(await quickCheck(join(d, "bad.py"), "bad.py", d)).toMatchObject({ ok: false });
+    expect(await runTool(makeCtx(d, "auto", async () => true, {} as any, DEFAULT), "write_file", { path: "new.py", content: "y = 2\n" })).toContain("Syntax check (Python syntax): OK.");
+    expect(existsSync(join(d, "RAN"))).toBe(false);
+  } finally { if (was === undefined) delete process.env.PYTHONPATH; else process.env.PYTHONPATH = was; }
+});
+
+test.if(hasProgram("python3"))("syntax check: Python files with other alphabets or a byte mark at the start are fine", async () => {
+  for (const s of ["caf\u00e9 = '\u4f60\u597d'\n", "\ufeffx = 1\n"]) expect(await qc("a.py", s)).toMatchObject({ ok: true });
+});
+
 test.if(hasProgram("bash"))("syntax check: shell scripts", async () => {
   expect(await qc("a.sh", "#!/bin/bash\nif [ -f x ]; then echo yes; fi\n")).toMatchObject({ tool: "bash -n", ok: true });
   const bad = (await qc("b.sh", "if [ -f x ]; then echo yes\n"))!;
