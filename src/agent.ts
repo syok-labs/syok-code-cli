@@ -434,20 +434,38 @@ export function routeOf(base: string, h: Headers, bodyModel?: unknown): Route {
 /** Your Syok address, with or without a trailing slash or /v1 (the Developer API page shows it with /v1). */
 export const chatUrl = (base: string) => base.trim().replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1/chat/completions";
 /** How long to wait when the Syok worker itself is throttled by Cloudflare (Workers Free plan: 10 ms of CPU per request). Such a throttle lasts a few minutes, so wait patiently instead of giving up. Tests shorten these. */
-export const retryTiming = { throttleWaitMs: 45_000, throttleAttempts: 10 };
+export const retryTiming = { throttleWaitMs: 45_000, throttleAttempts: 10, /** no internet: the first wait, the longest wait, and how long in all */ offlineFirstMs: 2000, offlineMostMs: 30_000, offlineAllMs: 3_600_000, /** in automatic runs, which cost minutes */ offlineCiMs: 300_000 };
+/** This computer has no way to the address at the moment (the name cannot be looked up, no route, no network). A refused connection is not one: something answered. */
+export const isOffline = (e: any): boolean => ["ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN"].includes(String(e?.code ?? e?.cause?.code ?? "")) || /\bgetaddrinfo (?:ENOTFOUND|EAI_AGAIN)\b/.test(String(e?.message ?? ""));
+/** Addresses that have answered since Syok Code started. Only for these a lost connection is waited out: a mistyped address is said at once. */
+const answered = new Set<string>();
+/** Waits for the internet to come back; false when it has been away too long. One of these belongs to one question to the AI. */
+function offlineWait(host: string, signal?: AbortSignal, note?: (s: string) => void): (e: any) => Promise<boolean> {
+  let since = 0, gap = 0; const most = process.env.CI ? retryTiming.offlineCiMs : retryTiming.offlineAllMs;
+  return async (e) => {
+    if (!isOffline(e) || !answered.has(host)) return false;
+    if (!since) { since = Date.now(); note?.("No internet connection. Your work is kept; Syok Code goes on by itself when it is back (it waits up to " + (process.env.CI ? "5 minutes" : "an hour") + ")."); }
+    if (Date.now() - since >= Math.min(most, retryTiming.offlineAllMs)) return false;
+    gap = Math.min(gap ? gap * 2 : retryTiming.offlineFirstMs, retryTiming.offlineMostMs);
+    await new Promise<void>((ok) => { const done = () => { clearTimeout(t); signal?.removeEventListener("abort", done); ok(); }, t = setTimeout(done, gap); signal?.addEventListener("abort", done, { once: true }); if (signal?.aborted) done(); }); // stopped: the next try ends at once with the usual message
+    return true;
+  };
+}
 const isThrottled = (status: number, body: string) => status === 503 && /exceeded resource limits|error code 1102/i.test(body);
 const THROTTLE_NOTE = "Your Syok worker is being throttled by Cloudflare (the Workers Free plan allows 10 ms of CPU per request). ";
 /** Anthropic's own Messages API (POST /v1/messages): the same retries and error text as chat(), but the body and answer in Anthropic's format, with cache_control markers for prompt caching. */
-async function anthropicChat(base: string, key: string, body: any, f: typeof fetch, signal?: AbortSignal, onToken?: (s: string) => void) {
+async function anthropicChat(base: string, key: string, body: any, f: typeof fetch, signal?: AbortSignal, onToken?: (s: string) => void, note?: (s: string) => void) {
   let last = ""; let normal = 0;
   const url = base.trim().replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1/messages";
   const host = url.replace(/^(https?:\/\/[^/]+).*/, "$1");
+  const offline = offlineWait(host, signal, note);
   while (true) {
     let emitted = false; let wait = 0;
     try {
       const payload = toMessagesRequest(body, process.env);
       if (onToken) payload.stream = true;
       const r = await f(url, { method: "POST", headers: { "content-type": "application/json", "x-api-key": key.trim(), "anthropic-version": "2023-06-01" }, body: JSON.stringify(payload), signal });
+      answered.add(host);
       if (r.ok) {
         checkProvider(base, r);
         if (onToken && r.body && (r.headers.get("content-type") || "").includes("text/event-stream")) { const sse = await readMessagesSSE(r.body, (s) => { emitted = true; onToken(s); }); sse.__route = routeOf(base, r.headers, sse.__model); return sse; }
@@ -468,6 +486,7 @@ async function anthropicChat(base: string, key: string, body: any, f: typeof fet
       if (signal?.aborted || e instanceof PolicyStopError) throw e;
       if (emitted) throw new Error("The connection dropped while the answer was streaming: " + (e.message || e));
       last = e.message || String(e);
+      if (await offline(e)) continue;
       if (++normal >= 6) break;
       wait = [700, 2800, 6000, 12000, 20000][normal - 1] ?? 20000;
     }
@@ -485,15 +504,17 @@ async function chat(base: string, key: string, body: any, f: typeof fetch, signa
 async function send(base: string, key: string, body: any, f: typeof fetch, signal?: AbortSignal, onToken?: (s: string) => void, note?: (s: string) => void) {
   body = { ...body, messages: hideInMessages(body.messages) }; // nothing leaves for an AI except through here
   // Anthropic's own Messages API (with prompt caching) when the address is api.anthropic.com, unless the old OpenAI-compatible path is asked for (SYOK_ANTHROPIC_COMPAT=1).
-  if (isAnthropicHost(base) && process.env.SYOK_ANTHROPIC_COMPAT !== "1") return anthropicChat(base, key, body, f, signal, onToken);
+  if (isAnthropicHost(base) && process.env.SYOK_ANTHROPIC_COMPAT !== "1") return anthropicChat(base, key, body, f, signal, onToken, note);
   let last = ""; let normal = 0, throttled = 0;
   const host = chatUrl(base).replace(/^(https?:\/\/[^/]+).*/, "$1");
+  const offline = offlineWait(host, signal, note);
   while (true) {
     let emitted = false; let wait = 0;
     try {
       const shaped = shapeBody(base, body);
       const payload = onToken ? { ...shaped, stream: true, stream_options: { include_usage: true } } : shaped;
       const r = await f(chatUrl(base), { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + key.trim() }, body: JSON.stringify(payload), signal });
+      answered.add(host);
       if (r.ok) {
         checkProvider(base, r);
         if (onToken && r.body && (r.headers.get("content-type") || "").includes("text/event-stream")) { const sse = await readSSE(r.body, (s) => { emitted = true; onToken(s); }); sse.__route = routeOf(base, r.headers, sse.__model); return sse; }
@@ -520,6 +541,7 @@ async function send(base: string, key: string, body: any, f: typeof fetch, signa
       if (signal?.aborted || e instanceof PolicyStopError) throw e;
       if (emitted) throw new Error("The connection dropped while the answer was streaming: " + (e.message || e));
       last = e.message || String(e);
+      if (await offline(e)) continue;
       if (++normal >= 6) break;
       wait = [700, 2800, 6000, 12000, 20000][normal - 1] ?? 20000;
     }

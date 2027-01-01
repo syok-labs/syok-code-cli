@@ -161,6 +161,12 @@ The AI's changes are checked automatically, so mistakes are caught while it is s
 - **Your own check:** put `"check_command": "make verify"` in `.syok/settings.json`. In ask mode you are asked before a command that is not on the always-allowed list.
 - **Limits:** the project check also reports problems that were already there before the AI's change; the AI is told to leave those and say so. Switch everything off with `--no-checks` or `"checks": false`.
 
+## No internet, and programs that write a lot
+
+- **The internet drops while Syok Code works:** it says so, keeps your work and tries again for up to an hour (5 minutes in automatic runs, where `CI` is set), first after 2 seconds and later every 30 seconds. Press Ctrl+C (or Esc) to stop it. An address that never answered since the start, for example a mistyped one, is reported after about 40 seconds as before.
+- **Shorter output:** commands and your own hooks run with `AGENT=1`, which some programs read to print short, plain text. If one of your own scripts uses a variable with that name, set `SYOK_AGENT_ENV=0`; a value of `AGENT` you set yourself is never changed.
+- **Edits:** when the AI writes straight quotes, a plain dash or a normal space where the file has a curly, long or special one, the edit is still placed, and the parts that were not changed keep the marks of the file.
+
 ## Usage and cost
 After each task you see how many tokens went in and out and which provider answered, and a line whenever Syok switched provider for you. `/usage` shows the total for the session; `--json` output has a `usage` field.
 
