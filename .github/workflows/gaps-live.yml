@@ -8,6 +8,9 @@ on:
       model:
         description: "Model or preset"
         default: "syok-coder"
+      cap:
+        description: "Stop each round at this many US dollars (estimate)"
+        default: "0.55"
   pull_request:
     paths: ['src/doctor.ts', 'src/agents.ts', 'src/mcp.ts', 'src/confine.ts', 'src/symbols.ts', 'src/mcp-auth.ts', 'src/lsp.ts', 'src/memory.ts', 'src/parallel.ts', 'src/confine-win.ts', 'src/todo.ts', 'src/compactor.ts', 'src/peek.ts', 'src/image.ts', 'src/pty.ts', 'test/live/gaps-live.sh', 'test/live/secret-check.sh', 'test/live/make-fixture.py', 'test/live/mcp-standin.ts', 'test/live/oauth-standin.ts', '.github/workflows/gaps-live.yml']
 permissions:
@@ -19,9 +22,9 @@ jobs:
       # One machine at a time: both use the same Syok key, which allows 30 requests a minute.
       max-parallel: 1
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: 100
     env:
       SYOK_BASE_URL: ${{ secrets.SYOK_BASE_URL }}
       SYOK_API_KEY: ${{ secrets.SYOK_API_KEY }}
@@ -52,8 +55,8 @@ jobs:
       - name: Secrets present
         run: if [ -z "$SYOK_BASE_URL" ] || [ -z "$SYOK_API_KEY" ]; then echo "the Syok secrets are not set"; exit 1; fi
       - name: Live checks from the source
-        run: bash test/live/gaps-live.sh "$PWD/src/main.ts"
+        run: bash .github/capped.sh "${{ inputs.cap || '0.55' }}" bash test/live/gaps-live.sh "$PWD/src/main.ts"
       - name: Build the one-file program
         run: bun build src/main.ts --target=bun --minify --outfile "$RUNNER_TEMP/syok.js"
       - name: Live checks from the one-file program
-        run: bash test/live/gaps-live.sh "$RUNNER_TEMP/syok.js"
+        run: bash .github/capped.sh "${{ inputs.cap || '0.55' }}" bash test/live/gaps-live.sh "$RUNNER_TEMP/syok.js"

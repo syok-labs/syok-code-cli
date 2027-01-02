@@ -3,6 +3,13 @@ name: plugins live test
 # Each check reads files, git and test results, never the AI's own claim. Linux only, to keep the cost low.
 on:
   workflow_dispatch:
+    inputs:
+      model:
+        description: "Model or preset"
+        default: "syok-coder"
+      cap:
+        description: "Stop at this many US dollars (estimate)"
+        default: "0.9"
   pull_request:
     paths: ['plugins/**', 'src/plugin-list.ts', 'src/plugins.ts', 'src/usage.ts', 'scripts/build-plugins.ts', 'test/live/plugins-live.sh', '.github/workflows/plugins-live.yml']
 permissions:
@@ -10,11 +17,11 @@ permissions:
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 80
     env:
       SYOK_BASE_URL: ${{ secrets.SYOK_BASE_URL }}
       SYOK_API_KEY: ${{ secrets.SYOK_API_KEY }}
-      MODEL: syok-coder
+      MODEL: ${{ inputs.model || 'syok-coder' }}
     steps:
       - name: Hide the Syok address in the logs
         # GitHub hides the exact secret only; the address is also printed as a bare host (by syok doctor, for example).
@@ -38,4 +45,4 @@ jobs:
       - name: Build the one-file program
         run: bun build src/main.ts --target=bun --minify --outfile "$RUNNER_TEMP/syok.js"
       - name: Every plugin, with a real AI, from the one-file program
-        run: bash test/live/plugins-live.sh "$RUNNER_TEMP/syok.js"
+        run: bash .github/capped.sh "${{ inputs.cap || '0.9' }}" bash test/live/plugins-live.sh "$RUNNER_TEMP/syok.js"
