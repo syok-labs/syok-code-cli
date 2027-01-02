@@ -6,7 +6,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { cleanEnv } from "./shell.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Settings } from "./perm.ts";
 
 const have = new Map<string, boolean>();
@@ -34,7 +34,7 @@ function run(cmd: string, args: string[], cwd: string, input?: string, ms = 8000
 const firstLines = (s: string, n = 12) => s.split("\n").filter((l) => l.trim()).slice(0, n).join("\n").slice(0, 1500);
 // JSON files that are allowed to contain comments: a plain JSON check would wrongly fail them.
 const JSON_WITH_COMMENTS = /^(tsconfig.*|jsconfig.*|\.eslintrc|\.babelrc|devcontainer|settings|launch|tasks|extensions|.*\.code-workspace)\.json$|\.jsonc$/i;
-const PY_CHECK = "import ast,sys\nsrc=sys.stdin.read()\ntry:\n    ast.parse(src, sys.argv[1])\nexcept SyntaxError as e:\n    print('%s:%s: SyntaxError: %s' % (sys.argv[1], e.lineno, e.msg)); sys.exit(1)\n";
+const PY_CHECK = "import ast,sys\nsrc=sys.stdin.buffer.read()\ntry:\n    ast.parse(src, sys.argv[1])\nexcept SyntaxError as e:\n    print('%s:%s: SyntaxError: %s' % (sys.argv[1], e.lineno, e.msg)); sys.exit(1)\n";
 
 export interface QuickResult { tool: string; ok: boolean; problems: string }
 /** A fast syntax check of one file. Returns null when this kind of file has no fast check here (unknown type, or the tool is not installed). Never changes any file. */
@@ -59,13 +59,19 @@ export async function quickCheck(abs: string, rel: string, root: string): Promis
       return bad(tool, errs.map((x) => `${rel}${x?.position?.line ? ":" + x.position.line : ""}: ${String(x?.message || x).split("\n")[0]}`).join("\n"));
     }
   }
+  // These programs start OUTSIDE the project: Python looks for its own modules in the folder it starts in, so a project's ast.py or
+  // sys.py ran on every edit of a Python file, without a question (and Windows looks for the program itself there first). -I also
+  // leaves out PYTHONPATH and the user's own site folder. An answer that is not about this file (Python 2 does not know -I, a version
+  // manager has no version set here) is no check, never a failed one.
+  const away = dirname(process.execPath);
+  const answer = (tool: string, r: { code: number; out: string }) => (r.code === 0 ? good(tool) : r.code > 0 && r.out.includes(basename(abs)) ? bad(tool, r.out.split(abs).join(rel)) : null);
   const external: Record<string, () => Promise<QuickResult | null>> = {
-    py: async () => { const py = hasProgram("python3") ? "python3" : hasProgram("python") ? "python" : ""; if (!py) return null; const r = await run(py, ["-c", PY_CHECK, rel], root, text); return r.code < 0 ? null : r.code === 0 ? good("Python syntax") : bad("Python syntax", r.out); },
-    sh: async () => { if (!hasProgram("bash")) return null; const r = await run("bash", ["-n", abs], root); return r.code < 0 ? null : r.code === 0 ? good("bash -n") : bad("bash -n", r.out.split(abs).join(rel)); },
-    php: async () => { if (!hasProgram("php")) return null; const r = await run("php", ["-l", abs], root); return r.code < 0 ? null : r.code === 0 ? good("php -l") : bad("php -l", r.out.split(abs).join(rel)); },
-    rb: async () => { if (!hasProgram("ruby")) return null; const r = await run("ruby", ["-c", abs], root); return r.code < 0 ? null : r.code === 0 ? good("ruby -c") : bad("ruby -c", r.out.split(abs).join(rel)); },
-    go: async () => { if (!hasProgram("gofmt")) return null; const r = await run("gofmt", ["-e", "-l", abs], root); return r.code < 0 ? null : r.code === 0 ? good("gofmt -e") : bad("gofmt -e", r.out.split(abs).join(rel)); },
-    lua: async () => { if (!hasProgram("luac")) return null; const r = await run("luac", ["-p", abs], root); return r.code < 0 ? null : r.code === 0 ? good("luac -p") : bad("luac -p", r.out.split(abs).join(rel)); },
+    py: async () => { const py = hasProgram("python3") ? "python3" : hasProgram("python") ? "python" : ""; if (!py) return null; const r = await run(py, ["-I", "-c", PY_CHECK, rel], away, text); return r.code === 0 ? good("Python syntax") : /SyntaxError: /.test(r.out) ? bad("Python syntax", r.out) : null; },
+    sh: async () => { if (!hasProgram("bash")) return null; const r = await run("bash", ["-n", abs], away); return answer("bash -n", r); },
+    php: async () => { if (!hasProgram("php")) return null; const r = await run("php", ["-l", abs], away); return answer("php -l", r); },
+    rb: async () => { if (!hasProgram("ruby")) return null; const r = await run("ruby", ["-c", abs], away); return answer("ruby -c", r); },
+    go: async () => { if (!hasProgram("gofmt")) return null; const r = await run("gofmt", ["-e", "-l", abs], away); return answer("gofmt -e", r); },
+    lua: async () => { if (!hasProgram("luac")) return null; const r = await run("luac", ["-p", abs], away); return answer("luac -p", r); },
   };
   const key = ext === "bash" ? "sh" : ext;
   return external[key] ? external[key]() : null;
