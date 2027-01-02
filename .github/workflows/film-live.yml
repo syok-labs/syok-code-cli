@@ -1,0 +1,146 @@
+name: film live test
+# Checks, with a real AI through your Syok key, that Syok Code can make a film from code: the open-source HyperFrames skill
+# (github.com/heygen-com/hyperframes, Apache-2.0) is added with "syok skill add", the AI is asked for a short film in plain
+# words, and the finished MP4 is measured. No key is typed here: it uses the repository secrets SYOK_BASE_URL and SYOK_API_KEY
+# that the other live tests already use. Started by hand only: one film costs about half a dollar of AI.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model or preset"
+        default: "syok-glm"
+      which:
+        description: "hyperframes or odysseus"
+        default: "hyperframes"
+permissions:
+  contents: read
+env:
+  HYPERFRAMES_NO_TELEMETRY: "1"
+  DO_NOT_TRACK: "1"
+jobs:
+  film:
+    if: inputs.which != 'odysseus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hide the Syok address in the logs
+        # GitHub hides the exact secret only; the address is also printed as a bare host (by syok doctor, for example).
+        # This hides the host, the address with or without /v1, and the Cloudflare account number inside it, in every later step.
+        env:
+          U: ${{ secrets.SYOK_BASE_URL }}
+        shell: bash
+        run: |
+          h="${U#*://}"; h="${h%%/*}"
+          for v in "$h" "${U%/}" "${U%/v1}" "${U%/v1/}"; do [ -n "$v" ] && echo "::add-mask::$v"; done
+          a="${h#syok-ai-router-personal-}"; a="${a%%.*}"; [ -n "$a" ] && [ "$a" != "$h" ] && echo "::add-mask::$a"
+          exit 0
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: bun install --frozen-lockfile
+      - name: Install FFmpeg, bubblewrap (the confinement) and the program that reads words in pictures
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg bubblewrap tesseract-ocr imagemagick > /dev/null
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: The film tool works on its own (so a later failure is ours, not theirs)
+        run: |
+          npx -y hyperframes@0.10.84 init control --non-interactive --skip-skills
+          cd control && npx -y hyperframes@0.10.84 render --output c.mp4 --quality draft && test -s c.mp4
+      - name: Add the film skill with Syok Code itself
+        run: |
+          mkdir work
+          bun src/main.ts skill add heygen-com/hyperframes/skills/hyperframes --cwd work
+          test -s work/.syok/skills/hyperframes/references/motion.md
+      - name: Ask the AI for a film in plain words
+        env:
+          SYOK_BASE_URL: ${{ secrets.SYOK_BASE_URL }}
+          SYOK_API_KEY: ${{ secrets.SYOK_API_KEY }}
+          MODEL: ${{ inputs.model || 'syok-glm' }}
+        run: |
+          mkdir -p ~/.syok; echo '{"max_task_usd": 1}' > ~/.syok/config.json # stop at one dollar
+          bun src/main.ts skill hyperframes "Make an 8 second film, 1920x1080, no sound. Scene 1: the words SYOK CODE large and white on a dark background, sliding in. Scene 2: a bar chart with three bars that grow, labelled Plan, Build and Test. Scene 3: the words MADE FROM CODE. No questions and no stops: check it, look at a few snapshots, fix what is wrong, then render the file to film.mp4 in this folder. Send no usage notes." --cwd work --mode auto --model "$MODEL" --max-steps 80 --json | tee run.json
+          echo "--- who answered:"; bun src/main.ts usage --by model | tail -12
+      - name: Check the film (strict)
+        run: |
+          test -s work/film.mp4
+          ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height:format=duration -of default=nw=1 work/film.mp4 | tee probe.txt
+          grep -q "width=1920" probe.txt; grep -q "height=1080" probe.txt
+          awk -F= '/duration/ {d=$2} END {exit !(d>=7.5 && d<=8.5)}' probe.txt
+          mkdir frames; ffmpeg -v error -i work/film.mp4 -vf fps=2 frames/%02d.png
+          for f in frames/*.png; do tesseract $f - --psm 11 2>/dev/null; convert $f -negate -colorspace Gray n.png; tesseract n.png - --psm 11 2>/dev/null; done | tr 'a-z' 'A-Z' | tr -s ' \n' ' ' > read.txt; cat read.txt
+          for t in "SYOK CODE" "MADE FROM CODE" PLAN BUILD TEST; do grep -q "$t" read.txt || { echo "not seen in the film: $t"; exit 1; }; done
+          n=$(md5sum frames/*.png | cut -d' ' -f1 | sort -u | wc -l); echo "different pictures: $n of $(ls frames | wc -l)"; test "$n" -ge 6
+      - name: Summary
+        if: always()
+        run: |
+          { echo '```'; cat probe.txt read.txt 2>/dev/null; echo; tail -1 run.json 2>/dev/null | cut -c1-3000; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: film
+          path: |
+            work/film.mp4
+            work/*.html
+            work/**/index.html
+            frames
+            run.json
+            !work/**/node_modules
+  # The bigger one: one sentence in, a film with a story out. Odysseus (github.com/shihaanhussain/odysseus, MIT), its free light mode.
+  odysseus:
+    if: inputs.which == 'odysseus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hide the Syok address in the logs
+        # GitHub hides the exact secret only; the address is also printed as a bare host (by syok doctor, for example).
+        # This hides the host, the address with or without /v1, and the Cloudflare account number inside it, in every later step.
+        env:
+          U: ${{ secrets.SYOK_BASE_URL }}
+        shell: bash
+        run: |
+          h="${U#*://}"; h="${h%%/*}"
+          for v in "$h" "${U%/}" "${U%/v1}" "${U%/v1/}"; do [ -n "$v" ] && echo "::add-mask::$v"; done
+          a="${h#syok-ai-router-personal-}"; a="${a%%.*}"; [ -n "$a" ] && [ "$a" != "$h" ] && echo "::add-mask::$a"
+          exit 0
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: bun install --frozen-lockfile
+      - name: Install FFmpeg and bubblewrap (the confinement)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg bubblewrap > /dev/null
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Add the film skill with Syok Code itself
+        run: |
+          mkdir work
+          bun src/main.ts skill add shihaanhussain/odysseus --cwd work
+          test -s work/.syok/skills/odysseus/SKILL.md
+      - name: Ask the AI for a film in one sentence
+        env:
+          SYOK_BASE_URL: ${{ secrets.SYOK_BASE_URL }}
+          SYOK_API_KEY: ${{ secrets.SYOK_API_KEY }}
+          MODEL: ${{ inputs.model || 'syok-glm' }}
+        run: |
+          mkdir -p ~/.syok; echo '{"max_task_usd": 1}' > ~/.syok/config.json # stop at one dollar
+          bun src/main.ts skill odysseus "Light mode, just make it: a film of 15 to 20 seconds about why an octopus has three hearts, drawn as stick figures, 1920x1080, no voice, no sound. No questions and no stops, no paid service, nothing online. Save the finished film as film.mp4 in this folder." --cwd work --mode auto --model "$MODEL" --max-steps 120 --json | tee run.json
+          echo "--- who answered:"; bun src/main.ts usage --by model | tail -8
+      - name: Check the film (strict)
+        run: |
+          test -s work/film.mp4
+          ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height:format=duration -of default=nw=1 work/film.mp4 | tee probe.txt
+          grep -q "width=1920" probe.txt; grep -q "height=1080" probe.txt
+          awk -F= '/duration/ {d=$2} END {exit !(d>=14.5 && d<=21)}' probe.txt
+          mkdir frames; ffmpeg -v error -i work/film.mp4 -vf fps=1 frames/%02d.png
+          n=$(md5sum frames/*.png | cut -d' ' -f1 | sort -u | wc -l); echo "different pictures: $n of $(ls frames | wc -l)"; test "$n" -ge 10
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: odysseus
+          path: |
+            work/film.mp4
+            frames
+            run.json

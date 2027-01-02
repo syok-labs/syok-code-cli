@@ -96,6 +96,14 @@ The folder `vscode/` holds a small VS Code extension. It adds "Syok Code" comman
 
 The workflow "cli-anything live test" does exactly this with a real AI and checks the PDF it made.
 
+## Films made from code
+A film skill teaches the AI to write an animated page and turn it into an MP4. HyperFrames (open source, Apache-2.0) is the simplest to start with. It needs Node 22, FFmpeg and Chrome:
+
+1. `syok skill add heygen-com/hyperframes/skills/hyperframes`
+2. `syok skill hyperframes "An 8 second film: our logo slides in, three bars grow, then the words MADE FROM CODE. Render it to film.mp4"`
+
+Other film skills are added the same way, for example `syok skill add shihaanhussain/odysseus`. Some need more programs, such as Blender: the skill says so. They are made by others, so read what a skill does before you use it.
+
 ## New in 0.26
 
 - **Permission rules and workspace trust.** `.syok/permissions.json` (and `~/.syok/permissions.json`) hold `deny`, `ask` and `allow` rules such as `run_command:rm *` or `edit_file:**/.env*`; deny beats ask beats allow, and a project can never loosen your own deny or ask. A project folder's hooks, tool servers and allow rules load only after `syok trust` (or `--trust` for one run).
@@ -257,7 +265,7 @@ In chat the same modes are `/gen`, `/translate`, `/debug`, `/explain`, `/test`. 
 A skill is a `SKILL.md` file of instructions. The AI follows it and, when the skill needs commands, runs them itself.
 - Put skills in `.syok/skills/<name>/SKILL.md` (project) or `~/.syok/skills/` (all projects). Claude-style `.claude/skills/` and `~/.claude/skills/` folders work as they are.
 - Like Claude Code, the AI is shown each skill's name and description and opens a fitting one by itself (unless the skill says `disable-model-invocation: true`). Switch that off with `"skills": false` in `.syok/settings.json`; `/<skill>` still works.
-- `syok skills` lists them. `syok skill add <github link or owner/repo/path>` saves one. `syok skill <name> "what you want"` runs one. In chat: `/skills`, `/skill <name> <task>`, or `/<name> <task>`.
+- `syok skills` lists them. `syok skill add <owner/repo, owner/repo/path, a GitHub link or a folder>` saves one with all its files (guides, scripts, pictures). When a repository holds several skills, you get the list to choose from. `syok skill <name> "what you want"` runs one. In chat: `/skills`, `/skill <name> <task>`, or `/<name> <task>`.
 - Before it starts you see the commands the skill mentions. Each command still goes through your approval (or `--mode auto`); blocked commands (sudo, wiping a drive, curl-to-shell, forced push...) stay blocked even if a skill asks.
 - A skill can list commands it needs in its header: `allowed-tools: Bash(npm test:*), Bash(git status)`. You are asked once at the start whether to allow them for that run.
 - If the AI tries to finish a command-running skill without running any command, it is sent back twice; if it still does not, the result says "WARNING: the AI ran none".

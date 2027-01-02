@@ -15,13 +15,14 @@ import { buildTask, KINDS, type Kind } from "./tasks.ts";
 import { READONLY, syncSandbox } from "./tools.ts";
 import { pickProfile } from "./profiles.ts";
 import { MODES, type Mode, type AskMore, SECRET_LIKE, forgetChatYes } from "./perm.ts";
-import { loadSkills, addSkill, preview, buildSkillTask, uniqueSkills, skillLabel, type Skill } from "./skills.ts";
+import { loadSkills, preview, buildSkillTask, uniqueSkills, skillLabel, type Skill } from "./skills.ts";
 import { currentShell } from "./shell.ts";
 import { newSessionId, saveSession, loadSession, describeSessions, healMessages, describeOpen, CARRY_ON, type OpenRun } from "./session.ts";
 import { markRunning, clearRunning, chatSessionsCommand, describeAll } from "./sessions-view.ts";
 import { takeCheckpoint, rewindTo, describeCheckpoints, type Checkpoint } from "./checkpoint.ts";
 import { undoNote } from "./snapshot.ts";
 import { loadCommands, renderCommand, describeCommands } from "./commands.ts";
+import { getSkill } from "./skillget.ts";
 import { addPlugin, removePlugin, listPlugins, describePlugins, pluginSettings } from "./plugins.ts";
 import { extractImages } from "./image.ts";
 import { summarizeHistory } from "./compactor.ts";
@@ -237,6 +238,12 @@ if (process.argv[2] === "completion") {
   if (shell) { console.error(`Unknown shell "${shell}". Use bash, zsh, fish or powershell.\n${SC.INSTALL_HELP}`); process.exit(2); }
   console.log(SC.INSTALL_HELP); process.exit(0);
 }
+if (process.argv[2] === "skill" && process.argv[3] === "add") {
+  // Adding a skill only copies files: no address, key or sign-in is needed for it. Your organization's policy counts as everywhere.
+  { const P = await import("./policy.ts"); const bad = P.fatalText() || P.keySourceProblem(); if (bad) { console.error(bad); process.exit(2); } }
+  const r = await getSkill(resolve(arg("--cwd", process.cwd())), process.argv.slice(4).filter((x, i, all) => !x.startsWith("--") && all[i - 1] !== "--cwd")[0] || "");
+  console.log(r.message); process.exit(r.ok ? 0 : 2);
+}
 if (["plugin", "plugins", "sessions", "tabs", "commands"].includes(process.argv[2] ?? "")) {
   const here = resolve(arg("--cwd", process.cwd())); const sub0 = process.argv[2]; const a = process.argv.slice(3).filter((x, i, all) => !x.startsWith("--") && !["--cwd", "--model"].includes(all[i - 1] ?? ""));
   if (sub0 === "sessions") console.log(describeAll(here));
@@ -277,7 +284,10 @@ if (["plugin", "plugins", "sessions", "tabs", "commands"].includes(process.argv[
     }
     const r = await addPlugin(here, (a[1] || "").replace(/@[\w./-]+$/, ""));
     let msg = r.message;
-    if (r.ok && r.claude && r.name) msg = "Added plugin " + r.name + await M.adoptClaudePlugin(join(here, ".syok", "plugins", r.name), { name: r.name, from: a[1] }, deps, a[1]);
+    if (r.ok && r.claude && r.name) {
+      try { msg = "Added plugin " + r.name + await M.adoptClaudePlugin(join(here, ".syok", "plugins", r.name), { name: r.name, from: a[1] }, deps, a[1]); }
+      catch (e: any) { removePlugin(here, r.name); console.log("Not added: " + String(e?.message || e) + "."); process.exit(2); }
+    }
     console.log(msg); process.exit(r.ok ? 0 : 2);
   }
   else if (a[0] === "hooks") { const M = await import("./marketplace.ts"); console.log(M.switchHooks(here, a[1] || "", (a[2] || "").toLowerCase() !== "off")); }
@@ -949,7 +959,7 @@ if (process.argv[2] === "pr") {
 if (process.argv[2] === "skills" || process.argv[2] === "skill") {
   const pos = positional(process.argv.slice(3));
   if (process.argv[2] === "skills" || !pos.length || pos[0] === "list") { console.log(listSkills()); process.exit(0); }
-  if (pos[0] === "add") { const r = await addSkill(root, pos[1] || ""); console.log(r.message); process.exit(r.ok ? 0 : 2); }
+  if (pos[0] === "add") { const r = await getSkill(root, pos[1] || ""); console.log(r.message); process.exit(r.ok ? 0 : 2); }
   const sk = loadSkills(root).get(pos[0].toLowerCase());
   if (!sk) { console.error(`No skill named "${pos[0]}". Your skills:\n` + listSkills()); process.exit(2); }
   const r = await runSkill(sk, pos.slice(1).join(" "));
@@ -1230,7 +1240,7 @@ for (;;) {
   const sm = /^\/skills?(?=\s|$)\s*(.*)$/.exec(line), sx = /^\/([\w:-]+)(?=\s|$)\s*(.*)$/.exec(line);
   const toks = sm ? words(sm[1]) : [];
   if (sm && (!toks.length || toks[0] === "list")) { console.log(listSkills()); continue; }
-  if (sm && toks[0] === "add") { console.log((await addSkill(root, toks[1] || "")).message); continue; }
+  if (sm && toks[0] === "add") { console.log((await getSkill(root, toks[1] || "")).message); continue; }
   if (sm && toks[0] === "steering") {
     if (toks[1] === "init") {
       const result = await initSteering(root);

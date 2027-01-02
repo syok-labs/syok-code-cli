@@ -12,7 +12,7 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve, sep } from "node:path";
 
-export interface MarketPlugin { name: string; description: string; version: string; category: string; keywords: string[]; source: PluginSource; /** Other plugins of the same marketplace it needs ("requires" or "dependencies"). */ requires: string[] }
+export interface MarketPlugin { name: string; description: string; version: string; category: string; keywords: string[]; source: PluginSource; /** Other plugins of the same marketplace it needs ("requires" or "dependencies"). */ requires: string[]; /** Skill folders the marketplace itself names for this plugin. */ skills?: string[] }
 export type PluginSource =
   | { kind: "path"; path: string }                                         // inside the marketplace's own repository
   | { kind: "github"; owner: string; repo: string; ref?: string; path?: string }
@@ -27,10 +27,15 @@ export interface MarketDeps {
   confirm?: (question: string) => Promise<boolean>;
   /** Switch hooks and tool servers on without asking (the user typed --with-hooks). */
   withHooks?: boolean;
+  /** A bigger repository is fetched in part, with git (for tests). */
+  maxArchive?: number;
 }
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
-const LIMIT_FILES = 800, LIMIT_BYTES = 40_000_000, LIMIT_FILE = 10_000_000;
+// Film and 3D skills are big: Odysseus, for one, is 3,200 files and 93 MB, in a repository of more than 800 MB.
+const LIMIT_FILES = 6000, LIMIT_BYTES = 200_000_000, LIMIT_FILE = 10_000_000, LIMIT_ARCHIVE = 150_000_000;
+/** What was copied; skipped = single files above the size limit (a film, a model). */
+export interface Fetched { files: number; bytes: number; skipped: number }
 const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 const str = (x: unknown, max = 400) => (typeof x === "string" ? x.slice(0, max) : "");
 function readJson(p: string): any { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } }
@@ -86,7 +91,7 @@ export function cleanMarket(j: any): Market | null {
     // metadata.pluginRoot is put in front of bare plugin names ("formatter" means "<pluginRoot>/formatter").
     if (source.kind === "path" && root && typeof p.source === "string" && p.source !== "." && !p.source.startsWith("./") && !p.source.includes("/")) source = { kind: "path", path: root + "/" + source.path };
     const req = [...(Array.isArray(p.requires) ? p.requires : []), ...(Array.isArray(p.dependencies) ? p.dependencies : [])].map((x: any) => str(typeof x === "string" ? x : x?.name, 64)).filter((x: string) => NAME.test(x)).slice(0, 10);
-    plugins.push({ name, description: str(p.description, 600), version: str(p.version, 40), category: str(p.category, 40), keywords: Array.isArray(p.keywords) ? p.keywords.slice(0, 20).map((k: unknown) => str(k, 40)).filter(Boolean) : [], source, requires: [...new Set(req)] });
+    plugins.push({ name, description: str(p.description, 600), version: str(p.version, 40), category: str(p.category, 40), keywords: Array.isArray(p.keywords) ? p.keywords.slice(0, 20).map((k: unknown) => str(k, 40)).filter(Boolean) : [], source, requires: [...new Set(req)], ...(Array.isArray(p.skills) ? { skills: p.skills.slice(0, 200).map((x: unknown) => str(x, 200)).filter(Boolean) } : {}) });
   }
   return { name: str(j.name, 80) || "marketplace", owner: str(j.owner?.name, 80), description: str(j.description || j.metadata?.description, 300), plugins };
 }
@@ -143,7 +148,7 @@ const codeloadBase = (env: Record<string, string | undefined>) => (env.SYOK_GITH
 
 /** Download every file under <path>/ of a GitHub repository at <ref> into <dest>. Only that folder is fetched.
  *  When GitHub's file-list service says no (its anonymous limit), the repository's archive is used instead. */
-export async function fetchFolder(o: string, r: string, ref: string, path: string, dest: string, deps: MarketDeps = {}): Promise<{ files: number; bytes: number }> {
+export async function fetchFolder(o: string, r: string, ref: string, path: string, dest: string, deps: MarketDeps = {}): Promise<Fetched> {
   const d = { fetchImpl: deps.fetchImpl ?? fetch, env: deps.env ?? process.env };
   let res: Response | null = null;
   try { res = await d.fetchImpl(`${apiBase(d.env)}/repos/${o}/${r}/git/trees/${encodeURIComponent(ref)}?recursive=1`, { headers: ghHeaders(d.env) }); } catch { res = null; }
@@ -151,60 +156,108 @@ export async function fetchFolder(o: string, r: string, ref: string, path: strin
   if (res.status === 404) throw new Error(`GitHub has no ${ref} in ${o}/${r}.`);
   if (!res.ok) throw new Error(`GitHub answered ${res.status} when listing the files of ${o}/${r}.`);
   const j: any = await res.json();
-  if (j.truncated) throw new Error(`${o}/${r} is too large for GitHub to list in one go. Download it yourself and use: syok plugin add <folder> <name>`);
+  if (j.truncated) return fromArchive(o, r, ref, path, dest, d); // too many files for GitHub to list in one go
   const prefix = path ? path.replace(/\/+$/, "") + "/" : "";
   const blobs = (Array.isArray(j.tree) ? j.tree : []).filter((t: any) => t?.type === "blob" && typeof t.path === "string" && t.path.startsWith(prefix) && !/(^|\/)\.git(\/|$)/.test(t.path));
   if (!blobs.length) throw new Error(`There are no files in ${o}/${r}${path ? " under " + path : ""}.`);
-  if (blobs.length > LIMIT_FILES) throw new Error(`That plugin has ${blobs.length} files; Syok Code takes at most ${LIMIT_FILES}.`);
+  if (blobs.length > LIMIT_FILES) throw new Error(`It has ${blobs.length} files; Syok Code takes at most ${LIMIT_FILES}.`);
   const total = blobs.reduce((n: number, b: any) => n + (Number(b.size) || 0), 0);
-  if (total > LIMIT_BYTES) throw new Error(`That plugin is ${Math.round(total / 1e6)} MB; Syok Code takes at most ${LIMIT_BYTES / 1e6} MB.`);
-  let bytes = 0; const queue = [...blobs];
+  if (total > LIMIT_BYTES) throw new Error(`It is ${Math.round(total / 1e6)} MB; Syok Code takes at most ${LIMIT_BYTES / 1e6} MB.`);
+  let files = 0, bytes = 0, skipped = 0; const queue = [...blobs];
   const worker = async () => {
     for (let b = queue.shift(); b; b = queue.shift()) {
       const rel = b.path.slice(prefix.length);
       const out = safeJoin(dest, rel); if (!out) continue;
-      if ((Number(b.size) || 0) > LIMIT_FILE) continue; // a very large file (a video, a model): skipped
+      if ((Number(b.size) || 0) > LIMIT_FILE) { skipped++; continue; } // a very large file (a video, a model): skipped
       const fr = await d.fetchImpl(`${rawBase(d.env)}/${o}/${r}/${encPath(ref)}/${encPath(b.path)}`, { headers: { "user-agent": "syok-code" } });
       if (!fr.ok) throw new Error(`Could not download ${b.path} (HTTP ${fr.status}).`);
-      const buf = Buffer.from(await fr.arrayBuffer()); bytes += buf.length;
+      const buf = Buffer.from(await fr.arrayBuffer()); bytes += buf.length; files++;
       mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, buf);
       if (b.mode === "100755") { try { (await import("node:fs")).chmodSync(out, 0o755); } catch {} }
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));
-  return { files: blobs.length, bytes };
+  return { files, bytes, skipped };
 }
-/** The whole repository as one archive (no API limit), unpacked aside; only <path>/ is kept. */
-async function fromArchive(o: string, r: string, ref: string, path: string, dest: string, d: { fetchImpl: typeof fetch; env: Record<string, string | undefined> }): Promise<{ files: number; bytes: number }> {
+/** A repository's archive on this computer: its file names, and one folder of it on request. */
+export interface Archive { names: string[]; folder(path: string): string; done(): void }
+/** Downloads the whole repository as one archive (no API limit). It goes straight to disk, so a big one does not fill the memory. */
+export async function getArchive(o: string, r: string, ref: string, deps: MarketDeps = {}): Promise<Archive> {
+  const d = { fetchImpl: deps.fetchImpl ?? fetch, env: deps.env ?? process.env };
   let res: Response;
   try { res = await d.fetchImpl(`${codeloadBase(d.env)}/${o}/${r}/tar.gz/${encPath(ref)}`, { headers: { "user-agent": "syok-code" } }); }
   catch (e: any) { throw new Error(LIMITED + " (The archive could not be downloaded either: " + String(e?.message || e).slice(0, 120) + ")"); }
-  if (!res.ok) throw new Error(res.status === 404 ? `GitHub has no ${ref} in ${o}/${r}.` : LIMITED);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > 80_000_000) throw new Error(`${o}/${r} is larger than 80 MB to download. Download it yourself and use: syok plugin add <folder> <name>`);
-  const { mkdtempSync, readdirSync: rd } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { spawnSync } = await import("node:child_process");
-  const tmp = mkdtempSync(join(tmpdir(), "syok-market-"));
+  if (!res.ok) throw new Error(res.status === 404 ? `GitHub has no ${ref === "HEAD" ? "public repository" : ref + " in"} ${o}/${r}.` : LIMITED);
+  const { mkdtempSync, openSync, writeSync, closeSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { spawnSync } = await import("node:child_process");
+  const tmp = mkdtempSync(join(tmpdir(), "syok-market-")), tgz = join(tmp, "x.tgz"), src = join(tmp, "src");
+  const done = () => rmSync(tmp, { recursive: true, force: true });
   try {
-    writeFileSync(join(tmp, "x.tgz"), buf); mkdirSync(join(tmp, "src"));
-    const t = spawnSync("tar", ["-xzf", join(tmp, "x.tgz"), "-C", join(tmp, "src"), "--strip-components=1"], { encoding: "utf8" });
-    if (t.status !== 0) throw new Error("Could not unpack the download: " + String(t.stderr || t.error?.message || "").slice(0, 200));
-    const from = path ? join(tmp, "src", ...path.split("/")) : join(tmp, "src");
-    if (!existsSync(from) || !statSync(from).isDirectory()) throw new Error(`There are no files in ${o}/${r}${path ? " under " + path : ""}.`);
-    let files = 0, bytes = 0;
-    const walkCopy = (src: string, out: string) => {
-      for (const n of rd(src)) {
-        if (n === ".git") continue;
-        const a = join(src, n), b = join(out, n), st = lstatSync(a);
-        if (st.isSymbolicLink()) continue;
-        if (st.isDirectory()) { walkCopy(a, b); continue; }
-        if (st.size > LIMIT_FILE) continue;
-        if (++files > LIMIT_FILES) throw new Error(`That plugin has more than ${LIMIT_FILES} files; Syok Code takes at most ${LIMIT_FILES}.`);
-        bytes += st.size; mkdirSync(dirname(b), { recursive: true }); cpSync(a, b);
-      }
-    };
-    walkCopy(from, dest);
-    return { files, bytes };
-  } finally { rmSync(tmp, { recursive: true, force: true }); }
+    const fd = openSync(tgz, "w"); let size = 0, big = false;
+    try { for await (const part of res.body as any) { size += part.length; if (size > (deps.maxArchive ?? LIMIT_ARCHIVE)) { big = true; break; } writeSync(fd, part); } }
+    finally { closeSync(fd); }
+    if (big) { done(); return await bySparseGit(o, r, ref, d.env); }
+    mkdirSync(src);
+    // The archive is named without a drive letter (cwd instead): GNU tar on Windows reads "C:" as another computer.
+    const tar = (args: string[]) => { const t = spawnSync("tar", args, { encoding: "utf8", cwd: tmp, maxBuffer: 200_000_000 }); if (t.status !== 0) throw new Error("Could not unpack the download: " + String(t.stderr || t.error?.message || "").slice(0, 200)); return t.stdout; };
+    const all = tar(["-tzf", "x.tgz"]).split(/\r?\n/).filter(Boolean), top = (all[0] || "").split("/")[0];
+    if (!top || top.startsWith("-") || top === "..") throw new Error(`There are no files in ${o}/${r}.`);
+    const names = all.filter((n) => n.startsWith(top + "/") && !n.endsWith("/")).map((n) => n.slice(top.length + 1)).filter((n) => !n.startsWith("/") && !n.split("/").includes(".."));
+    return { names, done, folder(path) {
+      const inside = path ? join(src, top, ...path.split("/")) : join(src, top);
+      if (path && !names.some((n) => n.startsWith(path + "/"))) throw new Error(`There are no files in ${o}/${r} under ${path}.`);
+      if (!existsSync(inside)) tar(["-xzf", "x.tgz", "-C", "src", path ? top + "/" + path : top]);
+      if (!existsSync(inside) || !statSync(inside).isDirectory()) throw new Error(`There are no files in ${o}/${r}${path ? " under " + path : ""}.`);
+      return inside;
+    } };
+  } catch (e) { done(); throw e; }
+}
+/** A very big repository: git fetches the list of names, then only the files of the folder that is asked for. */
+async function bySparseGit(o: string, r: string, ref: string, env: Record<string, string | undefined>): Promise<Archive> {
+  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { spawnSync } = await import("node:child_process");
+  const tmp = mkdtempSync(join(tmpdir(), "syok-market-")), dir = join(tmp, "g"), done = () => rmSync(tmp, { recursive: true, force: true });
+  // Never a question for a password, no links, no hooks, no large-file program.
+  const git = (args: string[]) => { const t = spawnSync("git", ["-c", "core.symlinks=false", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", ...args], { encoding: "utf8", maxBuffer: 200_000_000, timeout: 600_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1" } }); if (t.status !== 0) throw new Error((t.error as any)?.code === "ENOENT" ? `${o}/${r} is very big; to fetch only the part you need, Syok Code uses git, which is not installed here. Install git and try again.` : `Could not download ${o}/${r} with git: ` + String(t.stderr || t.error?.message || "").trim().slice(-200)); return t.stdout; };
+  try {
+    git(["clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout", ...(ref === "HEAD" ? [] : ["--branch", ref]), `${(env.SYOK_GITHUB_GIT || "https://github.com").replace(/\/+$/, "")}/${o}/${r}`, dir]);
+    const names = git(["-C", dir, "ls-tree", "-r", "-z", "--name-only", "HEAD"]).split("\0").filter(Boolean);
+    return { names, done, folder(path) {
+      if (path && !names.some((n) => n.startsWith(path + "/"))) throw new Error(`There are no files in ${o}/${r} under ${path}.`);
+      // sparse-checkout, not "checkout -- <path>": that one asks for the files one at a time (minutes instead of seconds).
+      if (path) git(["-C", dir, "sparse-checkout", "set", "--cone", "--", path]);
+      git(["-C", dir, "checkout", "-q", "HEAD"]);
+      return path ? join(dir, ...path.split("/")) : dir;
+    } };
+  } catch (e) { done(); throw e; }
+}
+/** The names of all files, from GitHub's list. null = it does not answer (its limit, or too many files): use the archive. */
+export async function listNames(o: string, r: string, ref: string, deps: MarketDeps = {}): Promise<string[] | null> {
+  try {
+    const env = deps.env ?? process.env, res = await (deps.fetchImpl ?? fetch)(`${apiBase(env)}/repos/${o}/${r}/git/trees/${encodeURIComponent(ref)}?recursive=1`, { headers: ghHeaders(env) });
+    const j: any = res.ok ? await res.json() : null;
+    return j && !j.truncated && Array.isArray(j.tree) ? j.tree.filter((t: any) => t?.type === "blob" && typeof t.path === "string").map((t: any) => t.path) : null;
+  } catch { return null; }
+}
+/** Copies a folder: no links, no .git, no single file above the limit (those are counted as skipped). */
+export function copyPlain(from: string, dest: string): Fetched {
+  let files = 0, bytes = 0, skipped = 0;
+  const walk = (src: string, out: string) => {
+    for (const n of readdirSync(src)) {
+      if (n === ".git") continue;
+      const a = join(src, n), b = join(out, n), st = lstatSync(a);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) { walk(a, b); continue; }
+      if (st.size > LIMIT_FILE) { skipped++; continue; }
+      if (++files > LIMIT_FILES) throw new Error(`It has more than ${LIMIT_FILES} files; Syok Code takes at most ${LIMIT_FILES}.`);
+      if ((bytes += st.size) > LIMIT_BYTES) throw new Error(`It is larger than ${LIMIT_BYTES / 1e6} MB; Syok Code takes at most ${LIMIT_BYTES / 1e6} MB.`);
+      mkdirSync(dirname(b), { recursive: true }); cpSync(a, b);
+    }
+  };
+  walk(from, dest);
+  return { files, bytes, skipped };
+}
+async function fromArchive(o: string, r: string, ref: string, path: string, dest: string, deps: MarketDeps): Promise<Fetched> {
+  const a = await getArchive(o, r, ref, deps);
+  try { return copyPlain(a.folder(path), dest); } finally { a.done(); }
 }
 /** dest + rel, but only if the result stays inside dest. */
 function safeJoin(dest: string, rel: string): string | null {
@@ -218,19 +271,21 @@ export interface HookSummary { event: string; matcher: string; command: string }
 const SUPPORTED_EVENTS = new Set(["PreToolUse", "PostToolUse", "Stop", "UserPromptSubmit", "SessionStart"]);
 
 /** Reads the Claude parts (plugin.json in .claude-plugin, hooks/hooks.json, .mcp.json) and writes what Syok reads. */
-export function convertClaudePlugin(dir: string, meta: { name: string; description?: string; version?: string; from?: string; category?: string }): { converted: Converted; settings: any } {
+export function convertClaudePlugin(dir: string, meta: { name: string; description?: string; version?: string; from?: string; category?: string; skills?: string[] }): { converted: Converted; settings: any } {
   const manifest = readJson(join(dir, ".claude-plugin", "plugin.json")) || {};
   const notes: string[] = [];
   const count = (d: string, f: (n: string) => boolean) => { try { return readdirSync(join(dir, d)).filter(f).length; } catch { return 0; } };
   // Component folders: the defaults, plus extra ones named in plugin.json (they add to the defaults).
-  const extra = (k: string): string[] => { const v = manifest[k]; return (Array.isArray(v) ? v : typeof v === "string" ? [v] : []).map((x: unknown) => String(x).replace(/^\.\//, "").replace(/\/+$/, "")).filter((x: string) => x && !x.includes("..")); };
+  const extra = (k: string): string[] => { const v = manifest[k]; return [...(Array.isArray(v) ? v : typeof v === "string" ? [v] : []), ...(k === "skills" ? meta.skills || [] : [])].map((x: unknown) => String(x).replace(/^\.\//, "").replace(/\/+$/, "")).filter((x: string) => x && !x.includes("..")); };
   for (const [k, def] of [["skills", "skills"], ["commands", "commands"], ["agents", "agents"]] as const) {
     for (const p of extra(k)) {
       if (p === def || !existsSync(join(dir, p))) continue;
       // Copy the extra folder's entries into the default folder Syok reads.
       const st = statSync(join(dir, p));
       mkdirSync(join(dir, def), { recursive: true });
-      if (st.isDirectory()) for (const n of readdirSync(join(dir, p))) { if (!existsSync(join(dir, def, n))) cpSync(join(dir, p, n), join(dir, def, n), { recursive: true }); }
+      // A path can be one skill itself, or a folder that holds several.
+      if (k === "skills" && existsSync(join(dir, p, "SKILL.md"))) { const to = join(dir, def, p.split("/").pop()!); if (!existsSync(to)) cpSync(join(dir, p), to, { recursive: true }); }
+      else if (st.isDirectory()) for (const n of readdirSync(join(dir, p))) { if (!existsSync(join(dir, def, n))) cpSync(join(dir, p, n), join(dir, def, n), { recursive: true }); }
       else if (!existsSync(join(dir, def, p.split("/").pop()!))) cpSync(join(dir, p), join(dir, def, p.split("/").pop()!));
     }
   }
@@ -287,8 +342,19 @@ function describeRisk(c: Converted): string {
 }
 
 /** Makes a downloaded Claude Code plugin folder ready for Syok Code. Hooks and tool servers are switched on only after a yes. */
-export async function adoptClaudePlugin(dir: string, meta: { name: string; description?: string; version?: string; from?: string; category?: string }, deps: MarketDeps, trustWho: string): Promise<string> {
-  const { converted: c, settings } = convertClaudePlugin(dir, meta);
+export async function adoptClaudePlugin(dir: string, meta: { name: string; description?: string; version?: string; from?: string; category?: string; skills?: string[] }, deps: MarketDeps, trustWho: string): Promise<string> {
+  let { converted: c, settings } = convertClaudePlugin(dir, meta);
+  if (!c.skills && !c.commands && !c.agents && !c.hooks.length && !c.mcp.length) {
+    // The skill lies somewhere else in it (at the top, for one). Without this the answer was "Added", with nothing in it.
+    const { localSkillFolders } = await import("./skillget.ts"); const { parseSkill } = await import("./skills.ts"); const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os");
+    for (const f of localSkillFolders(dir)) {
+      const aside = mkdtempSync(join(tmpdir(), "syok-skill-"));
+      try { const sk = parseSkill(readFileSync(join(dir, f, "SKILL.md"), "utf8"), f.split("/").pop() || meta.name); copyPlain(join(dir, f), aside); cpSync(aside, join(dir, "skills", sk.name), { recursive: true }); }
+      finally { rmSync(aside, { recursive: true, force: true }); }
+    }
+    ({ converted: c, settings } = convertClaudePlugin(dir, meta));
+    if (!c.skills) throw new Error("there is nothing in it that Syok Code can use (no skills, commands or helpers)");
+  }
   const risky = c.hooks.length > 0 || c.mcp.length > 0;
   let on = false;
   if (risky) {
@@ -352,7 +418,7 @@ export async function installFromMarket(root: string, ref: string, names: string
         await fetchFolder(s.owner, s.repo, sref, s.path || "", tmp, deps);
         from = `${s.owner}/${s.repo}@${sref}`;
       }
-      const msg = await adoptClaudePlugin(tmp, { name, description: p.description, version: p.version, from: market.name + " (" + from + ")", category: p.category }, deps, market.owner || market.name);
+      const msg = await adoptClaudePlugin(tmp, { name, description: p.description, version: p.version, from: market.name + " (" + from + ")", category: p.category, ...(p.skills ? { skills: p.skills } : {}) }, deps, market.owner || market.name);
       rmSync(dest, { recursive: true, force: true }); cpSync(tmp, dest, { recursive: true });
       installed.push(name);
       const missing = p.requires.filter((x) => !want.some((w) => w.toLowerCase() === x.toLowerCase()) && !existsSync(join(root, ".syok", "plugins", clean(x))));

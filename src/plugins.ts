@@ -1,4 +1,4 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -114,8 +114,15 @@ export function removePlugin(root: string, name: string): boolean {
   if (!clean(name) || !existsSync(d)) return false;
   rmSync(d, { recursive: true, force: true }); return true;
 }
+/** Is there anything in it that Syok Code reads? */
+function usable(dir: string): boolean {
+  const some = (d: string, f: (n: string) => boolean) => { try { return readdirSync(join(dir, d)).some(f); } catch { return false; } };
+  const m = readJson(join(dir, ".claude-plugin", "plugin.json"));
+  return ["plugin.json", "settings.json", join("hooks", "hooks.json"), ".mcp.json"].some((x) => existsSync(join(dir, x))) || ["skills", "commands", "agents", "hooks", "mcpServers"].some((k) => m[k])
+    || some("skills", (n) => existsSync(join(dir, "skills", n, "SKILL.md"))) || some("commands", (n) => /\.md$/i.test(n)) || some("agents", (n) => /\.md$/i.test(n));
+}
 export async function addPlugin(root: string, ref: string, f: typeof fetch = fetch): Promise<{ ok: boolean; message: string; name?: string; claude?: boolean }> {
-  let tmp = "", from = "", fallback = "";
+  let arch: { folder(p: string): string; done(): void } | null = null, from = "", fallback = "", only = "", aside = "";
   { const why = pluginAddProblem(ref); if (why) return { ok: false, message: "Plugin " + why }; } // managed settings: allowed plugin sources
   try {
     const src = resolve(ref);
@@ -123,27 +130,41 @@ export async function addPlugin(root: string, ref: string, f: typeof fetch = fet
     else {
       const m = /^(?:https?:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(ref.trim());
       if (!m) return { ok: false, message: "Give a GitHub link or owner/repo, or the path of a plugin folder." };
-      const r = await f("https://codeload.github.com/" + m[1] + "/" + m[2] + "/tar.gz/HEAD");
-      if (!r.ok) return { ok: false, message: "Could not download " + m[1] + "/" + m[2] + " (HTTP " + r.status + "). Is the repository public?" };
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (buf.length > 25_000_000) return { ok: false, message: "That repository is larger than 25 MB." };
-      tmp = mkdtempSync(join(tmpdir(), "syok-plugin-"));
-      writeFileSync(join(tmp, "x.tgz"), buf); mkdirSync(join(tmp, "src"));
-      const t = spawnSync("tar", ["-xzf", join(tmp, "x.tgz"), "-C", join(tmp, "src"), "--strip-components=1"], { encoding: "utf8" });
-      if (t.status !== 0) return { ok: false, message: "Could not unpack the download: " + String(t.stderr || t.error?.message || "").slice(0, 200) };
-      from = join(tmp, "src"); fallback = m[2];
+      const { getArchive } = await import("./marketplace.ts");
+      try { arch = await getArchive(m[1], m[2], "HEAD", { fetchImpl: f }); } catch (e: any) { return { ok: false, message: "Could not download " + m[1] + "/" + m[2] + ". " + String(e?.message || e) }; }
+      from = arch.folder(""); fallback = m[2];
     }
-    const claude = existsSync(join(from, ".claude-plugin", "plugin.json")) || existsSync(join(from, "hooks", "hooks.json"));
-    if (!existsSync(join(from, "plugin.json")) && !existsSync(join(from, "skills")) && !existsSync(join(from, "commands")) && !existsSync(join(from, "agents")) && !claude) return { ok: false, message: "That folder has no plugin.json, skills folder or commands folder, so it is not a plugin." };
+    // Many skills on GitHub are not plugins: the repository IS the skill (SKILL.md at the top, or in one folder of it).
+    // Added as they are, nothing in them was found, and the answer still said "Added". Such a skill gets its place in a small plugin.
+    if (!usable(from)) {
+      const { localSkillFolders } = await import("./skillget.ts"); const found = localSkillFolders(from);
+      if (!found.length) return { ok: false, message: "There is nothing in it that Syok Code can use: no skills, commands or helpers, so it is not a plugin." };
+      if (found.length > 1) return { ok: false, message: "It holds " + found.length + " separate skills. See them, and add one, with:  syok skill add " + ref.trim() };
+      only = found[0] || ".";
+    }
+    const claude = !only && (existsSync(join(from, ".claude-plugin", "plugin.json")) || existsSync(join(from, "hooks", "hooks.json")));
+    if (!only && !existsSync(join(from, "plugin.json")) && !existsSync(join(from, "skills")) && !existsSync(join(from, "commands")) && !existsSync(join(from, "agents")) && !claude) return { ok: false, message: "That folder has no plugin.json, skills folder or commands folder, so it is not a plugin." };
     const name = clean(String(readJson(join(from, "plugin.json")).name || readJson(join(from, ".claude-plugin", "plugin.json")).name || fallback)) || "plugin";
     { const why = pluginNameProblem(name); if (why) return { ok: false, message: "Not added: " + why + "." }; } // managed settings: allowed plugin names
-    const dest = join(root, ".syok", "plugins", name);
-    rmSync(dest, { recursive: true, force: true }); mkdirSync(dirname(dest), { recursive: true });
-    cpSync(from, dest, { recursive: true, filter: (p) => !/(^|[\\/])\.git([\\/]|$)/.test(p) && !lstatSync(p).isSymbolicLink() });
+    // Made ready beside the plugins folder and put in place only when it is complete: a copy that fails half way (too big, disk full)
+    // leaves the plugin that was there as it was, and no half plugin whose hooks would run.
+    const place = join(root, ".syok", "plugins", name); mkdirSync(dirname(place), { recursive: true });
+    aside = mkdtempSync(join(root, ".syok", ".plugin-")); const dest = join(aside, "new");
+    const { copyPlain } = await import("./marketplace.ts");
+    if (only) {
+      const { parseSkill } = await import("./skills.ts");
+      const sk = parseSkill(readFileSync(join(from, only, "SKILL.md"), "utf8"), only === "." ? fallback : basename(only));
+      copyPlain(join(from, only), join(dest, "skills", sk.name));
+      writeFileSync(join(dest, "plugin.json"), JSON.stringify({ name, description: sk.description.slice(0, 300) }, null, 2) + "\n");
+    } else if (arch) copyPlain(from, dest); // from the internet: with the same limits as everything else
+    else cpSync(from, dest, { recursive: true, filter: (p) => !/(^|[\\/])\.git([\\/]|$)/.test(p) && !lstatSync(p).isSymbolicLink() });
     if (needsOrigin()) { const pj = join(dest, "plugin.json"); writeFileSync(pj, JSON.stringify({ ...readJson(pj), from: ref.trim() }, null, 2) + "\n"); } // the policy checks where a plugin came from
-    const st = readJson(join(dest, "settings.json"));
+    const was = join(aside, "old"); let had = true; try { lstatSync(place); } catch { had = false; } if (had) renameSync(place, was);
+    try { renameSync(dest, place); } catch (e) { if (had) try { renameSync(was, place); } catch { aside = ""; } throw e; } // aside kept: it holds the old plugin
+    const st = readJson(join(place, "settings.json"));
     const risky = Object.keys(st.hooks || {}).length || Object.keys(st.mcpServers || {}).length;
     const p = listPlugins(root, join(root, ".nohome")).find((x) => x.name === name);
     return { ok: true, name, claude, message: "Added plugin " + name + " (" + (p?.skills ?? 0) + " skills, " + (p?.commands ?? 0) + " commands)." + (risky ? "\nWARNING: it also adds hooks or tool servers, which run commands on your computer. Keep it only if you trust it. Remove with: syok plugin remove " + name : "") };
-  } finally { if (tmp) rmSync(tmp, { recursive: true, force: true }); }
+  } catch (e: any) { return { ok: false, message: "Not added: " + String(e?.message || e) }; }
+  finally { arch?.done(); if (aside) rmSync(aside, { recursive: true, force: true }); }
 }
