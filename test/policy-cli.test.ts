@@ -94,3 +94,12 @@ test("forced confinement: --no-confine is ignored, and a computer that cannot co
   if (r.code === 0) expect(r.err).toContain("Confined with"); // the confinement notice goes to standard error
   else { expect(r.code).toBe(2); expect(seen.length).toBe(0); }
 });
+test("skill add needs no sign-in, but a policy that cannot be read still stops it, and nothing is written", async () => {
+  const home = tmpDir("syok-polcli-home-"), d = tmpDir(), s = join(tmpDir(), "films"); mkdirSync(s); writeFileSync(join(s, "SKILL.md"), "---\nname: films\ndescription: makes films\n---\nhi\n");
+  const bad = await run(["skill", "add", s, "--cwd", d], envFor(home, { SYOK_MANAGED_SETTINGS: join(d, "missing.json") }), d);
+  expect(bad.code).toBe(2); expect(bad.err).toContain("policy could not be used"); expect(existsSync(join(d, ".syok"))).toBe(false);
+  const key = await run(["skill", "add", s, "--cwd", d], envFor(home, { SYOK_MANAGED_SETTINGS: policyFile({ requireEnvKey: true }) }), d);
+  expect(key.code).toBe(2); expect(key.err).toContain("SYOK_API_KEY"); expect(existsSync(join(d, ".syok"))).toBe(false); // as strict as before
+  const ok = await run(["skill", "add", s, "--cwd", d], envFor(home, { SYOK_MANAGED_SETTINGS: "" }), d);
+  expect(ok.code).toBe(0); expect(ok.out).toContain('Added skill "films"'); expect(existsSync(join(d, ".syok/skills/films/SKILL.md"))).toBe(true);
+});

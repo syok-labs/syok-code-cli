@@ -1,4 +1,4 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -122,7 +122,7 @@ function usable(dir: string): boolean {
     || some("skills", (n) => existsSync(join(dir, "skills", n, "SKILL.md"))) || some("commands", (n) => /\.md$/i.test(n)) || some("agents", (n) => /\.md$/i.test(n));
 }
 export async function addPlugin(root: string, ref: string, f: typeof fetch = fetch): Promise<{ ok: boolean; message: string; name?: string; claude?: boolean }> {
-  let arch: { folder(p: string): string; done(): void } | null = null, from = "", fallback = "", only = "";
+  let arch: { folder(p: string): string; done(): void } | null = null, from = "", fallback = "", only = "", aside = "";
   { const why = pluginAddProblem(ref); if (why) return { ok: false, message: "Plugin " + why }; } // managed settings: allowed plugin sources
   try {
     const src = resolve(ref);
@@ -146,8 +146,10 @@ export async function addPlugin(root: string, ref: string, f: typeof fetch = fet
     if (!only && !existsSync(join(from, "plugin.json")) && !existsSync(join(from, "skills")) && !existsSync(join(from, "commands")) && !existsSync(join(from, "agents")) && !claude) return { ok: false, message: "That folder has no plugin.json, skills folder or commands folder, so it is not a plugin." };
     const name = clean(String(readJson(join(from, "plugin.json")).name || readJson(join(from, ".claude-plugin", "plugin.json")).name || fallback)) || "plugin";
     { const why = pluginNameProblem(name); if (why) return { ok: false, message: "Not added: " + why + "." }; } // managed settings: allowed plugin names
-    const dest = join(root, ".syok", "plugins", name);
-    rmSync(dest, { recursive: true, force: true }); mkdirSync(dirname(dest), { recursive: true });
+    // Made ready beside the plugins folder and put in place only when it is complete: a copy that fails half way (too big, disk full)
+    // leaves the plugin that was there as it was, and no half plugin whose hooks would run.
+    const place = join(root, ".syok", "plugins", name); mkdirSync(dirname(place), { recursive: true });
+    aside = mkdtempSync(join(root, ".syok", ".plugin-")); const dest = join(aside, "new");
     const { copyPlain } = await import("./marketplace.ts");
     if (only) {
       const { parseSkill } = await import("./skills.ts");
@@ -157,10 +159,12 @@ export async function addPlugin(root: string, ref: string, f: typeof fetch = fet
     } else if (arch) copyPlain(from, dest); // from the internet: with the same limits as everything else
     else cpSync(from, dest, { recursive: true, filter: (p) => !/(^|[\\/])\.git([\\/]|$)/.test(p) && !lstatSync(p).isSymbolicLink() });
     if (needsOrigin()) { const pj = join(dest, "plugin.json"); writeFileSync(pj, JSON.stringify({ ...readJson(pj), from: ref.trim() }, null, 2) + "\n"); } // the policy checks where a plugin came from
-    const st = readJson(join(dest, "settings.json"));
+    const was = join(aside, "old"); let had = true; try { lstatSync(place); } catch { had = false; } if (had) renameSync(place, was);
+    try { renameSync(dest, place); } catch (e) { if (had) try { renameSync(was, place); } catch { aside = ""; } throw e; } // aside kept: it holds the old plugin
+    const st = readJson(join(place, "settings.json"));
     const risky = Object.keys(st.hooks || {}).length || Object.keys(st.mcpServers || {}).length;
     const p = listPlugins(root, join(root, ".nohome")).find((x) => x.name === name);
     return { ok: true, name, claude, message: "Added plugin " + name + " (" + (p?.skills ?? 0) + " skills, " + (p?.commands ?? 0) + " commands)." + (risky ? "\nWARNING: it also adds hooks or tool servers, which run commands on your computer. Keep it only if you trust it. Remove with: syok plugin remove " + name : "") };
   } catch (e: any) { return { ok: false, message: "Not added: " + String(e?.message || e) }; }
-  finally { arch?.done(); }
+  finally { arch?.done(); if (aside) rmSync(aside, { recursive: true, force: true }); }
 }

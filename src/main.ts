@@ -239,7 +239,8 @@ if (process.argv[2] === "completion") {
   console.log(SC.INSTALL_HELP); process.exit(0);
 }
 if (process.argv[2] === "skill" && process.argv[3] === "add") {
-  // Adding a skill only copies files: no address, key or sign-in is needed for it.
+  // Adding a skill only copies files: no address, key or sign-in is needed for it. Your organization's policy counts as everywhere.
+  { const P = await import("./policy.ts"); const bad = P.fatalText() || P.keySourceProblem(); if (bad) { console.error(bad); process.exit(2); } }
   const r = await getSkill(resolve(arg("--cwd", process.cwd())), process.argv.slice(4).filter((x, i, all) => !x.startsWith("--") && all[i - 1] !== "--cwd")[0] || "");
   console.log(r.message); process.exit(r.ok ? 0 : 2);
 }

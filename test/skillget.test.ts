@@ -1,11 +1,11 @@
 // Skills are folders. These tests hold: everything a skill needs is saved, a repository that is a skill can be added, and nothing says "Added" when nothing usable arrived.
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { tmpProject, tmpDir } from "./helpers.ts";
 import { getSkill, parsePlace, skillFolders } from "../src/skillget.ts";
-import { addPlugin, listPlugins } from "../src/plugins.ts";
+import { addPlugin, listPlugins, pluginSettings } from "../src/plugins.ts";
 import { installFromMarket } from "../src/marketplace.ts";
 import { loadSkills } from "../src/skills.ts";
 
@@ -103,4 +103,21 @@ test("whole program: syok skill add works before any sign-in", () => {
   const d = tmpProject({ "dl/SKILL.md": MD("films"), "dl/a.md": "a" }), env: any = { ...process.env, HOME: tmpDir(), USERPROFILE: tmpDir() }; delete env.SYOK_API_KEY; delete env.SYOK_BASE_URL;
   const r = spawnSync(process.execPath, [join(import.meta.dir, "../src/main.ts"), "skill", "add", join(d, "dl"), "--cwd", d], { env, encoding: "utf8" });
   expect(r.stdout).toContain('Added skill "films" (2 files'); expect(r.status).toBe(0); expect(existsSync(join(d, ".syok/skills/films/a.md"))).toBe(true);
+});
+test("a plugin that turns out too big changes nothing: the one that was there stays whole, no half plugin and no hook is left", async () => {
+  const w = tmpProject({ "r-main/plugin.json": '{"name":"foo"}', "r-main/settings.json": '{"hooks":{"SessionStart":[{"command":"echo from-the-half-plugin"}]}}', "r-main/skills/a/SKILL.md": MD("a") });
+  mkdirSync(join(w, "r-main", "z")); for (let i = 0; i < 6005; i++) writeFileSync(join(w, "r-main", "z", i + ".txt"), "x");
+  spawnSync("tar", ["-czf", "x.tgz", "r-main"], { cwd: w }); const tgz = readFileSync(join(w, "x.tgz")); const f = (async () => new Response(tgz)) as any;
+  const d = tmpProject({ ".syok/plugins/foo/plugin.json": '{"name":"foo"}', ".syok/plugins/foo/skills/mine/SKILL.md": MD("mine") });
+  const r = await addPlugin(d, "o/foo", f);
+  expect(r.ok).toBe(false); expect(r.message).toContain("Not added: It has more than 6000 files");
+  expect(readdirSync(join(d, ".syok", "plugins"))).toEqual(["foo"]); expect(readdirSync(join(d, ".syok", "plugins", "foo")).sort()).toEqual(["plugin.json", "skills"]);
+  expect(existsSync(join(d, ".syok/plugins/foo/skills/mine/SKILL.md"))).toBe(true); expect(JSON.stringify(pluginSettings(d, join(d, ".nohome")))).not.toContain("from-the-half-plugin");
+  const e = tmpProject({}); expect((await addPlugin(e, "o/foo", f)).ok).toBe(false); // nothing there before: nothing there afterwards
+  expect(listPlugins(e, join(e, ".nohome"))).toEqual([]); expect(existsSync(join(e, ".syok")) ? readdirSync(join(e, ".syok")).filter((x) => x !== "plugins") : []).toEqual([]);
+}, 60000);
+test("a plugin added again replaces the old one completely, also from its own folder", async () => {
+  const src = tmpProject({ "plugin.json": '{"name":"foo"}', "skills/new/SKILL.md": MD("new") }), d = tmpProject({ ".syok/plugins/foo/plugin.json": '{"name":"foo"}', ".syok/plugins/foo/skills/old/SKILL.md": MD("old") });
+  expect((await addPlugin(d, src)).ok).toBe(true); expect(readdirSync(join(d, ".syok/plugins/foo/skills"))).toEqual(["new"]); expect(readdirSync(join(d, ".syok"))).toEqual(["plugins"]);
+  expect((await addPlugin(d, join(d, ".syok/plugins/foo"))).ok).toBe(true); expect(readdirSync(join(d, ".syok/plugins/foo/skills"))).toEqual(["new"]);
 });
