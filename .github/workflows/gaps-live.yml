@@ -22,7 +22,7 @@ jobs:
       # One machine at a time: both use the same Syok key, which allows 30 requests a minute.
       max-parallel: 1
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 100
     env:
